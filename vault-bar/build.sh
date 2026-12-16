@@ -71,6 +71,7 @@ swiftc -O -swift-version 5 \
   "$ROOT_DIR/Sources/SystemMonitor.swift" \
   "$ROOT_DIR/Sources/ClipboardManager.swift" \
   "$ROOT_DIR/Sources/SystemActions.swift" \
+  "$ROOT_DIR/Sources/DiskCleanerManager.swift" \
   "$ROOT_DIR/Sources/AppLauncherManager.swift" \
   "$ROOT_DIR/Sources/VaultWindowController.swift" \
   "$ROOT_DIR/Sources/VaultBridge.swift" \

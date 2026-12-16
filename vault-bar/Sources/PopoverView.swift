@@ -4,7 +4,8 @@ import AppKit
 enum BarTab: String, CaseIterable, Identifiable {
     case overview = "总览"
     case apps = "应用"
-    case clipboard = "剪贴板"
+    case cleaner = "清理"
+    case clipboard = "剪贴"
     case vault = "Vault"
     case processes = "进程"
     case tools = "工具"
@@ -14,6 +15,7 @@ enum BarTab: String, CaseIterable, Identifiable {
         switch self {
         case .overview:  return "square.grid.2x2.fill"
         case .apps:      return "square.stack.3d.up.fill"
+        case .cleaner:   return "sparkles"
         case .clipboard: return "doc.on.clipboard.fill"
         case .vault:     return "archivebox.fill"
         case .processes: return "waveform.path.ecg"
@@ -40,9 +42,9 @@ struct TactilePressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .contentShape(Rectangle())
-            .scaleEffect(configuration.isPressed ? 0.968 : 1.0)
-            .opacity(configuration.isPressed ? 0.86 : 1.0)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed ? 0.962 : 1.0)
+            .brightness(configuration.isPressed ? 0.04 : 0)
+            .animation(.spring(response: 0.22, dampingFraction: 0.74), value: configuration.isPressed)
     }
 }
 
@@ -77,6 +79,7 @@ struct VaultVMarkShape: Shape {
 final class PopoverUIState: ObservableObject {
     @Published var selectedTab: BarTab = .overview
     @Published var wellnessMode: String = "pomodoro" // "pomodoro" | "timer" | "water"
+    @Published var cleanerSubTab: String = "caches"  // "caches" | "large" | "tools"
     @Published var clipQuery: String = ""
     @Published var showScratchpad: Bool = false
     @Published var showSnippetEditor: Bool = false
@@ -108,9 +111,11 @@ final class PopoverUIState: ObservableObject {
 
 struct PopoverView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Namespace private var glassMorphNS
     @ObservedObject var monitor: SystemMonitor
     @ObservedObject var clipboard: ClipboardManager
     @ObservedObject var actions: SystemActions
+    @ObservedObject var cleaner: DiskCleanerManager
     @ObservedObject var vault: VaultBridge
     @ObservedObject var appLauncher: AppLauncherManager
     @ObservedObject var ui: PopoverUIState
@@ -223,6 +228,24 @@ struct PopoverView: View {
         isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.065)
     }
 
+    // 边缘羽化光学分割线（杜绝硬直灰线割裂液态玻璃连续感）
+    private var featheredHairline: some View {
+        Rectangle()
+            .fill(
+                LinearGradient(
+                    colors: [
+                        Color.clear,
+                        isDark ? Color.white.opacity(0.16) : Color.black.opacity(0.08),
+                        Color.clear
+                    ],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+            )
+            .frame(height: 0.5)
+            .padding(.horizontal, 16)
+    }
+
     // Apple macOS 26/27 原生 Liquid Glass 底层容器：
     // macOS 26+ 直接透出 NSPopover 原生液态玻璃（零遮挡、含顶角箭头一体化折射）；低版本回退 NSVisualEffectView
     @ViewBuilder
@@ -231,11 +254,17 @@ struct PopoverView: View {
             ZStack {
                 Color.clear
                 if isDark {
-                    // 极轻光学微调，不破坏液态玻璃的真实折射通透感，同时保证深色文字对比度
+                    // 极轻顶部天光折射 + 四角柔和深邃光晕，增强玻璃立体通透感而不发灰
                     LinearGradient(
-                        colors: [Color.white.opacity(0.055), Color.clear, Color.black.opacity(0.10)],
+                        colors: [Color.white.opacity(0.065), Color.clear, Color.black.opacity(0.09)],
                         startPoint: .top,
                         endPoint: .bottom
+                    )
+                    RadialGradient(
+                        colors: [Color(red: 0.45, green: 0.70, blue: 1.0).opacity(0.055), Color.clear],
+                        center: UnitPoint(x: 0.85, y: 0.04),
+                        startRadius: 4,
+                        endRadius: 210
                     )
                 }
             }
@@ -250,7 +279,7 @@ struct PopoverView: View {
     @ViewBuilder
     private func wrapLiquidGlassContainer<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         if #available(macOS 26.0, *) {
-            GlassEffectContainer(spacing: 10) {
+            GlassEffectContainer(spacing: 12) {
                 content()
             }
         } else {
@@ -266,13 +295,14 @@ struct PopoverView: View {
                 VStack(spacing: 0) {
                     headerBar
                     tabBar
-                    Rectangle().fill(hairline).frame(height: 0.5)
+                    featheredHairline
 
                     ScrollView(.vertical, showsIndicators: false) {
-                        VStack(spacing: 8) {
+                        VStack(spacing: 8.5) {
                             switch ui.selectedTab {
                             case .overview:  overviewTab
                             case .apps:      appsTab
+                            case .cleaner:   cleanerTab
                             case .clipboard: clipboardTab
                             case .vault:     vaultTab
                             case .processes: processesTab
@@ -284,7 +314,7 @@ struct PopoverView: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                    Rectangle().fill(hairline).frame(height: 0.5)
+                    featheredHairline
                     footerBar
                 }
             }
@@ -315,6 +345,7 @@ struct PopoverView: View {
             if tab == .tools { actions.refreshListeningPorts() }
             if tab == .vault { vault.refresh() }
             if tab == .apps && appLauncher.apps.isEmpty { appLauncher.scanAllApps() }
+            if tab == .cleaner && cleaner.lastScanAt == nil { cleaner.scanAll() }
         }
         .onAppear {
             if ui.generatedPassword.isEmpty {
@@ -455,29 +486,29 @@ struct PopoverView: View {
         .padding(.bottom, 8)
     }
 
-    // MARK: - Apple Native Liquid Glass Segmented Tabs（整块全区域可点击，液态玻璃胶囊流光）
+    // MARK: - Apple Native Liquid Glass Segmented Tabs（液态水滴形变滑块 + 全区域点击）
     private var tabBar: some View {
         HStack(spacing: 2) {
             ForEach(BarTab.allCases) { tab in
                 let active = ui.selectedTab == tab
                 Button {
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                    withAnimation(.spring(response: 0.32, dampingFraction: 0.78)) {
                         ui.selectedTab = tab
                     }
                 } label: {
-                    HStack(spacing: 3.5) {
+                    HStack(spacing: 2.5) {
                         Image(systemName: tab.symbol)
                             .symbolRenderingMode(.hierarchical)
-                            .font(.system(size: 10.5, weight: active ? .semibold : .medium))
+                            .font(.system(size: 9.8, weight: active ? .semibold : .medium))
                             .foregroundColor(active ? .primary : .secondary.opacity(0.85))
                         Text(tab.rawValue)
-                            .font(.system(size: 11, weight: active ? .semibold : .medium))
-                            .tracking(-0.15)
+                            .font(.system(size: 10.4, weight: active ? .semibold : .medium))
+                            .tracking(-0.2)
                             .lineLimit(1)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6.5)
-                    .liquidGlassTabThumb(active: active, isDark: isDark)
+                    .liquidGlassMorphThumb(active: active, id: "mainTabThumb", in: glassMorphNS, isDark: isDark)
                     .contentShape(Capsule())
                     .foregroundColor(active ? .primary : .secondary)
                 }
@@ -513,14 +544,22 @@ struct PopoverView: View {
                     tint: monitor.memPercent > 82 ? Color(red: 1.0, green: 0.62, blue: 0.18) : Color(red: 0.48, green: 0.52, blue: 1.0)
                 )
                 Rectangle().fill(hairline).frame(width: 0.5, height: 42)
-                compactMetricCell(
-                    icon: "internaldrive",
-                    title: "磁盘余",
-                    value: String(format: "%.0fG", monitor.diskFreeGB),
-                    sub: String(format: "共%.0fG", monitor.diskTotalGB),
-                    progress: monitor.diskPercent / 100.0,
-                    tint: Color(red: 0.16, green: 0.82, blue: 0.76)
-                )
+                Button {
+                    withAnimation(.spring(response: 0.32, dampingFraction: 0.78)) {
+                        ui.selectedTab = .cleaner
+                    }
+                } label: {
+                    compactMetricCell(
+                        icon: "internaldrive",
+                        title: "磁盘余",
+                        value: String(format: "%.0fG", monitor.diskFreeGB),
+                        sub: String(format: "共%.0fG", monitor.diskTotalGB),
+                        progress: monitor.diskPercent / 100.0,
+                        tint: Color(red: 0.16, green: 0.82, blue: 0.76)
+                    )
+                }
+                .buttonStyle(.plain)
+                .help("点击进入磁盘清理与大文件分析")
                 Rectangle().fill(hairline).frame(width: 0.5, height: 42)
                 compactMetricCell(
                     icon: "arrow.down.circle.fill",
@@ -623,7 +662,7 @@ struct PopoverView: View {
                             }
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 5.5)
-                            .liquidGlassTabThumb(active: selected, isDark: isDark)
+                            .liquidGlassMorphThumb(active: selected, id: "wellnessThumb", in: glassMorphNS, isDark: isDark)
                             .foregroundColor(selected ? .primary : .secondary)
                             .contentShape(Capsule())
                         }
@@ -1098,11 +1137,7 @@ struct PopoverView: View {
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 8)
                                 .padding(.horizontal, 4)
-                                .background(subCardBg, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .stroke(m.pinned ? Color.orange.opacity(0.32) : cardStroke.opacity(0.55), lineWidth: 0.6)
-                                )
+                                .liquidGlassInteractiveCard(cornerRadius: 12, tint: m.pinned ? Color.orange.opacity(0.24) : nil, isDark: isDark)
                             }
                             .buttonStyle(TactilePressStyle())
                             .help("\(appLauncher.displayName(for: app))\(m.note.isEmpty ? "" : " · \(m.note)")\n左键单击打开 · 右键可编辑")
@@ -1152,9 +1187,9 @@ struct PopoverView: View {
                                         .font(.system(size: 10))
                                         .foregroundColor(.secondary.opacity(0.65))
                                 }
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 6)
-                                .background(subCardBg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 6.5)
+                                .liquidGlassWell(cornerRadius: 10, isDark: isDark)
                             }
                             .buttonStyle(TactilePressStyle())
                             .contextMenu { appContextMenu(for: app, meta: m) }
@@ -1223,7 +1258,453 @@ struct PopoverView: View {
         }
     }
 
-    // MARK: - Tab 3: 剪贴板 & 随手便签 & 常用片段
+    // MARK: - Tab 3: 磁盘清理（一键清缓存 · 大文件占用排名 · 常用清理工具）
+    private var cleanerTab: some View {
+        let scanning = cleaner.isScanningCaches || cleaner.isScanningLarge
+        return VStack(spacing: 9) {
+            // 1. 顶部磁盘空间总览 + 可一键释放摘要卡片
+            VStack(spacing: 8) {
+                HStack(alignment: .center, spacing: 10) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(LinearGradient(colors: [Color(red: 0.16, green: 0.82, blue: 0.78), Color(red: 0.24, green: 0.56, blue: 1.0)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(LinearGradient(colors: [Color.white.opacity(0.36), Color.clear], startPoint: .top, endPoint: .center))
+                            )
+                        Image(systemName: "internaldrive.fill")
+                            .symbolRenderingMode(.hierarchical)
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundColor(.white)
+                    }
+                    .frame(width: 34, height: 34)
+                    .shadow(color: Color(red: 0.20, green: 0.72, blue: 0.90).opacity(0.42), radius: 7, y: 2)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text("磁盘可用 \(String(format: "%.1f GB", monitor.diskFreeGB))")
+                                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                            Text("· 共 \(String(format: "%.0f GB", monitor.diskTotalGB))")
+                                .font(.system(size: 10.5))
+                                .foregroundColor(.secondary)
+                        }
+                        HStack(spacing: 5) {
+                            Text(scanning ? "正在扫描磁盘空间…" : "发现可安全清理缓存")
+                                .font(.system(size: 10.5))
+                                .foregroundColor(.secondary)
+                            if !scanning {
+                                Text(SystemMonitor.formatBytes(cleaner.totalReclaimableBytes))
+                                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                    .foregroundColor(Color(red: 0.26, green: 0.86, blue: 0.78))
+                            }
+                        }
+                    }
+
+                    Spacer()
+
+                    Button {
+                        cleaner.scanAll()
+                        actions.showToast("正在重新扫描磁盘与大文件…")
+                    } label: {
+                        HStack(spacing: 4) {
+                            if scanning {
+                                ProgressView().scaleEffect(0.55).frame(width: 11, height: 11)
+                            } else {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                            }
+                            Text(scanning ? "扫描中" : "重新扫描")
+                                .font(.system(size: 10.5, weight: .semibold))
+                        }
+                        .padding(.horizontal, 9.5)
+                        .padding(.vertical, 5.5)
+                        .foregroundColor(.primary)
+                        .liquidGlassCapsule(tint: nil, interactive: true, isDark: isDark)
+                    }
+                    .buttonStyle(TactilePressStyle())
+                    .disabled(scanning)
+                }
+
+                GeometryReader { geo in
+                    let usedRatio = min(1.0, max(0.02, monitor.diskPercent / 100.0))
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(isDark ? Color.white.opacity(0.09) : Color.black.opacity(0.07))
+                        Capsule()
+                            .fill(
+                                LinearGradient(
+                                    colors: monitor.diskPercent > 88
+                                    ? [Color(red: 1.0, green: 0.45, blue: 0.35), Color(red: 1.0, green: 0.66, blue: 0.24)]
+                                    : [Color(red: 0.24, green: 0.62, blue: 1.0), Color(red: 0.16, green: 0.84, blue: 0.76)],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                            )
+                            .frame(width: max(8, geo.size.width * usedRatio))
+                            .shadow(color: Color(red: 0.22, green: 0.74, blue: 0.90).opacity(0.38), radius: 3)
+                    }
+                }
+                .frame(height: 5)
+            }
+            .padding(10.5)
+            .liquidGlassCard(cornerRadius: 17, isDark: isDark)
+
+            // 2. 液态玻璃三段切换：一键清缓存 | 大文件排行 | 清理工具
+            HStack(spacing: 3) {
+                ForEach([
+                    ("caches", "一键清缓存", "sparkles"),
+                    ("large", "大文件排行", "chart.bar.doc.horizontal.fill"),
+                    ("tools", "清理工具", "wrench.and.screwdriver.fill")
+                ], id: \.0) { key, label, sym in
+                    let active = ui.cleanerSubTab == key
+                    Button {
+                        withAnimation(.spring(response: 0.30, dampingFraction: 0.80)) {
+                            ui.cleanerSubTab = key
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: sym)
+                                .symbolRenderingMode(.hierarchical)
+                                .font(.system(size: 10, weight: active ? .semibold : .medium))
+                            Text(label)
+                                .font(.system(size: 11, weight: active ? .semibold : .medium))
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                        .liquidGlassMorphThumb(active: active, id: "cleanerThumb", in: glassMorphNS, isDark: isDark)
+                        .foregroundColor(active ? .primary : .secondary)
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(TactilePressStyle())
+                }
+            }
+            .padding(3)
+            .liquidGlassCapsule(tint: nil, clear: true, interactive: false, isDark: isDark)
+
+            if ui.cleanerSubTab == "caches" {
+                // 缓存分类勾选清理列表
+                sectionCard(title: "安全缓存项（从高到低占用排名）", icon: "checkmark.shield.fill") {
+                    if cleaner.categories.isEmpty && cleaner.isScanningCaches {
+                        HStack(spacing: 8) {
+                            ProgressView().scaleEffect(0.7)
+                            Text("正在计算各类缓存占用…")
+                                .font(.system(size: 11.5))
+                                .foregroundColor(.secondary)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 22)
+                    } else {
+                        VStack(spacing: 5.5) {
+                            ForEach(cleaner.categories) { cat in
+                                let tint = Color(hexString: cat.tintHex)
+                                Button {
+                                    cleaner.toggleCategory(cat.id)
+                                } label: {
+                                    HStack(spacing: 9) {
+                                        Image(systemName: cat.selected ? "checkmark.circle.fill" : "circle")
+                                            .font(.system(size: 14))
+                                            .foregroundColor(cat.selected ? Color(red: 0.26, green: 0.72, blue: 1.0) : .secondary.opacity(0.6))
+
+                                        ZStack {
+                                            RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                                                .fill(LinearGradient(colors: [tint.opacity(0.95), tint.opacity(0.68)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                                            Image(systemName: cat.symbol)
+                                                .symbolRenderingMode(.hierarchical)
+                                                .font(.system(size: 11.5, weight: .semibold))
+                                                .foregroundColor(.white)
+                                        }
+                                        .frame(width: 24, height: 24)
+
+                                        VStack(alignment: .leading, spacing: 1.5) {
+                                            Text(cat.name)
+                                                .font(.system(size: 11.5, weight: .semibold))
+                                                .foregroundColor(.primary)
+                                                .lineLimit(1)
+                                            Text("\(cat.subtitle) · \(cat.itemCount) 项")
+                                                .font(.system(size: 9.5))
+                                                .foregroundColor(.secondary)
+                                                .lineLimit(1)
+                                        }
+
+                                        Spacer(minLength: 4)
+
+                                        Text(SystemMonitor.formatBytes(cat.sizeBytes))
+                                            .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                            .foregroundColor(cat.sizeBytes > 500_000_000 ? .orange : (cat.sizeBytes > 0 ? .primary : .secondary))
+                                    }
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 7)
+                                    .liquidGlassWell(cornerRadius: 11, isDark: isDark)
+                                }
+                                .buttonStyle(TactilePressStyle())
+                            }
+                        }
+
+                        Button {
+                            cleaner.cleanSelectedCaches { msg in
+                                actions.showToast(msg)
+                            }
+                        } label: {
+                            HStack(spacing: 6) {
+                                if cleaner.isCleaning {
+                                    ProgressView().scaleEffect(0.6).frame(width: 13, height: 13)
+                                } else {
+                                    Image(systemName: "sparkles")
+                                        .font(.system(size: 12, weight: .semibold))
+                                }
+                                Text(cleaner.isCleaning
+                                     ? "正在安全清理中…"
+                                     : "一键清理已选缓存（预计释放 \(SystemMonitor.formatBytes(cleaner.selectedCacheBytes))）")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 9)
+                            .foregroundColor(.white)
+                            .liquidGlassCapsule(
+                                tint: cleaner.selectedCacheBytes > 0
+                                    ? Color(red: 0.16, green: 0.62, blue: 1.0).opacity(0.85)
+                                    : Color.secondary.opacity(0.3),
+                                interactive: true,
+                                isDark: isDark
+                            )
+                        }
+                        .buttonStyle(TactilePressStyle())
+                        .disabled(cleaner.isCleaning || cleaner.selectedCacheBytes <= 0)
+                        .padding(.top, 4)
+                    }
+                }
+            } else if ui.cleanerSubTab == "large" {
+                // 大文件占用空间从高到低排名（支持多选批量移至废纸篓 + 访达定位）
+                sectionCard(title: "大文件空间排名（共 \(cleaner.largeFiles.count) 个）", icon: "arrow.down.wide.short", trailing: {
+                    HStack(spacing: 4) {
+                        ForEach([50, 100, 500], id: \.self) { mb in
+                            let on = cleaner.minLargeMB == mb
+                            Button {
+                                cleaner.scanLargeFiles(minMB: mb)
+                            } label: {
+                                Text(">\(mb)M")
+                                    .font(.system(size: 9.5, weight: on ? .semibold : .medium, design: .monospaced))
+                                    .padding(.horizontal, 6.5)
+                                    .padding(.vertical, 2.5)
+                                    .foregroundColor(on ? .primary : .secondary)
+                                    .liquidGlassCapsule(tint: on ? Color.blue.opacity(0.32) : nil, interactive: true, isDark: isDark)
+                            }
+                            .buttonStyle(TactilePressStyle())
+                        }
+                    }
+                }) {
+                    if !cleaner.largeFiles.isEmpty {
+                        HStack(spacing: 8) {
+                            Button {
+                                cleaner.toggleSelectAllLarge()
+                            } label: {
+                                Text(cleaner.selectedLargePaths.count == cleaner.largeFiles.count ? "取消全选" : "全选")
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .foregroundColor(.primary)
+                                    .liquidGlassCapsule(tint: nil, interactive: true, isDark: isDark)
+                            }
+                            .buttonStyle(TactilePressStyle())
+
+                            Spacer()
+
+                            if !cleaner.selectedLargePaths.isEmpty {
+                                Button {
+                                    let paths = Array(cleaner.selectedLargePaths)
+                                    cleaner.trashLargeFiles(paths) { msg in actions.showToast(msg) }
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "trash.fill").font(.system(size: 10))
+                                        Text("移至废纸篓 (\(cleaner.selectedLargePaths.count) 项 · \(SystemMonitor.formatBytes(cleaner.selectedLargeBytes)))")
+                                            .font(.system(size: 10.5, weight: .semibold))
+                                    }
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 4.5)
+                                    .foregroundColor(.white)
+                                    .liquidGlassCapsule(tint: Color.red.opacity(0.75), interactive: true, isDark: isDark)
+                                }
+                                .buttonStyle(TactilePressStyle())
+                            } else {
+                                Text("删除将移至废纸篓，可随时恢复")
+                                    .font(.system(size: 9.5))
+                                    .foregroundColor(.secondary)
+                            }
+                        }
+                        .padding(.bottom, 2)
+                    }
+
+                    if cleaner.isScanningLarge && cleaner.largeFiles.isEmpty {
+                        HStack(spacing: 8) {
+                            ProgressView().scaleEffect(0.7)
+                            Text("正在扫描下载/桌面/文稿/影片中的大文件…")
+                                .font(.system(size: 11.5))
+                                .foregroundColor(.secondary)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 22)
+                    } else if cleaner.largeFiles.isEmpty {
+                        Text("未发现大于 \(cleaner.minLargeMB) MB 的个人大文件")
+                            .font(.system(size: 11.5))
+                            .foregroundColor(.secondary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 22)
+                    } else {
+                        let maxBytes = max(1, cleaner.largeFiles.first?.sizeBytes ?? 1)
+                        VStack(spacing: 5.5) {
+                            ForEach(Array(cleaner.largeFiles.enumerated()), id: \.element.id) { idx, file in
+                                let checked = cleaner.selectedLargePaths.contains(file.path)
+                                let ratio = Double(file.sizeBytes) / Double(maxBytes)
+                                let sizeColor: Color = file.sizeBytes >= 1_000_000_000
+                                    ? Color(red: 1.0, green: 0.44, blue: 0.40)
+                                    : (file.sizeBytes >= 250_000_000 ? .orange : Color(red: 0.38, green: 0.72, blue: 1.0))
+
+                                HStack(spacing: 8) {
+                                    Button {
+                                        cleaner.toggleLargeSelection(file.path)
+                                    } label: {
+                                        Image(systemName: checked ? "checkmark.circle.fill" : "circle")
+                                            .font(.system(size: 13.5))
+                                            .foregroundColor(checked ? Color(red: 0.26, green: 0.72, blue: 1.0) : .secondary.opacity(0.6))
+                                    }
+                                    .buttonStyle(.plain)
+
+                                    Text("#\(idx + 1)")
+                                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                        .foregroundColor(idx < 3 ? sizeColor : .secondary)
+                                        .frame(width: 20, alignment: .leading)
+
+                                    Image(nsImage: cleaner.icon(for: file.path))
+                                        .resizable()
+                                        .interpolation(.high)
+                                        .frame(width: 22, height: 22)
+
+                                    VStack(alignment: .leading, spacing: 2.5) {
+                                        Text(file.name)
+                                            .font(.system(size: 11, weight: .semibold))
+                                            .lineLimit(1)
+                                            .truncationMode(.middle)
+                                        HStack(spacing: 5) {
+                                            Text("\(file.relativeDir) · \(DiskCleanerManager.shortDate(file.modifiedAt))")
+                                                .font(.system(size: 9.5))
+                                                .foregroundColor(.secondary)
+                                                .lineLimit(1)
+                                                .truncationMode(.head)
+                                        }
+                                        GeometryReader { geo in
+                                            ZStack(alignment: .leading) {
+                                                Capsule().fill(isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.06))
+                                                Capsule().fill(sizeColor.opacity(0.88)).frame(width: max(4, geo.size.width * ratio))
+                                            }
+                                        }
+                                        .frame(height: 2.5)
+                                    }
+
+                                    Spacer(minLength: 4)
+
+                                    Text(SystemMonitor.formatBytes(file.sizeBytes))
+                                        .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                                        .foregroundColor(sizeColor)
+
+                                    Button {
+                                        cleaner.revealInFinder(file.path)
+                                    } label: {
+                                        Image(systemName: "folder")
+                                            .font(.system(size: 11))
+                                            .foregroundColor(.secondary)
+                                            .padding(4)
+                                    }
+                                    .buttonStyle(TactilePressStyle())
+                                    .help("在访达中定位")
+
+                                    Button {
+                                        cleaner.trashLargeFiles([file.path]) { msg in actions.showToast(msg) }
+                                    } label: {
+                                        Image(systemName: "trash")
+                                            .font(.system(size: 11))
+                                            .foregroundColor(.red.opacity(0.82))
+                                            .padding(4)
+                                    }
+                                    .buttonStyle(TactilePressStyle())
+                                    .help("安全移至废纸篓")
+                                }
+                                .padding(.horizontal, 8.5)
+                                .padding(.vertical, 6.5)
+                                .liquidGlassWell(cornerRadius: 11, isDark: isDark)
+                            }
+                        }
+                    }
+                }
+            } else {
+                // 常用清理工具箱
+                sectionCard(title: "常用磁盘清理与维护工具", icon: "wand.and.stars") {
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 7), GridItem(.flexible(), spacing: 7)], spacing: 7) {
+                        actionTile(
+                            icon: "shippingbox.fill",
+                            title: "清理残留安装包",
+                            sub: cleaner.installerFiles.isEmpty ? "下载目录无 DMG/PKG" : "\(cleaner.installerFiles.count) 个 · \(SystemMonitor.formatBytes(cleaner.totalInstallerBytes))",
+                            tint: Color(red: 0.96, green: 0.46, blue: 0.36)
+                        ) {
+                            cleaner.cleanInstallersInDownloads { msg in actions.showToast(msg) }
+                        }
+
+                        actionTile(
+                            icon: "doc.badge.ellipsis",
+                            title: "清理 .DS_Store",
+                            sub: cleaner.dsStoreCount > 0 ? "下载目录 \(cleaner.dsStoreCount) 个冗余项" : "下载目录已整洁",
+                            tint: Color(red: 0.56, green: 0.48, blue: 1.0)
+                        ) {
+                            cleaner.cleanDSStoreInDownloads { msg in actions.showToast(msg) }
+                        }
+
+                        actionTile(
+                            icon: "trash.slash.fill",
+                            title: "清空废纸篓",
+                            sub: "当前 \(monitor.trashSizeText)",
+                            tint: Color(red: 1.0, green: 0.62, blue: 0.24)
+                        ) {
+                            monitor.emptyTrash { msg in
+                                actions.showToast(msg)
+                                cleaner.scanCaches()
+                            }
+                        }
+
+                        actionTile(
+                            icon: "sparkles.rectangle.stack.fill",
+                            title: "清 Vault 缓存",
+                            sub: "重建缩略图释放空间",
+                            tint: Color(red: 0.18, green: 0.80, blue: 0.74)
+                        ) {
+                            vault.cleanVaultThumbs { msg in
+                                actions.showToast(msg)
+                                cleaner.scanCaches()
+                            }
+                        }
+
+                        actionTile(
+                            icon: "network.badge.shield.half.filled",
+                            title: "刷新 DNS 缓存",
+                            sub: "修复网页解析变慢",
+                            tint: Color(red: 0.26, green: 0.64, blue: 1.0)
+                        ) {
+                            cleaner.flushDNSCache { msg in actions.showToast(msg) }
+                        }
+
+                        actionTile(
+                            icon: "externaldrive.badge.checkmark",
+                            title: "系统储存空间",
+                            sub: "打开 macOS 原生分析",
+                            tint: Color(red: 0.24, green: 0.84, blue: 0.54)
+                        ) {
+                            onClosePopover()
+                            cleaner.openSystemStorageSettings()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Tab 4: 剪贴板 & 随手便签 & 常用片段
     private var clipboardTab: some View {
         VStack(spacing: 10) {
             HStack(spacing: 7) {
@@ -1243,13 +1724,12 @@ struct PopoverView: View {
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(.horizontal, 10)
+                .padding(.horizontal, 11)
                 .padding(.vertical, 7)
-                .background(cardBg, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(cardStroke, lineWidth: 0.6))
+                .liquidGlassCapsule(tint: nil, interactive: false, isDark: isDark)
 
                 Button {
-                    withAnimation(.easeOut(duration: 0.16)) { ui.showScratchpad.toggle() }
+                    withAnimation(.spring(response: 0.26, dampingFraction: 0.82)) { ui.showScratchpad.toggle() }
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "note.text")
@@ -1257,11 +1737,10 @@ struct PopoverView: View {
                         Text("便签")
                             .font(.system(size: 11, weight: .medium))
                     }
-                    .padding(.horizontal, 9)
+                    .padding(.horizontal, 10)
                     .frame(height: 30)
-                    .background(ui.showScratchpad ? Color.blue.opacity(0.22) : subCardBg, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(ui.showScratchpad ? Color.blue.opacity(0.4) : cardStroke, lineWidth: 0.6))
-                    .foregroundColor(ui.showScratchpad ? Color(red: 0.42, green: 0.72, blue: 1.0) : .primary)
+                    .foregroundColor(ui.showScratchpad ? Color(red: 0.42, green: 0.74, blue: 1.0) : .primary)
+                    .liquidGlassCapsule(tint: ui.showScratchpad ? Color.blue.opacity(0.28) : nil, interactive: true, isDark: isDark)
                 }
                 .buttonStyle(TactilePressStyle())
 
@@ -1273,8 +1752,7 @@ struct PopoverView: View {
                         .font(.system(size: 11.5))
                         .foregroundColor(.secondary)
                         .frame(width: 30, height: 30)
-                        .background(cardBg, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(cardStroke, lineWidth: 0.6))
+                        .liquidGlassCapsule(tint: nil, interactive: true, isDark: isDark)
                 }
                 .buttonStyle(TactilePressStyle())
                 .help("清空未置顶剪贴板记录")
@@ -1486,9 +1964,12 @@ struct PopoverView: View {
                 }
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 14)
-            .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(ui.isDropTargeted ? Color.blue.opacity(0.16) : (isDark ? Color.white.opacity(0.05) : Color.white.opacity(0.85))))
-            .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(ui.isDropTargeted ? Color.blue : cardStroke, style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
+            .padding(.vertical, 15)
+            .liquidGlassInteractiveCard(cornerRadius: 16, tint: ui.isDropTargeted ? Color.blue.opacity(0.32) : nil, isDark: isDark)
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(ui.isDropTargeted ? Color.blue.opacity(0.85) : (isDark ? Color.white.opacity(0.22) : Color.black.opacity(0.12)), style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+            )
             .onDrop(of: [.fileURL], isTargeted: $ui.isDropTargeted) { providers in
                 handleDroppedProviders(providers)
                 return true
@@ -1542,7 +2023,7 @@ struct PopoverView: View {
             }
             .padding(.horizontal, 9)
             .padding(.vertical, 7)
-            .background(subCardBg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .liquidGlassWell(cornerRadius: 10, isDark: isDark)
         }
         .buttonStyle(TactilePressStyle())
     }
@@ -1570,10 +2051,10 @@ struct PopoverView: View {
                     } label: {
                         Text(monitor.processSortByCPU ? "按 CPU" : "按内存")
                             .font(.system(size: 10, weight: .semibold))
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2.5)
-                            .background(Color.blue.opacity(0.18), in: Capsule())
-                            .foregroundColor(Color(red: 0.42, green: 0.72, blue: 1.0))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .foregroundColor(Color(red: 0.42, green: 0.74, blue: 1.0))
+                            .liquidGlassCapsule(tint: Color.blue.opacity(0.26), interactive: true, isDark: isDark)
                     }
                     .buttonStyle(TactilePressStyle())
 
@@ -1634,7 +2115,7 @@ struct PopoverView: View {
                         }
                         .padding(.horizontal, 9)
                         .padding(.vertical, 6.5)
-                        .background(subCardBg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .liquidGlassWell(cornerRadius: 10, isDark: isDark)
                     }
                 }
             }
@@ -1998,7 +2479,7 @@ struct PopoverView: View {
             content()
         }
         .padding(9.5)
-        .liquidGlassCard(cornerRadius: 16, isDark: isDark)
+        .liquidGlassTray(cornerRadius: 17, isDark: isDark)
     }
 
     private func actionTile(icon: String, title: String, sub: String, tint: Color, action: @escaping () -> Void) -> some View {
@@ -2175,13 +2656,26 @@ struct PopoverView: View {
 }
 
 private extension View {
-    /// Apple 原生 Liquid Glass 浮动玻璃卡片（macOS 26+ 原生 GPU 光学折射，低版本平滑降级为磨砂玻璃）
+    /// Apple 原生 Liquid Glass 浮动玻璃卡片（带对角镜面折射边缘高光，适合独立数据模块）
     @ViewBuilder
-    func liquidGlassCard(cornerRadius: CGFloat = 16, isDark: Bool) -> some View {
+    func liquidGlassCard(cornerRadius: CGFloat = 17, isDark: Bool) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         if #available(macOS 26.0, *) {
             self
                 .glassEffect(.regular, in: shape)
+                .overlay(
+                    shape.stroke(
+                        LinearGradient(
+                            colors: isDark
+                            ? [Color.white.opacity(0.32), Color.white.opacity(0.04), Color.white.opacity(0.14)]
+                            : [Color.white.opacity(0.85), Color.white.opacity(0.15), Color.white.opacity(0.55)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 0.55
+                    )
+                    .allowsHitTesting(false)
+                )
         } else {
             self
                 .background(.ultraThinMaterial, in: shape)
@@ -2198,15 +2692,91 @@ private extension View {
         }
     }
 
+    /// Apple 原生 Liquid Glass 透明玻璃托盘（.clear 玻璃层，避免“玻璃叠玻璃”发灰，让内部交互磁贴通透悬浮）
+    @ViewBuilder
+    func liquidGlassTray(cornerRadius: CGFloat = 17, isDark: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        if #available(macOS 26.0, *) {
+            self
+                .glassEffect(.clear, in: shape)
+                .overlay(
+                    shape.stroke(
+                        LinearGradient(
+                            colors: isDark
+                            ? [Color.white.opacity(0.22), Color.white.opacity(0.03), Color.white.opacity(0.10)]
+                            : [Color.white.opacity(0.75), Color.black.opacity(0.04)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 0.5
+                    )
+                    .allowsHitTesting(false)
+                )
+        } else {
+            self
+                .background(.ultraThinMaterial, in: shape)
+                .overlay(
+                    shape.stroke(Color.white.opacity(isDark ? 0.16 : 0.65), lineWidth: 0.6)
+                )
+        }
+    }
+
+    /// 轻盈水晶玻璃列表槽（用于进程/剪贴板/文件列表项，保持干净层次不厚重）
+    @ViewBuilder
+    func liquidGlassWell(cornerRadius: CGFloat = 10, isDark: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        self
+            .background(
+                shape.fill(isDark ? Color.white.opacity(0.058) : Color.white.opacity(0.45))
+            )
+            .overlay(
+                shape.stroke(
+                    LinearGradient(
+                        colors: isDark
+                        ? [Color.white.opacity(0.16), Color.white.opacity(0.02)]
+                        : [Color.white.opacity(0.70), Color.black.opacity(0.04)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 0.5
+                )
+                .allowsHitTesting(false)
+            )
+    }
+
     /// Apple 原生交互式 Liquid Glass 磁贴（悬停与按压自带真实液态流光与光学折射）
     @ViewBuilder
     func liquidGlassInteractiveCard(cornerRadius: CGFloat = 12, tint: Color? = nil, isDark: Bool) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         if #available(macOS 26.0, *) {
             if let tint = tint {
-                self.glassEffect(.regular.tint(tint).interactive(), in: shape)
+                self
+                    .glassEffect(.regular.tint(tint).interactive(), in: shape)
+                    .overlay(
+                        shape.stroke(
+                            LinearGradient(
+                                colors: [Color.white.opacity(isDark ? 0.34 : 0.8), Color.white.opacity(0.04)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: 0.5
+                        )
+                        .allowsHitTesting(false)
+                    )
             } else {
-                self.glassEffect(.regular.interactive(), in: shape)
+                self
+                    .glassEffect(.regular.interactive(), in: shape)
+                    .overlay(
+                        shape.stroke(
+                            LinearGradient(
+                                colors: [Color.white.opacity(isDark ? 0.24 : 0.72), Color.white.opacity(0.03), Color.white.opacity(isDark ? 0.10 : 0.3)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: 0.5
+                        )
+                        .allowsHitTesting(false)
+                    )
             }
         } else {
             self
@@ -2257,21 +2827,40 @@ private extension View {
         }
     }
 
-    /// Liquid Glass 分段标签选中滑块
+    /// Apple 原生 Liquid Glass 液态水滴形变选中滑块（glassEffectID 丝滑流体过渡）
     @ViewBuilder
-    func liquidGlassTabThumb(active: Bool, isDark: Bool) -> some View {
-        if active {
-            if #available(macOS 26.0, *) {
-                self.glassEffect(.regular.interactive(), in: Capsule())
-            } else {
-                self
-                    .background(
-                        Capsule().fill(isDark ? Color.white.opacity(0.22) : Color.white)
-                    )
-                    .shadow(color: .black.opacity(0.18), radius: 4, y: 1)
+    func liquidGlassMorphThumb(active: Bool, id: String, in namespace: Namespace.ID, isDark: Bool) -> some View {
+        if #available(macOS 26.0, *) {
+            self.background {
+                if active {
+                    Capsule()
+                        .fill(.clear)
+                        .glassEffect(.regular.interactive(), in: Capsule())
+                        .overlay(
+                            Capsule()
+                                .stroke(
+                                    LinearGradient(
+                                        colors: [Color.white.opacity(isDark ? 0.42 : 0.9), Color.white.opacity(0.05)],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    ),
+                                    lineWidth: 0.55
+                                )
+                                .allowsHitTesting(false)
+                        )
+                        .glassEffectID(id, in: namespace)
+                } else {
+                    Color.white.opacity(0.001)
+                }
             }
         } else {
-            self.background(Color.white.opacity(0.001))
+            if active {
+                self
+                    .background(Capsule().fill(isDark ? Color.white.opacity(0.22) : Color.white))
+                    .shadow(color: .black.opacity(0.18), radius: 4, y: 1)
+            } else {
+                self.background(Color.white.opacity(0.001))
+            }
         }
     }
 }

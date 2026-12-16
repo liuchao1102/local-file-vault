@@ -38,6 +38,7 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
     private let monitor = SystemMonitor()
     private let clipboard = ClipboardManager()
     private let actions = SystemActions()
+    private let cleaner = DiskCleanerManager()
     private let vault = VaultBridge()
     private let appLauncher = AppLauncherManager()
     private let uiState = PopoverUIState()
@@ -162,6 +163,7 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
             monitor: monitor,
             clipboard: clipboard,
             actions: actions,
+            cleaner: cleaner,
             vault: vault,
             appLauncher: appLauncher,
             ui: uiState,
