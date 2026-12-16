@@ -646,7 +646,7 @@
       return { color: '#f59e0b', emblemKey: '测试报告', badge: 'REPORT', motif: 'grid', label: '测试报告样式' };
     }
     if (/测试|质检|边界|压测|批测|异常|qa|test/i.test(leaf)) {
-      return { color: '#f59e0b', emblemKey: '测试点', badge: 'QA', motif: 'grid', label: '测试质检样式' };
+      return { color: '#14b8a6', emblemKey: 'flask', badge: 'TEST', motif: 'grid', label: '测试实验样式' };
     }
     if (/压缩|备份|归档|安装包|zip|rar|7z|dmg|backup/i.test(leaf)) {
       return { color: '#94a3b8', emblemKey: '压缩包', badge: 'ZIP', motif: 'grid', label: '归档压缩样式' };
@@ -768,6 +768,15 @@
         '<path d="M9.1 18.6l2.9-6.6 2.9 6.6M10.2 16.4h3.6" stroke="' + st + '" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>'
       );
     }
+    if (name === 'flask') {
+      return (
+        '<path d="M9.6 10.4h4.8" stroke="' + st + '" stroke-width="1.4" stroke-linecap="round"/>' +
+        '<path d="M10.4 10.6v2.35l-2.85 4.65a1.25 1.25 0 001.07 1.9h6.76a1.25 1.25 0 001.07-1.9l-2.85-4.65V10.6" stroke="' + st + '" stroke-width="1.35" stroke-linejoin="round"/>' +
+        '<path d="M8.85 16.05h6.3l.95 1.55a.85.85 0 01-.73 1.3H8.63a.85.85 0 01-.73-1.3l.95-1.55z" fill="' + fl + '" opacity="0.88"/>' +
+        '<circle cx="11.2" cy="14.55" r="0.72" fill="' + fl + '"/>' +
+        '<circle cx="13.2" cy="13.5" r="0.52" fill="' + fl + '" opacity="0.82"/>'
+      );
+    }
     if (name === '测试计划') {
       return (
         '<path d="M8.6 13.2h6.8M8.6 15.6h6.8M8.6 18h4.2" stroke="' + st + '" stroke-width="1.35" stroke-linecap="round"/>' +
@@ -821,6 +830,7 @@
       '测试点': '#ab8bef',
       '测试用例': '#52cc8f',
       '测试报告': '#edb547',
+      'flask': '#4cc9ba',
       'female': '#eb83ae',
       'male': '#6dadeb',
       '其他': '#b4bdd1'
@@ -930,6 +940,13 @@
         '<rect x="2.8" y="3.4" width="18.4" height="17.2" rx="4.6" fill="' + mc + '" fill-opacity="' + fo + '" stroke="' + mc + '" stroke-width="1.25" stroke-opacity="' + so + '"/>' +
         '<path d="M5.8 4.5H18.2" stroke="' + rim + '" stroke-width="1.2" stroke-linecap="round"/>' +
         '<path d="M8.3 16.4L12 7.6L15.7 16.4M9.6 13.8H14.4" stroke="' + fg + '" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>';
+    } else if (emblemKey === 'flask') {
+      body =
+        '<rect x="2.8" y="3.2" width="18.4" height="17.6" rx="4.8" fill="' + mc + '" fill-opacity="' + fo + '" stroke="' + mc + '" stroke-width="1.25" stroke-opacity="' + so + '"/>' +
+        '<path d="M6.2 4.3H17.8" stroke="' + rim + '" stroke-width="1.2" stroke-linecap="round"/>' +
+        '<path d="M9.3 6.9H14.7M10.3 7.1V10.3L7.2 15.2C6.75 15.9 7.25 16.85 8.1 16.85H15.9C16.75 16.85 17.25 15.9 16.8 15.2L13.7 10.3V7.1" stroke="' + fg + '" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>' +
+        '<path d="M8.6 13.8H15.4L16.35 15.3C16.6 15.7 16.32 16.25 15.84 16.25H8.16C7.68 16.25 7.4 15.7 7.65 15.3L8.6 13.8Z" fill="' + fg + '" opacity="0.9"/>' +
+        '<circle cx="11.2" cy="12.1" r="0.85" fill="' + fg + '"/>';
     } else if (emblemKey === '测试计划') {
       body =
         '<rect x="3.2" y="4.6" width="17.6" height="16.2" rx="4.4" fill="' + mc + '" fill-opacity="' + fo + '" stroke="' + mc + '" stroke-width="1.25" stroke-opacity="' + so + '"/>' +

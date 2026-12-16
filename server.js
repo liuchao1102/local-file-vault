@@ -881,7 +881,7 @@ function inferFolderColorByName(name) {
   if (/api[\s_-]*key|apikey|密钥|凭据|token|cert|证书|(?:^|[^a-z])key(?:[^a-z]|$)/i.test(s)) return '#a855f7';
   if (/服务器|主机|集群|节点|运维|server|vps|host|infra|ops/i.test(s)) return '#0ea5e9';
   if (/代码|接口|脚本|前端|后端|工程|api|code|dev|sql|json/i.test(s)) return '#6366f1';
-  if (/测试|用例|计划|报告|质检|边界|压测|批测|验收|qa|test/i.test(s)) return '#f59e0b';
+  if (/测试|用例|计划|报告|质检|边界|压测|批测|验收|qa|test/i.test(s)) return '#14b8a6';
   if (/压缩|备份|归档|安装包|zip|rar|7z|dmg|backup/i.test(s)) return '#94a3b8';
   if (/pdf|演示|ppt|幻灯片/i.test(s)) return '#fb923c';
   // 任意自定义名称：稳定哈希映射至高质感暗色点缀色盘
