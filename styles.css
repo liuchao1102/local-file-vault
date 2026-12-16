@@ -10409,11 +10409,6 @@ body.is-folder-dragging .folder-card {
   transition: border-color 0.12s ease, opacity 0.12s ease !important;
 }
 
-body.is-folder-dragging .f3d-front {
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-}
-
 .folder-card--nested.is-dragging-folder,
 .subfolder-chip-card.is-dragging-folder,
 .nested-row.is-dragging-folder {
