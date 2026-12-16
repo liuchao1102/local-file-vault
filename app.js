@@ -307,6 +307,7 @@
     sidebarFileCount: document.getElementById('sidebar-file-count'),
     sidebarSearchTrigger: document.getElementById('sidebar-search-trigger'),
     countAll: document.getElementById('count-all'),
+    countApps: document.getElementById('count-apps'),
     countRecent: document.getElementById('count-recent'),
     countStarred: document.getElementById('count-starred'),
     countEdited: document.getElementById('count-edited'),
@@ -2065,6 +2066,7 @@
     var source = state.view === 'trash' ? state.trash : state.files;
 
     var list = source.filter(function (item) {
+      if (state.view === 'apps' && !isAppItem(item)) return false;
       if (state.view === 'recent' && (now - (item.createdAt || 0) > RECENT_MS)) return false;
       if (state.view === 'starred' && !item.starred) return false;
       if (state.view === 'edited' && !((item.versions || 1) > 1)) return false;
@@ -2893,6 +2895,7 @@
 
   function renderSidebar() {
     var now = Date.now();
+    var appsCount = 0;
     var recentCount = 0;
     var starredCount = 0;
     var editedCount = 0;
@@ -2900,6 +2903,7 @@
     var tagCounts = {};
 
     state.files.forEach(function (f) {
+      if (isAppItem(f)) appsCount++;
       if (now - (f.createdAt || 0) <= RECENT_MS) recentCount++;
       if (f.starred) starredCount++;
       if ((f.versions || 1) > 1) editedCount++;
@@ -2914,6 +2918,7 @@
 
     els.sidebarFileCount.textContent = state.files.length + ' 个文件';
     setBadgeCount(els.countAll, state.files.length);
+    setBadgeCount(els.countApps, appsCount);
     setBadgeCount(els.countRecent, recentCount);
     setBadgeCount(els.countStarred, starredCount);
     setBadgeCount(els.countEdited, editedCount);
@@ -3077,7 +3082,7 @@
     if (!els.customFolderTree) return;
     var roots = getChildFolders(null);
     if (roots.length === 0) {
-      els.customFolderTree.innerHTML = '<div class="nested-tree-empty">拖入本地文件夹自动保留层级，或点右上角 + 新建嵌套文件夹</div>';
+      els.customFolderTree.innerHTML = '<div class="nested-tree-empty">拖入本地文件夹自动保留层级，或点右上角 + 新建文件夹</div>';
       updateToggleExpandFoldersBtn();
       return;
     }
@@ -3361,9 +3366,9 @@
               ? '<div class="folder-group-head">' +
                   '<div class="folder-group-head-left">' +
                     '<span class="folder-group-dot" style="background:#818cf8;box-shadow:0 0 8px rgba(129,140,248,0.65)"></span>' +
-                    '<span class="folder-group-title">嵌套文件夹</span>' +
-                    '<span class="folder-group-badge">KNOWLEDGE BASE · ' + rootCustomFolders.length + '</span>' +
-                    '<span class="folder-group-sub">拖入本地目录自动保留多级嵌套结构</span>' +
+                    '<span class="folder-group-title">我的文件夹</span>' +
+                    '<span class="folder-group-badge">MY FOLDERS · ' + rootCustomFolders.length + '</span>' +
+                    '<span class="folder-group-sub">自己创建或拖入本地文件夹，自动保留多级目录结构</span>' +
                   '</div>' +
                 '</div>'
               : '') +
@@ -3373,9 +3378,9 @@
       } else if (state.folderScope === 'custom') {
         groups.push(
           '<div class="folder-scope-empty">' +
-            '<div class="folder-scope-empty-title">还没有嵌套文件夹</div>' +
+            '<div class="folder-scope-empty-title">还没有自建或上传的文件夹</div>' +
             '<div class="folder-scope-empty-sub">直接把桌面或任意本地文件夹拖进窗口，将自动按原多级目录结构归档；也可以点击下方手动创建。</div>' +
-            '<button class="btn btn-primary btn-sm" type="button" data-inline-new-folder>+ 新建嵌套文件夹</button>' +
+            '<button class="btn btn-primary btn-sm" type="button" data-inline-new-folder>+ 新建文件夹</button>' +
           '</div>'
         );
       }
@@ -3461,6 +3466,7 @@
   function renderBreadcrumb() {
     var viewNames = {
       all: '全部文件',
+      apps: '应用程序',
       recent: '最近添加',
       starred: '收藏',
       edited: '已编辑',
@@ -3477,14 +3483,14 @@
     } else if (state.category) {
       parts.push(state.category);
     } else if (!state.folderPage && state.view === 'all' && state.folderScope !== 'all') {
-      var scopeLabels = { custom: '嵌套文件夹', filetype: '文件类型分类', ext: '按后缀名分类', test: '测试专题分类' };
+      var scopeLabels = { custom: '我的文件夹', filetype: '文件类型分类', ext: '按后缀名分类', test: '测试专题分类' };
       if (scopeLabels[state.folderScope]) parts.push(scopeLabels[state.folderScope]);
     }
     if (state.tag) parts.push('#' + state.tag);
     if (state.search) parts.push('"' + state.search + '"');
     els.breadcrumbCurrent.textContent = parts.join(' / ');
     var curCustom = getFolderById(state.customFolderId);
-    var scopeFileTitles = { custom: '嵌套文件夹内文件', filetype: '按文件类型归档', ext: '按后缀名自动归类', test: '测试专题文档' };
+    var scopeFileTitles = { custom: '我的文件夹内文件', filetype: '按文件类型归档', ext: '按后缀名自动归类', test: '测试专题文档' };
     els.filesSectionTitle.textContent =
       (curCustom && curCustom.name) ||
       (state.extFilter && getExtMeta(state.extFilter).displayName) ||
@@ -3571,7 +3577,17 @@
       els.emptyState.classList.remove('hidden');
       renderBatchBar();
 
-      if (state.files.length === 0 && state.view !== 'trash') {
+      if (state.view === 'apps') {
+        els.emptyIcon.innerHTML = emptyStateSvg('vault');
+        els.emptyTitle.textContent = '还没有导入应用程序';
+        els.emptyDesc.textContent = '可直接将桌面或本机应用（.app / .exe / .lnk）拖进窗口，或点击下方「导入本机应用」批量勾选，自动归入「应用程序」文件夹，点击即可直接启动。';
+        els.emptyBtnImport.classList.add('hidden');
+        els.emptyBtnDesktop.textContent = '导入本机应用';
+        els.emptyActions.classList.remove('hidden');
+        els.emptyFilterActions.classList.add('hidden');
+      } else if (state.files.length === 0 && state.view !== 'trash') {
+        els.emptyBtnImport.classList.remove('hidden');
+        els.emptyBtnDesktop.textContent = '从桌面导入';
         els.emptyIcon.innerHTML = emptyStateSvg('vault');
         els.emptyTitle.textContent = '文件库还是空的';
         els.emptyDesc.textContent = '拖拽任意文件或文件夹到这里，或点击下方按钮导入独立副本（您的桌面原文件绝不会被移动或删除）。';
@@ -7380,7 +7396,9 @@
       closeDrawer();
       openDesktopModal();
     });
-    els.emptyBtnDesktop.addEventListener('click', openDesktopModal);
+    els.emptyBtnDesktop.addEventListener('click', function () {
+      openDesktopModal(state.view === 'apps' ? 'apps' : 'desktop');
+    });
     els.btnCloseDesktop.addEventListener('click', closeDesktopModal);
     els.btnCancelDesktop.addEventListener('click', closeDesktopModal);
     els.btnDesktopRefresh.addEventListener('click', function () {
