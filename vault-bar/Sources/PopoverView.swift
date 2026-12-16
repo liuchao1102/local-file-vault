@@ -76,10 +76,19 @@ struct VaultVMarkShape: Shape {
     }
 }
 
+struct PendingConfirmAction {
+    let title: String
+    let message: String
+    let confirmLabel: String
+    let isDestructive: Bool
+    let onConfirm: () -> Void
+}
+
 final class PopoverUIState: ObservableObject {
     @Published var selectedTab: BarTab = .overview
     @Published var wellnessMode: String = "pomodoro" // "pomodoro" | "timer" | "water"
     @Published var cleanerSubTab: String = "caches"  // "caches" | "large" | "tools"
+    @Published var pendingConfirm: PendingConfirmAction? = nil
     @Published var clipQuery: String = ""
     @Published var showScratchpad: Bool = false
     @Published var showSnippetEditor: Bool = false
@@ -279,7 +288,8 @@ struct PopoverView: View {
     @ViewBuilder
     private func wrapLiquidGlassContainer<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         if #available(macOS 26.0, *) {
-            GlassEffectContainer(spacing: 12) {
+            // spacing 设为 2：既保留 glassEffectID 液态滑块形变，又防止网格中相邻按钮（间距 6~8pt）粘连融合
+            GlassEffectContainer(spacing: 2) {
                 content()
             }
         } else {
@@ -335,6 +345,84 @@ struct PopoverView: View {
                 .shadow(color: .black.opacity(0.26), radius: 14, y: 6)
                 .padding(.bottom, 48)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+
+            // 删除 / 清理操作液态玻璃确认弹窗（不触发 NSPopover 自动关闭，安全防误删）
+            if let confirm = ui.pendingConfirm {
+                ZStack {
+                    Color.black.opacity(isDark ? 0.42 : 0.24)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            withAnimation(.easeOut(duration: 0.16)) { ui.pendingConfirm = nil }
+                        }
+
+                    VStack(spacing: 12) {
+                        ZStack {
+                            Circle()
+                                .fill((confirm.isDestructive ? Color.red : Color.blue).opacity(0.18))
+                                .frame(width: 42, height: 42)
+                            Image(systemName: confirm.isDestructive ? "trash.fill" : "exclamationmark.triangle.fill")
+                                .symbolRenderingMode(.hierarchical)
+                                .font(.system(size: 18, weight: .semibold))
+                                .foregroundColor(confirm.isDestructive ? Color(red: 1.0, green: 0.42, blue: 0.38) : Color(red: 0.32, green: 0.68, blue: 1.0))
+                        }
+
+                        VStack(spacing: 5) {
+                            Text(confirm.title)
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundColor(.primary)
+                                .multilineTextAlignment(.center)
+                            Text(confirm.message)
+                                .font(.system(size: 11))
+                                .foregroundColor(.secondary)
+                                .multilineTextAlignment(.center)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        HStack(spacing: 8) {
+                            Button {
+                                withAnimation(.easeOut(duration: 0.16)) { ui.pendingConfirm = nil }
+                            } label: {
+                                Text("取消")
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 7.5)
+                                    .foregroundColor(.primary)
+                                    .contentShape(Capsule())
+                                    .liquidGlassCapsule(tint: nil, clear: true, interactive: true, isDark: isDark)
+                            }
+                            .buttonStyle(TactilePressStyle())
+
+                            Button {
+                                let handler = confirm.onConfirm
+                                withAnimation(.easeOut(duration: 0.16)) { ui.pendingConfirm = nil }
+                                handler()
+                            } label: {
+                                Text(confirm.confirmLabel)
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 7.5)
+                                    .foregroundColor(.white)
+                                    .contentShape(Capsule())
+                                    .liquidGlassCapsule(
+                                        tint: confirm.isDestructive
+                                            ? Color(red: 0.96, green: 0.28, blue: 0.26).opacity(0.86)
+                                            : Color(red: 0.16, green: 0.56, blue: 1.0).opacity(0.86),
+                                        interactive: true,
+                                        isDark: isDark
+                                    )
+                            }
+                            .buttonStyle(TactilePressStyle())
+                        }
+                    }
+                    .padding(18)
+                    .frame(width: 316)
+                    .liquidGlassCard(cornerRadius: 20, isDark: isDark)
+                    .shadow(color: .black.opacity(0.42), radius: 24, y: 10)
+                    .transition(.scale(scale: 0.92).combined(with: .opacity))
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .transition(.opacity)
             }
         }
         .frame(width: 448, height: 656)
@@ -587,7 +675,17 @@ struct PopoverView: View {
                         actions.captureToVault(onClosePopover: onClosePopover, vault: vault)
                     }
                     actionTile(icon: "trash.slash", title: "清空废纸篓", sub: "当前 \(monitor.trashSizeText)", tint: Color(red: 1.0, green: 0.62, blue: 0.26)) {
-                        monitor.emptyTrash { msg in actions.showToast(msg) }
+                        requestConfirm(
+                            title: "确认永久清空废纸篓？",
+                            message: "当前废纸篓共 \(monitor.trashSizeText)，清空后其中的文件将无法恢复。",
+                            confirmLabel: "清空废纸篓",
+                            isDestructive: true
+                        ) {
+                            monitor.emptyTrash { msg in
+                                actions.showToast(msg)
+                                cleaner.scanCaches()
+                            }
+                        }
                     }
                 }
             }
@@ -969,29 +1067,46 @@ struct PopoverView: View {
                 .help("刷新应用列表")
             }
 
-            // 4列 × 2行自适应分类网格：8 个全部分类完整展示，绝不截断
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
+            // 4列 × 2行自适应分类网格：独立清晰胶囊、零粘连、全区域响应、选中态高对比
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: 4), spacing: 7) {
                 ForEach(filterItems, id: \.self) { f in
                     let active = ui.appFilter == f
                     let cnt = appLauncher.count(forFilter: f)
                     Button {
-                        ui.appFilter = f
+                        withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                            ui.appFilter = f
+                        }
                     } label: {
                         HStack(spacing: 3) {
                             Text(f)
                                 .lineLimit(1)
                             if cnt > 0 {
                                 Text("\(cnt)")
-                                    .font(.system(size: 9.5, design: .monospaced))
-                                    .opacity(0.75)
+                                    .font(.system(size: 9.5, weight: active ? .semibold : .regular, design: .monospaced))
+                                    .opacity(active ? 0.92 : 0.68)
                             }
                         }
                         .font(.system(size: 10.5, weight: active ? .semibold : .medium))
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 5.5)
-                        .foregroundColor(active ? .primary : .secondary)
-                        .liquidGlassCapsule(tint: active ? (isDark ? Color.white.opacity(0.22) : Color.black.opacity(0.10)) : nil, interactive: true, isDark: isDark)
+                        .padding(.vertical, 6)
+                        .foregroundColor(active ? .white : .primary.opacity(0.82))
                         .contentShape(Capsule())
+                        .liquidGlassCapsule(
+                            tint: active ? Color(red: 0.16, green: 0.54, blue: 1.0).opacity(0.78) : nil,
+                            clear: !active,
+                            interactive: true,
+                            isDark: isDark
+                        )
+                        .overlay(
+                            Capsule()
+                                .stroke(
+                                    active
+                                    ? Color.white.opacity(0.36)
+                                    : (isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.08)),
+                                    lineWidth: 0.55
+                                )
+                                .allowsHitTesting(false)
+                        )
                     }
                     .buttonStyle(TactilePressStyle())
                 }
@@ -1440,8 +1555,18 @@ struct PopoverView: View {
                         }
 
                         Button {
-                            cleaner.cleanSelectedCaches { msg in
-                                actions.showToast(msg)
+                            let selected = cleaner.categories.filter { $0.selected && $0.sizeBytes > 0 }
+                            let names = selected.map { $0.name }.joined(separator: "、")
+                            let sizeText = SystemMonitor.formatBytes(cleaner.selectedCacheBytes)
+                            requestConfirm(
+                                title: "确认清理已选缓存？",
+                                message: "即将清理：\(names)\n预计释放 \(sizeText)，缓存会在应用需要时自动重建。",
+                                confirmLabel: "开始清理",
+                                isDestructive: false
+                            ) {
+                                cleaner.cleanSelectedCaches { msg in
+                                    actions.showToast(msg)
+                                }
                             }
                         } label: {
                             HStack(spacing: 6) {
@@ -1511,7 +1636,16 @@ struct PopoverView: View {
                             if !cleaner.selectedLargePaths.isEmpty {
                                 Button {
                                     let paths = Array(cleaner.selectedLargePaths)
-                                    cleaner.trashLargeFiles(paths) { msg in actions.showToast(msg) }
+                                    let cnt = paths.count
+                                    let totalText = SystemMonitor.formatBytes(cleaner.selectedLargeBytes)
+                                    requestConfirm(
+                                        title: "确认批量删除 \(cnt) 个大文件？",
+                                        message: "共占用 \(totalText)，这些文件将被安全移至废纸篓，移入后仍可在访达废纸篓中恢复。",
+                                        confirmLabel: "移至废纸篓",
+                                        isDestructive: true
+                                    ) {
+                                        cleaner.trashLargeFiles(paths) { msg in actions.showToast(msg) }
+                                    }
                                 } label: {
                                     HStack(spacing: 4) {
                                         Image(systemName: "trash.fill").font(.system(size: 10))
@@ -1617,7 +1751,14 @@ struct PopoverView: View {
                                     .help("在访达中定位")
 
                                     Button {
-                                        cleaner.trashLargeFiles([file.path]) { msg in actions.showToast(msg) }
+                                        requestConfirm(
+                                            title: "确认删除该大文件？",
+                                            message: "「\(file.name)」（\(SystemMonitor.formatBytes(file.sizeBytes))）\n位置：\(file.relativeDir)\n\n文件将被安全移至废纸篓，随时可恢复。",
+                                            confirmLabel: "移至废纸篓",
+                                            isDestructive: true
+                                        ) {
+                                            cleaner.trashLargeFiles([file.path]) { msg in actions.showToast(msg) }
+                                        }
                                     } label: {
                                         Image(systemName: "trash")
                                             .font(.system(size: 11))
@@ -1644,7 +1785,18 @@ struct PopoverView: View {
                             sub: cleaner.installerFiles.isEmpty ? "下载目录无 DMG/PKG" : "\(cleaner.installerFiles.count) 个 · \(SystemMonitor.formatBytes(cleaner.totalInstallerBytes))",
                             tint: Color(red: 0.96, green: 0.46, blue: 0.36)
                         ) {
-                            cleaner.cleanInstallersInDownloads { msg in actions.showToast(msg) }
+                            if cleaner.installerFiles.isEmpty {
+                                actions.showToast("下载目录暂无残留 .dmg / .pkg 安装包")
+                            } else {
+                                requestConfirm(
+                                    title: "确认清理残留安装包？",
+                                    message: "将把下载目录中 \(cleaner.installerFiles.count) 个安装包（共 \(SystemMonitor.formatBytes(cleaner.totalInstallerBytes))）安全移至废纸篓。",
+                                    confirmLabel: "移至废纸篓",
+                                    isDestructive: true
+                                ) {
+                                    cleaner.cleanInstallersInDownloads { msg in actions.showToast(msg) }
+                                }
+                            }
                         }
 
                         actionTile(
@@ -1662,9 +1814,16 @@ struct PopoverView: View {
                             sub: "当前 \(monitor.trashSizeText)",
                             tint: Color(red: 1.0, green: 0.62, blue: 0.24)
                         ) {
-                            monitor.emptyTrash { msg in
-                                actions.showToast(msg)
-                                cleaner.scanCaches()
+                            requestConfirm(
+                                title: "确认永久清空废纸篓？",
+                                message: "当前废纸篓共 \(monitor.trashSizeText)，清空后其中的文件将无法恢复。",
+                                confirmLabel: "清空废纸篓",
+                                isDestructive: true
+                            ) {
+                                monitor.emptyTrash { msg in
+                                    actions.showToast(msg)
+                                    cleaner.scanCaches()
+                                }
                             }
                         }
 
@@ -1969,6 +2128,7 @@ struct PopoverView: View {
             .overlay(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .strokeBorder(ui.isDropTargeted ? Color.blue.opacity(0.85) : (isDark ? Color.white.opacity(0.22) : Color.black.opacity(0.12)), style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+                    .allowsHitTesting(false)
             )
             .onDrop(of: [.fileURL], isTargeted: $ui.isDropTargeted) { providers in
                 handleDroppedProviders(providers)
@@ -2033,7 +2193,17 @@ struct PopoverView: View {
         VStack(spacing: 10) {
             HStack(spacing: 7) {
                 compactMaintainTile(icon: "trash.fill", title: "清空废纸篓", sub: monitor.trashSizeText, tint: Color(red: 1.0, green: 0.62, blue: 0.26)) {
-                    monitor.emptyTrash { msg in actions.showToast(msg) }
+                    requestConfirm(
+                        title: "确认永久清空废纸篓？",
+                        message: "当前废纸篓共 \(monitor.trashSizeText)，清空后其中的文件将无法恢复。",
+                        confirmLabel: "清空废纸篓",
+                        isDestructive: true
+                    ) {
+                        monitor.emptyTrash { msg in
+                            actions.showToast(msg)
+                            cleaner.scanCaches()
+                        }
+                    }
                 }
                 compactMaintainTile(icon: "sparkles", title: "清Vault缓存", sub: "缩略图预览", tint: Color(red: 0.34, green: 0.66, blue: 1.0)) {
                     vault.cleanVaultThumbs { msg in actions.showToast(msg) }
@@ -2633,6 +2803,24 @@ struct PopoverView: View {
         .buttonStyle(TactilePressStyle())
     }
 
+    private func requestConfirm(
+        title: String,
+        message: String,
+        confirmLabel: String,
+        isDestructive: Bool,
+        onConfirm: @escaping () -> Void
+    ) {
+        withAnimation(.spring(response: 0.24, dampingFraction: 0.84)) {
+            ui.pendingConfirm = PendingConfirmAction(
+                title: title,
+                message: message,
+                confirmLabel: confirmLabel,
+                isDestructive: isDestructive,
+                onConfirm: onConfirm
+            )
+        }
+    }
+
     private func handleDroppedProviders(_ providers: [NSItemProvider]) {
         let group = DispatchGroup()
         var urls: [URL] = []
@@ -2656,13 +2844,18 @@ struct PopoverView: View {
 }
 
 private extension View {
-    /// Apple 原生 Liquid Glass 浮动玻璃卡片（带对角镜面折射边缘高光，适合独立数据模块）
+    /// Apple 原生 Liquid Glass 浮动玻璃卡片（玻璃层置底并关闭命中拦截，确保内部任意按钮 100% 灵敏响应）
     @ViewBuilder
     func liquidGlassCard(cornerRadius: CGFloat = 17, isDark: Bool) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         if #available(macOS 26.0, *) {
             self
-                .glassEffect(.regular, in: shape)
+                .background {
+                    shape
+                        .fill(.clear)
+                        .glassEffect(.regular, in: shape)
+                        .allowsHitTesting(false)
+                }
                 .overlay(
                     shape.stroke(
                         LinearGradient(
@@ -2688,17 +2881,23 @@ private extension View {
                         ),
                         lineWidth: 0.7
                     )
+                    .allowsHitTesting(false)
                 )
         }
     }
 
-    /// Apple 原生 Liquid Glass 透明玻璃托盘（.clear 玻璃层，避免“玻璃叠玻璃”发灰，让内部交互磁贴通透悬浮）
+    /// Apple 原生 Liquid Glass 透明玻璃托盘（.clear 玻璃层置底不拦截点击，避免“玻璃叠玻璃”发灰与吞点击）
     @ViewBuilder
     func liquidGlassTray(cornerRadius: CGFloat = 17, isDark: Bool) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         if #available(macOS 26.0, *) {
             self
-                .glassEffect(.clear, in: shape)
+                .background {
+                    shape
+                        .fill(.clear)
+                        .glassEffect(.clear, in: shape)
+                        .allowsHitTesting(false)
+                }
                 .overlay(
                     shape.stroke(
                         LinearGradient(
@@ -2717,6 +2916,7 @@ private extension View {
                 .background(.ultraThinMaterial, in: shape)
                 .overlay(
                     shape.stroke(Color.white.opacity(isDark ? 0.16 : 0.65), lineWidth: 0.6)
+                        .allowsHitTesting(false)
                 )
         }
     }
@@ -2728,6 +2928,7 @@ private extension View {
         self
             .background(
                 shape.fill(isDark ? Color.white.opacity(0.058) : Color.white.opacity(0.45))
+                    .allowsHitTesting(false)
             )
             .overlay(
                 shape.stroke(
@@ -2744,44 +2945,45 @@ private extension View {
             )
     }
 
-    /// Apple 原生交互式 Liquid Glass 磁贴（悬停与按压自带真实液态流光与光学折射）
+    /// Apple 原生交互式 Liquid Glass 磁贴（玻璃置于 background 且不吞 ScrollView 内按钮点击）
     @ViewBuilder
     func liquidGlassInteractiveCard(cornerRadius: CGFloat = 12, tint: Color? = nil, isDark: Bool) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         if #available(macOS 26.0, *) {
-            if let tint = tint {
-                self
-                    .glassEffect(.regular.tint(tint).interactive(), in: shape)
-                    .overlay(
-                        shape.stroke(
-                            LinearGradient(
-                                colors: [Color.white.opacity(isDark ? 0.34 : 0.8), Color.white.opacity(0.04)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            lineWidth: 0.5
-                        )
-                        .allowsHitTesting(false)
+            self
+                .contentShape(shape)
+                .background {
+                    if let tint = tint {
+                        shape
+                            .fill(.clear)
+                            .glassEffect(.regular.tint(tint).interactive(), in: shape)
+                            .allowsHitTesting(false)
+                    } else {
+                        shape
+                            .fill(.clear)
+                            .glassEffect(.regular.interactive(), in: shape)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .overlay(
+                    shape.stroke(
+                        LinearGradient(
+                            colors: tint != nil
+                            ? [Color.white.opacity(isDark ? 0.34 : 0.8), Color.white.opacity(0.04)]
+                            : [Color.white.opacity(isDark ? 0.24 : 0.72), Color.white.opacity(0.03), Color.white.opacity(isDark ? 0.10 : 0.3)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 0.5
                     )
-            } else {
-                self
-                    .glassEffect(.regular.interactive(), in: shape)
-                    .overlay(
-                        shape.stroke(
-                            LinearGradient(
-                                colors: [Color.white.opacity(isDark ? 0.24 : 0.72), Color.white.opacity(0.03), Color.white.opacity(isDark ? 0.10 : 0.3)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            lineWidth: 0.5
-                        )
-                        .allowsHitTesting(false)
-                    )
-            }
+                    .allowsHitTesting(false)
+                )
         } else {
             self
+                .contentShape(shape)
                 .background(
                     shape.fill(tint ?? (isDark ? Color.white.opacity(0.07) : Color.black.opacity(0.04)))
+                        .allowsHitTesting(false)
                 )
                 .overlay(
                     shape.stroke(
@@ -2792,75 +2994,86 @@ private extension View {
                         ),
                         lineWidth: 0.55
                     )
+                    .allowsHitTesting(false)
                 )
         }
     }
 
-    /// Apple 原生 Liquid Glass 胶囊（支持 clear 透明槽 / tint 染色 / interactive 交互光晕）
+    /// Apple 原生 Liquid Glass 胶囊（玻璃置底 + allowsHitTesting(false)，彻底修复 ScrollView / Grid 内点击失效）
     @ViewBuilder
     func liquidGlassCapsule(tint: Color? = nil, clear: Bool = false, interactive: Bool = true, isDark: Bool) -> some View {
         if #available(macOS 26.0, *) {
-            if clear {
-                if interactive {
-                    self.glassEffect(.clear.interactive(), in: Capsule())
-                } else {
-                    self.glassEffect(.clear, in: Capsule())
+            self
+                .background {
+                    if clear {
+                        Capsule()
+                            .fill(.clear)
+                            .glassEffect(interactive ? .clear.interactive() : .clear, in: Capsule())
+                            .allowsHitTesting(false)
+                    } else if let tint = tint {
+                        Capsule()
+                            .fill(.clear)
+                            .glassEffect(interactive ? .regular.tint(tint).interactive() : .regular.tint(tint), in: Capsule())
+                            .allowsHitTesting(false)
+                    } else {
+                        Capsule()
+                            .fill(.clear)
+                            .glassEffect(interactive ? .regular.interactive() : .regular, in: Capsule())
+                            .allowsHitTesting(false)
+                    }
                 }
-            } else if let tint = tint {
-                if interactive {
-                    self.glassEffect(.regular.tint(tint).interactive(), in: Capsule())
-                } else {
-                    self.glassEffect(.regular.tint(tint), in: Capsule())
-                }
-            } else {
-                if interactive {
-                    self.glassEffect(.regular.interactive(), in: Capsule())
-                } else {
-                    self.glassEffect(.regular, in: Capsule())
-                }
-            }
         } else {
             self
                 .background(
                     Capsule().fill(tint ?? (clear ? (isDark ? Color.black.opacity(0.24) : Color.black.opacity(0.055)) : (isDark ? Color.white.opacity(0.09) : Color.white.opacity(0.8))))
+                        .allowsHitTesting(false)
                 )
         }
     }
 
-    /// Apple 原生 Liquid Glass 液态水滴形变选中滑块（glassEffectID 丝滑流体过渡）
+    /// Apple 原生 Liquid Glass 液态水滴形变选中滑块（全区域可点击 + glassEffectID 流体过渡）
     @ViewBuilder
     func liquidGlassMorphThumb(active: Bool, id: String, in namespace: Namespace.ID, isDark: Bool) -> some View {
         if #available(macOS 26.0, *) {
-            self.background {
-                if active {
-                    Capsule()
-                        .fill(.clear)
-                        .glassEffect(.regular.interactive(), in: Capsule())
-                        .overlay(
-                            Capsule()
-                                .stroke(
-                                    LinearGradient(
-                                        colors: [Color.white.opacity(isDark ? 0.42 : 0.9), Color.white.opacity(0.05)],
-                                        startPoint: .top,
-                                        endPoint: .bottom
-                                    ),
-                                    lineWidth: 0.55
-                                )
-                                .allowsHitTesting(false)
-                        )
-                        .glassEffectID(id, in: namespace)
-                } else {
-                    Color.white.opacity(0.001)
+            self
+                .contentShape(Capsule())
+                .background {
+                    if active {
+                        Capsule()
+                            .fill(.clear)
+                            .glassEffect(.regular.interactive(), in: Capsule())
+                            .overlay(
+                                Capsule()
+                                    .stroke(
+                                        LinearGradient(
+                                            colors: [Color.white.opacity(isDark ? 0.42 : 0.9), Color.white.opacity(0.05)],
+                                            startPoint: .top,
+                                            endPoint: .bottom
+                                        ),
+                                        lineWidth: 0.55
+                                    )
+                                    .allowsHitTesting(false)
+                            )
+                            .glassEffectID(id, in: namespace)
+                            .allowsHitTesting(false)
+                    } else {
+                        Color.white.opacity(0.001)
+                            .allowsHitTesting(false)
+                    }
                 }
-            }
         } else {
-            if active {
-                self
-                    .background(Capsule().fill(isDark ? Color.white.opacity(0.22) : Color.white))
-                    .shadow(color: .black.opacity(0.18), radius: 4, y: 1)
-            } else {
-                self.background(Color.white.opacity(0.001))
-            }
+            self
+                .contentShape(Capsule())
+                .background {
+                    if active {
+                        Capsule().fill(isDark ? Color.white.opacity(0.22) : Color.white)
+                            .shadow(color: .black.opacity(0.18), radius: 4, y: 1)
+                            .allowsHitTesting(false)
+                    } else {
+                        Color.white.opacity(0.001)
+                            .allowsHitTesting(false)
+                    }
+                }
         }
     }
 }
