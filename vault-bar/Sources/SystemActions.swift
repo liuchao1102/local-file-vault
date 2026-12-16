@@ -970,23 +970,40 @@ final class SystemActions: ObservableObject {
         showToast("已复制二维码图片，可直接 ⌘V 发送")
     }
 
-    func generateStrongPassword(length: Int = 18) -> String {
-        let chars = Array("ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*-_")
-        return String((0..<length).map { _ in chars.randomElement()! })
-    }
+    func generateStrongPassword(
+        length: Int = 16,
+        includeUpper: Bool = true,
+        includeLower: Bool = true,
+        includeDigits: Bool = true,
+        includeSymbols: Bool = true
+    ) -> String {
+        let upper = Array("ABCDEFGHJKLMNPQRSTUVWXYZ")
+        let lower = Array("abcdefghijkmnopqrstuvwxyz")
+        let digits = Array("23456789")
+        let symbols = Array("!@#$%^&*-_+=?")
 
-    func formatClipboardJSON(clipboard: ClipboardManager) {
-        let raw = NSPasteboard.general.string(forType: .string) ?? ""
-        guard let data = raw.data(using: .utf8),
-              let obj = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]),
-              let pretty = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys]),
-              let out = String(data: pretty, encoding: .utf8) else {
-            showToast("剪贴板内容不是有效 JSON")
-            return
+        var pools: [[Character]] = []
+        if includeUpper { pools.append(upper) }
+        if includeLower { pools.append(lower) }
+        if includeDigits { pools.append(digits) }
+        if includeSymbols { pools.append(symbols) }
+        if pools.isEmpty { pools = [lower, digits] }
+
+        let targetLen = max(4, min(64, length))
+        var result: [Character] = []
+        // 确保每个已勾选的字符类型至少出现 1 位
+        for pool in pools.prefix(targetLen) {
+            if let ch = pool.randomElement() {
+                result.append(ch)
+            }
         }
-        clipboard.copyPlain(out)
-        clipboard.insert(content: out, kind: "text")
-        showToast("JSON 已美化并写回剪贴板")
+        let merged = pools.flatMap { $0 }
+        while result.count < targetLen {
+            if let ch = merged.randomElement() {
+                result.append(ch)
+            }
+        }
+        return String(result.shuffled())
     }
 
     private func postSystemNotification(title: String, body: String) {

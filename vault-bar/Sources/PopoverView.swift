@@ -101,6 +101,11 @@ final class PopoverUIState: ObservableObject {
     @Published var newSnippetBody: String = ""
     @Published var qrInput: String = ""
     @Published var generatedPassword: String = ""
+    @Published var pwdLength: Int = 16
+    @Published var pwdUseUpper: Bool = true
+    @Published var pwdUseLower: Bool = true
+    @Published var pwdUseDigits: Bool = true
+    @Published var pwdUseSymbols: Bool = true
     @Published var isDropTargeted: Bool = false
     @Published var statusMode: StatusDisplayMode = StatusDisplayMode(rawValue: UserDefaults.standard.string(forKey: "VaultBarStatusMode") ?? "cpumem") ?? .cpuMem
 
@@ -490,7 +495,7 @@ struct PopoverView: View {
         }
         .onAppear {
             if ui.generatedPassword.isEmpty {
-                ui.generatedPassword = actions.generateStrongPassword()
+                regeneratePassword()
             }
             if ui.qrInput.isEmpty && actions.localIP != "未连接" {
                 ui.qrInput = "http://\(actions.localIP):7788"
@@ -3496,8 +3501,8 @@ struct PopoverView: View {
                 }
             }
 
-            // 3. 手机扫码快传 · 二维码 & 实用工具
-            sectionCard(title: "手机扫码快传 · 二维码 & 实用工具", icon: "qrcode") {
+            // 3. 手机扫码快传 · 二维码 & 随机密码生成器
+            sectionCard(title: "手机扫码快传 · 二维码 & 随机密码", icon: "qrcode") {
                 VStack(spacing: 8) {
                     HStack(spacing: 6) {
                         TextField("输入任意链接或文字，手机扫码即传…", text: $ui.qrInput)
@@ -3553,55 +3558,170 @@ struct PopoverView: View {
 
                     Rectangle().fill(hairline).frame(height: 0.5)
 
-                    HStack(spacing: 6) {
-                        Text(ui.generatedPassword)
-                            .font(.system(size: 11, design: .monospaced))
-                            .lineLimit(1)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5.5)
-                            .background(subCardBg, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                        Button {
-                            ui.generatedPassword = actions.generateStrongPassword()
-                        } label: {
-                            Image(systemName: "arrow.clockwise").font(.system(size: 11))
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        Button("复制") {
-                            clipboard.copyPlain(ui.generatedPassword)
-                            actions.showToast("已复制强密码")
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                    }
+                    // 随机密码生成器（可自由勾选 大写/小写/数字/特殊字符 + 密码长度）
+                    VStack(spacing: 7) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "key.fill")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundColor(Color(red: 0.34, green: 0.72, blue: 1.0))
+                            Text("随机密码生成器")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundColor(.primary)
 
-                    HStack(spacing: 8) {
-                        Button {
-                            actions.formatClipboardJSON(clipboard: clipboard)
-                        } label: {
-                            Label("美化剪贴板 JSON", systemImage: "curlybraces")
-                                .font(.system(size: 11, weight: .medium))
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
+                            let strength = passwordStrengthInfo
+                            Text(strength.label)
+                                .font(.system(size: 9, weight: .semibold))
+                                .padding(.horizontal, 5.5)
+                                .padding(.vertical, 1.5)
+                                .background(Capsule().fill(strength.color.opacity(isDark ? 0.22 : 0.14)))
+                                .foregroundColor(strength.color)
 
-                        Button {
-                            let uuid = UUID().uuidString.lowercased()
-                            clipboard.copyPlain(uuid)
-                            actions.showToast("已复制 UUID")
-                        } label: {
-                            Label("生成 UUID", systemImage: "number")
-                                .font(.system(size: 11, weight: .medium))
-                                .frame(maxWidth: .infinity)
+                            Spacer()
+
+                            Text("\(ui.pwdLength) 位")
+                                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                .foregroundColor(.secondary)
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
+
+                        // 密码展示框 + 刷新 + 复制
+                        HStack(spacing: 6) {
+                            Button {
+                                clipboard.copyPlain(ui.generatedPassword)
+                                actions.showToast("已复制随机密码")
+                            } label: {
+                                Text(ui.generatedPassword)
+                                    .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                                    .foregroundColor(.primary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 6.5)
+                                    .liquidGlassWell(cornerRadius: 8, isDark: isDark)
+                            }
+                            .buttonStyle(TactilePressStyle())
+                            .help("点击直接复制随机密码")
+
+                            Button {
+                                regeneratePassword()
+                            } label: {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundColor(.primary)
+                                    .frame(width: 28, height: 28)
+                                    .liquidGlassCapsule(tint: nil, interactive: true, isDark: isDark)
+                            }
+                            .buttonStyle(TactilePressStyle())
+                            .help("重新生成随机密码")
+
+                            Button {
+                                clipboard.copyPlain(ui.generatedPassword)
+                                actions.showToast("已复制随机密码")
+                            } label: {
+                                Text("复制")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, 10)
+                                    .frame(height: 28)
+                                    .liquidGlassCapsule(tint: Color(red: 0.18, green: 0.56, blue: 1.0).opacity(0.88), interactive: true, isDark: isDark)
+                            }
+                            .buttonStyle(TactilePressStyle())
+                        }
+
+                        // 字符类型组合开关（至少保留 1 项）
+                        HStack(spacing: 5) {
+                            passwordOptionToggle(title: "大写 A-Z", active: ui.pwdUseUpper) {
+                                togglePwdOption(\.pwdUseUpper)
+                            }
+                            passwordOptionToggle(title: "小写 a-z", active: ui.pwdUseLower) {
+                                togglePwdOption(\.pwdUseLower)
+                            }
+                            passwordOptionToggle(title: "数字 0-9", active: ui.pwdUseDigits) {
+                                togglePwdOption(\.pwdUseDigits)
+                            }
+                            passwordOptionToggle(title: "字符 !@#", active: ui.pwdUseSymbols) {
+                                togglePwdOption(\.pwdUseSymbols)
+                            }
+                        }
+
+                        // 密码位数快捷档位（8位 / 12位 / 16位）
+                        HStack(spacing: 6) {
+                            Text("位数")
+                                .font(.system(size: 10.5))
+                                .foregroundColor(.secondary)
+                            ForEach([8, 12, 16], id: \.self) { len in
+                                let active = ui.pwdLength == len
+                                Button {
+                                    ui.pwdLength = len
+                                    regeneratePassword()
+                                } label: {
+                                    Text("\(len) 位")
+                                        .font(.system(size: 10.5, weight: active ? .semibold : .medium, design: .monospaced))
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 4.5)
+                                        .foregroundColor(active ? Color(red: 0.36, green: 0.74, blue: 1.0) : .secondary)
+                                        .liquidGlassCapsule(tint: active ? Color.blue.opacity(0.28) : nil, interactive: true, isDark: isDark)
+                                }
+                                .buttonStyle(TactilePressStyle())
+                            }
+                        }
                     }
                 }
             }
         }
+    }
+
+    private func regeneratePassword() {
+        ui.generatedPassword = actions.generateStrongPassword(
+            length: ui.pwdLength,
+            includeUpper: ui.pwdUseUpper,
+            includeLower: ui.pwdUseLower,
+            includeDigits: ui.pwdUseDigits,
+            includeSymbols: ui.pwdUseSymbols
+        )
+    }
+
+    private func togglePwdOption(_ keyPath: ReferenceWritableKeyPath<PopoverUIState, Bool>) {
+        let enabledCount = [ui.pwdUseUpper, ui.pwdUseLower, ui.pwdUseDigits, ui.pwdUseSymbols].filter { $0 }.count
+        if ui[keyPath: keyPath] && enabledCount <= 1 {
+            actions.showToast("至少保留一种字符类型")
+            return
+        }
+        ui[keyPath: keyPath].toggle()
+        regeneratePassword()
+    }
+
+    private var passwordStrengthInfo: (label: String, color: Color) {
+        let kinds = [ui.pwdUseUpper, ui.pwdUseLower, ui.pwdUseDigits, ui.pwdUseSymbols].filter { $0 }.count
+        let score = ui.pwdLength + kinds * 4
+        if score >= 28 && kinds >= 3 {
+            return ("极强", Color(red: 0.22, green: 0.85, blue: 0.56))
+        } else if score >= 20 && kinds >= 2 {
+            return ("强", Color(red: 0.32, green: 0.70, blue: 1.0))
+        } else if score >= 14 {
+            return ("中", Color(red: 1.0, green: 0.72, blue: 0.24))
+        } else {
+            return ("基础", Color(red: 0.98, green: 0.44, blue: 0.42))
+        }
+    }
+
+    private func passwordOptionToggle(title: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 3) {
+                Image(systemName: active ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundColor(active ? Color(red: 0.34, green: 0.74, blue: 1.0) : .secondary.opacity(0.6))
+                Text(title)
+                    .font(.system(size: 9.8, weight: active ? .semibold : .medium))
+                    .foregroundColor(active ? .primary : .secondary)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 5)
+            .padding(.horizontal, 4)
+            .liquidGlassCapsule(tint: active ? Color.blue.opacity(0.24) : nil, interactive: true, isDark: isDark)
+        }
+        .buttonStyle(TactilePressStyle())
     }
 
     // MARK: - Footer Bar
