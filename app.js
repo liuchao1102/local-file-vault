@@ -3408,13 +3408,18 @@
       els.loadMoreWrap.classList.add('hidden');
       els.ringStageWrap.classList.remove('hidden');
       if (contentScroll) {
-        contentScroll.classList.toggle('ring-fullscreen-mode', !!state.folderPage || state.view !== 'all');
+        var foldersHidden = !!(els.foldersSection && els.foldersSection.classList.contains('hidden'));
+        contentScroll.classList.toggle('ring-fullscreen-mode', foldersHidden);
       }
       if (state.ringTarget >= total * 100 || state.ringTarget <= -total * 100) {
         state.ringTarget = modIndex(Math.round(state.ringTarget), total);
         state.ringCurrent = state.ringTarget;
       }
+      // 下一帧补一次居中测量，避免由 hidden 刚显露时 clientWidth 为 0 导致卡片偏心
       layoutRingFrame();
+      requestAnimationFrame(function () {
+        if (isRingViewActive()) layoutRingFrame();
+      });
       ensureRingLoop();
       renderBatchBar();
       return;
@@ -6602,6 +6607,10 @@
       if (!t) return;
       state.tag = state.tag === t ? '' : t;
       state.renderLimit = PAGE_SIZE;
+      state.ringTarget = 0;
+      state.ringCurrent = 0;
+      ringLastDockId = null;
+      clearRingNodes();
       closeDrawer();
       renderAll();
     });
