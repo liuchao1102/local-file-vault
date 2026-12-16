@@ -3002,7 +3002,7 @@ button {
   width: 100%;
   height: 100%;
   min-height: calc(var(--ring-card-h) + 52px);
-  perspective: 1450px;
+  perspective: 880px;
   perspective-origin: 50% 48%;
   cursor: grab;
   overflow: visible;
@@ -3110,243 +3110,6 @@ button {
     0 1px 0 rgba(255, 255, 255, 0.11) inset,
     0 34px 78px rgba(0, 0, 0, 0.84),
     0 0 22px rgba(var(--card-rgb, 59, 130, 246), 0.065);
-}
-
-/* ==================== 5 卡剧场封面流海报卡片（彩框 + 顶部凹口标签 + 全幅缩略图 + 左下角主按钮 + 右下统计） ==================== */
-.ring-card-shell.poster-shell {
-  border-radius: 18px;
-  border: 2px solid var(--poster-accent, #93c5fd);
-  background: #0a0c12;
-  box-shadow:
-    0 20px 52px rgba(0, 0, 0, 0.72),
-    0 0 24px rgba(var(--poster-rgb, 147, 197, 253), 0.18);
-}
-
-.ring-card.is-center .ring-card-shell.poster-shell {
-  border-color: var(--poster-accent, #93c5fd);
-  box-shadow:
-    0 28px 68px rgba(0, 0, 0, 0.82),
-    0 0 38px rgba(var(--poster-rgb, 147, 197, 253), 0.28);
-}
-
-.ring-card:hover .ring-card-shell.poster-shell {
-  --hlift: -6px;
-  border-color: var(--poster-accent, #93c5fd);
-  box-shadow:
-    0 32px 72px rgba(0, 0, 0, 0.84),
-    0 0 42px rgba(var(--poster-rgb, 147, 197, 253), 0.36);
-}
-
-.poster-card {
-  position: relative;
-  width: 100%;
-  height: 100%;
-  overflow: hidden;
-  background: #0b0d14;
-}
-
-.poster-media {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  background: radial-gradient(circle at 50% 34%, rgba(var(--poster-rgb, 147, 197, 253), 0.22), #0a0c12 72%);
-}
-
-.poster-bg-img {
-  width: 100%;
-  height: 100%;
-  display: block;
-  object-fit: cover;
-  object-position: center top;
-}
-
-.poster-bg-img.is-photo {
-  object-position: center center;
-}
-
-.poster-play-badge {
-  position: absolute;
-  top: 42%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-  background: rgba(10, 12, 18, 0.62);
-  border: 1.5px solid rgba(255, 255, 255, 0.45);
-  backdrop-filter: blur(8px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-  pointer-events: none;
-}
-
-.poster-fallback-art {
-  width: 100%;
-  height: 76%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--poster-accent, #93c5fd);
-}
-
-.poster-wave-bars {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: 92px;
-}
-
-.poster-wave-bars span {
-  width: 6px;
-  border-radius: 999px;
-  background: linear-gradient(180deg, var(--poster-accent, #67e8f9), rgba(var(--poster-rgb, 103, 232, 249), 0.25));
-  box-shadow: 0 0 12px rgba(var(--poster-rgb, 103, 232, 249), 0.4);
-}
-
-.poster-scrim {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  pointer-events: none;
-  background: linear-gradient(
-    180deg,
-    rgba(8, 10, 16, 0.14) 0%,
-    rgba(8, 10, 16, 0.02) 34%,
-    rgba(8, 10, 16, 0.62) 58%,
-    rgba(8, 10, 16, 0.93) 76%,
-    #080a10 100%
-  );
-}
-
-/* 顶部居中嵌入式格式彩标（复刻参考图 Off 15% 凹口吊牌） */
-.poster-top-notch {
-  position: absolute;
-  top: 0;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 4;
-  min-width: 78px;
-  padding: 5px 16px 6px;
-  border-radius: 0 0 14px 14px;
-  background: var(--poster-accent, #93c5fd);
-  color: #090b10;
-  font-size: 11.5px;
-  font-weight: 800;
-  letter-spacing: 0.05em;
-  text-align: center;
-  line-height: 1.1;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.34);
-  pointer-events: none;
-}
-
-.poster-bottom {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 4;
-  display: flex;
-  flex-direction: column;
-  gap: 11px;
-}
-
-.poster-copy {
-  padding: 0 15px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.poster-title {
-  font-size: 16.5px;
-  font-weight: 780;
-  letter-spacing: -0.02em;
-  line-height: 1.24;
-  color: var(--poster-accent, #93c5fd);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.55);
-}
-
-.poster-desc {
-  font-size: 11.5px;
-  line-height: 1.42;
-  color: rgba(235, 240, 248, 0.84);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  min-height: 32px;
-}
-
-.poster-footer {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 8px;
-  padding-right: 13px;
-}
-
-/* 左下角贴边主按钮（复刻参考图 Play Now 嵌角按钮） */
-.poster-cta-btn {
-  border: none;
-  background: var(--poster-accent, #93c5fd);
-  color: #090b10;
-  font-size: 12px;
-  font-weight: 760;
-  letter-spacing: 0.01em;
-  padding: 8px 18px 9px 16px;
-  border-radius: 0 13px 0 0;
-  cursor: pointer;
-  flex-shrink: 0;
-  transition: filter 0.16s ease, padding 0.16s ease;
-}
-
-.poster-cta-btn:hover {
-  filter: brightness(1.09);
-  padding-right: 21px;
-}
-
-.poster-stats {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  padding-bottom: 8px;
-  min-width: 0;
-}
-
-.poster-stat {
-  display: inline-flex;
-  align-items: center;
-  gap: 3.5px;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-weight: 650;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.poster-stat.stat-size {
-  color: #fb923c;
-}
-
-.poster-stat.stat-meta {
-  color: #facc15;
-}
-
-html[data-theme="light"] .ring-card-shell.poster-shell {
-  box-shadow:
-    0 18px 42px rgba(15, 23, 42, 0.24),
-    0 0 20px rgba(var(--poster-rgb, 147, 197, 253), 0.22);
-}
-
-html[data-theme="light"] .ring-card.is-center .ring-card-shell.poster-shell {
-  box-shadow:
-    0 24px 56px rgba(15, 23, 42, 0.32),
-    0 0 28px rgba(var(--poster-rgb, 147, 197, 253), 0.3);
 }
 
 /* ==================== 沉静黑曜石微点阵卡片（严格还原参考图：95% 哑光黑曜石 + 5% 微弱彩色点缀） ==================== */
@@ -3973,8 +3736,8 @@ html[data-theme="light"] .ring-card.is-center .ring-card-shell.poster-shell {
   transform: translateY(-54%) scale(0.96);
 }
 
-.ring-nav-prev { left: max(16px, calc(50% - var(--ring-card-w) * 0.84)); }
-.ring-nav-next { right: max(16px, calc(50% - var(--ring-card-w) * 0.84)); }
+.ring-nav-prev { left: 16px; }
+.ring-nav-next { right: 16px; }
 
 /* 单行合并悬浮玻璃 Dock：左侧文件信息 · 中间步进与旋转速度 · 右侧主次操作 */
 .ring-dock-unified {
@@ -6158,18 +5921,24 @@ mark.hl {
   gap: 10px;
 }
 
-/* ==================== 拖拽提示层 ==================== */
+/* ==================== 全屏拖拽 / 上传玻璃光晕动效卡片（1:1 复刻深邃钴蓝折角文档 + 发光白光进度条） ==================== */
 .drop-overlay {
   position: fixed;
   inset: 0;
   z-index: 900;
-  background: rgba(8, 8, 10, 0.82);
-  backdrop-filter: blur(10px);
+  background: radial-gradient(ellipse 65% 55% at 50% 62%, rgba(28, 42, 130, 0.36), rgba(6, 7, 13, 0.78) 72%);
+  backdrop-filter: blur(12px) saturate(135%);
+  -webkit-backdrop-filter: blur(12px) saturate(135%);
   display: flex;
   align-items: center;
   justify-content: center;
   pointer-events: none;
-  animation: fadeIn 0.14s ease;
+  animation: fadeIn 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.drop-overlay.is-uploading,
+.drop-overlay.is-done {
+  pointer-events: auto;
 }
 
 @keyframes fadeIn {
@@ -6177,40 +5946,296 @@ mark.hl {
   to { opacity: 1; }
 }
 
-.drop-overlay-card {
-  border: 1.5px dashed rgba(255, 255, 255, 0.28);
-  border-radius: 22px;
-  background: rgba(24, 24, 27, 0.94);
-  padding: 46px 64px;
-  text-align: center;
+.upload-fx-stage {
+  position: relative;
+  width: min(500px, calc(100vw - 36px));
+  animation: ufxPopIn 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes ufxPopIn {
+  from {
+    opacity: 0;
+    transform: translateY(18px) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* 卡片底部标志性深邃钴蓝环状光晕 */
+.upload-fx-halo {
+  position: absolute;
+  left: 50%;
+  bottom: -24px;
+  transform: translateX(-50%);
+  width: 78%;
+  height: 74px;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at center, rgba(64, 92, 255, 0.78) 0%, rgba(46, 68, 255, 0.34) 48%, transparent 74%);
+  filter: blur(22px);
+  pointer-events: none;
+  z-index: 0;
+  animation: ufxHaloPulse 2.6s ease-in-out infinite;
+}
+
+@keyframes ufxHaloPulse {
+  0%, 100% { opacity: 0.78; transform: translateX(-50%) scale(1); }
+  50% { opacity: 1; transform: translateX(-50%) scale(1.06); }
+}
+
+.drop-overlay.is-done .upload-fx-halo {
+  background: radial-gradient(ellipse at center, rgba(52, 211, 153, 0.65) 0%, rgba(16, 185, 129, 0.25) 50%, transparent 74%);
+}
+
+.upload-fx-card {
+  position: relative;
+  z-index: 1;
+  border-radius: 26px;
+  padding: 28px 28px 24px;
+  background:
+    radial-gradient(ellipse 86% 96% at 50% 115%, rgba(56, 78, 255, 0.34) 0%, rgba(22, 26, 56, 0.42) 48%, transparent 78%),
+    linear-gradient(180deg, rgba(16, 18, 28, 0.94) 0%, rgba(12, 14, 24, 0.96) 100%);
+  border: 1.5px solid rgba(118, 134, 255, 0.24);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.08) inset,
+    0 28px 80px rgba(4, 6, 18, 0.78),
+    0 12px 40px rgba(42, 64, 255, 0.22);
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 12px;
-  box-shadow: 0 28px 72px rgba(0, 0, 0, 0.65);
+  gap: 22px;
+  overflow: hidden;
 }
 
-.drop-overlay-ring {
-  width: 62px;
-  height: 62px;
+.upload-fx-close {
+  position: absolute;
+  top: 18px;
+  right: 18px;
+  width: 34px;
+  height: 34px;
   border-radius: 50%;
-  background: rgba(53, 120, 246, 0.16);
-  border: 1px solid rgba(53, 120, 246, 0.42);
-  color: #7eb0ff;
-  display: flex;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.86);
+  display: inline-flex;
   align-items: center;
   justify-content: center;
+  cursor: pointer;
+  transition: background 0.16s, border-color 0.16s, transform 0.14s;
 }
 
-.drop-overlay-title {
-  font-size: 17.5px;
-  font-weight: 600;
+.upload-fx-close:hover {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.26);
   color: #ffffff;
+  transform: scale(1.06);
 }
 
-.drop-overlay-sub {
-  font-size: 13px;
-  color: var(--text-secondary);
+.upload-fx-top {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  padding-right: 36px;
+}
+
+.upload-fx-doc {
+  position: relative;
+  width: 82px;
+  height: 92px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  animation: ufxDocFloat 2.8s ease-in-out infinite;
+}
+
+@keyframes ufxDocFloat {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-4px); }
+}
+
+.upload-fx-doc-svg {
+  filter: drop-shadow(0 12px 24px rgba(10, 16, 48, 0.55));
+}
+
+/* 左侧双层磨砂格式徽章（复刻参考图 TEXT 立体胶囊） */
+.upload-fx-ext-wrap {
+  position: absolute;
+  left: -4px;
+  top: 46%;
+  transform: translateY(-50%);
+  padding: 3.5px;
+  border-radius: 10px;
+  background: rgba(18, 22, 38, 0.82);
+  border: 1px solid rgba(154, 168, 255, 0.22);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(8px);
+}
+
+.upload-fx-ext {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 7px;
+  background: linear-gradient(180deg, rgba(46, 52, 74, 0.92) 0%, rgba(28, 32, 48, 0.96) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: rgba(235, 240, 255, 0.92);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  line-height: 1;
+}
+
+.upload-fx-meta {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.upload-fx-name {
+  font-size: 20px;
+  font-weight: 640;
+  letter-spacing: -0.02em;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.upload-fx-size {
+  font-size: 14px;
+  font-weight: 450;
+  color: rgba(203, 213, 238, 0.72);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 下方内嵌深色玻璃进度槽 */
+.upload-fx-pod {
+  border-radius: 17px;
+  padding: 15px 18px 18px;
+  background: rgba(7, 9, 18, 0.62);
+  border: 1px solid rgba(145, 160, 255, 0.14);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28) inset;
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+}
+
+.upload-fx-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.upload-fx-status-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.upload-fx-spinner {
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+  flex-shrink: 0;
+}
+
+.upload-fx-spinner .ufx-arc {
+  animation: ufxSpin 0.9s linear infinite;
+}
+
+.upload-fx-spinner .ufx-check {
+  display: none;
+}
+
+.drop-overlay.is-done .upload-fx-spinner .ufx-arc {
+  display: none;
+}
+
+.drop-overlay.is-done .upload-fx-spinner .ufx-check {
+  display: block;
+  animation: ufxCheckPop 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes ufxSpin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes ufxCheckPop {
+  from { transform: scale(0.5); opacity: 0; }
+  to { transform: scale(1); opacity: 1; }
+}
+
+.upload-fx-status-text {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: rgba(241, 245, 255, 0.92);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.upload-fx-percent {
+  font-family: var(--font-mono);
+  font-size: 13.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: rgba(241, 245, 255, 0.92);
+  flex-shrink: 0;
+}
+
+.upload-fx-track {
+  position: relative;
+  height: 5.5px;
+  width: 100%;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: visible;
+}
+
+/* 高亮发光纯白能量进度条（复刻参考图霓虹白光扫射质感） */
+.upload-fx-bar {
+  position: relative;
+  height: 100%;
+  min-width: 0;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(226, 236, 255, 0.92) 0%, #ffffff 78%, #ffffff 100%);
+  box-shadow:
+    0 0 10px rgba(255, 255, 255, 0.92),
+    0 0 22px rgba(128, 162, 255, 0.72);
+  transition: width 0.14s ease-out;
+}
+
+.drop-overlay.is-dragging .upload-fx-bar {
+  width: 36% !important;
+  animation: ufxDragSweep 1.6s ease-in-out infinite;
+}
+
+@keyframes ufxDragSweep {
+  0% { margin-left: 0%; opacity: 0.75; }
+  50% { margin-left: 64%; opacity: 1; }
+  100% { margin-left: 0%; opacity: 0.75; }
+}
+
+.drop-overlay.is-done .upload-fx-bar {
+  background: linear-gradient(90deg, #6ee7b7 0%, #ffffff 100%);
+  box-shadow:
+    0 0 10px rgba(110, 231, 183, 0.9),
+    0 0 24px rgba(52, 211, 153, 0.65);
 }
 
 /* ==================== 弹窗系统 ==================== */
@@ -8447,15 +8472,13 @@ html[data-theme="light"] .trash-banner {
   color: #b91c1c;
 }
 html[data-theme="light"] .drop-overlay {
-  background: rgba(241, 245, 249, 0.78);
+  background: radial-gradient(ellipse 65% 55% at 50% 62%, rgba(59, 130, 246, 0.18), rgba(226, 232, 240, 0.72) 72%);
 }
-html[data-theme="light"] .drop-overlay-card {
-  background: rgba(255, 255, 255, 0.96);
-  border-color: rgba(37, 99, 235, 0.4);
-  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.16);
-}
-html[data-theme="light"] .drop-overlay-title {
-  color: #0f172a;
+html[data-theme="light"] .upload-fx-card {
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.12) inset,
+    0 28px 72px rgba(15, 23, 42, 0.28),
+    0 12px 36px rgba(59, 130, 246, 0.22);
 }
 
 html[data-theme="light"] .card-3d,

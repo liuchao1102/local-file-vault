@@ -214,7 +214,7 @@
     status: null,
     view: 'all',
     folderScope: 'all',       // 首页文件夹展示范围: 'all' | 'custom' | 'filetype' | 'ext' | 'test'
-    displayMode: 'list',      // 首页模式: 'list' | '3d'
+    displayMode: 'ring',      // 默认视图模式: 'ring' | '3d' | 'list'
     folderPage: null,         // null 或 { kind: 'cat' | 'ext' | 'test-cat' | 'custom', name: string, id?: string }
     folderMode: 'ring',       // 文件夹详情页模式: 'ring' | 'spread' | 'list'
     ringTarget: 0,
@@ -418,6 +418,11 @@
     dropOverlay: document.getElementById('drop-overlay'),
     dropOverlayTitle: document.getElementById('drop-overlay-title'),
     dropOverlaySub: document.getElementById('drop-overlay-sub'),
+    uploadFxExt: document.getElementById('upload-fx-ext'),
+    uploadFxStatusText: document.getElementById('upload-fx-status-text'),
+    uploadFxPercent: document.getElementById('upload-fx-percent'),
+    uploadFxBar: document.getElementById('upload-fx-bar'),
+    btnUploadFxClose: document.getElementById('btn-upload-fx-close'),
     // 预览/编辑/版本弹窗
     previewModal: document.getElementById('preview-modal'),
     previewPosition: document.getElementById('preview-position'),
@@ -2473,108 +2478,20 @@
     );
   }
 
-  var POSTER_ACCENTS = [
-    { color: '#93c5fd', rgb: '147, 197, 253' }, // 冰川天蓝（Space Explorer）
-    { color: '#fde047', rgb: '253, 224, 71' },  // 鎏金琥珀（Dark Adventure）
-    { color: '#fb7185', rgb: '251, 113, 133' }, // 珊瑚粉红（Cooking Game）
-    { color: '#d8b4fe', rgb: '216, 180, 254' }, // 幻彩丁香紫（Nature-Themed）
-    { color: '#a3e635', rgb: '163, 230, 53' },  // 霓虹青柠（Ocean Adventure）
-    { color: '#67e8f9', rgb: '103, 232, 249' }  // 极光青蓝
-  ];
-
-  function getPosterAccent(slotIdx) {
-    var idx = ((slotIdx || 0) % POSTER_ACCENTS.length + POSTER_ACCENTS.length) % POSTER_ACCENTS.length;
-    return POSTER_ACCENTS[idx];
-  }
-
-  function buildPosterCarouselCardHtml(item, slotIdx) {
-    var extLabel = (item.ext || item.category || 'FILE').toUpperCase().slice(0, 6);
-    var extLower = (item.ext || '').toLowerCase();
-    var isImg = !!IMAGE_EXTS[extLower];
-    var isVid = !!VIDEO_EXTS[extLower];
-    var isAudio = !!AUDIO_EXTS[extLower];
-    var hasThumb = supportsRealThumb(item);
-    var thumbUrl = '/api/thumb?id=' + encodeURIComponent(item.id) + '&r=8&v=' + (item.updatedAt || 0);
-
-    var mediaLayer = '';
-    if (hasThumb) {
-      var fitCls = (isImg || isVid) ? 'poster-bg-img is-photo' : 'poster-bg-img is-doc';
-      mediaLayer =
-        '<img class="ring-card-thumb ' + fitCls + '" src="' + thumbUrl + '" alt="" loading="lazy" draggable="false" />' +
-        (isVid ? '<span class="poster-play-badge" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M5.5 3.6l7 4.4-7 4.4V3.6z" fill="#fff"/></svg></span>' : '');
-    } else if (isAudio) {
-      mediaLayer =
-        '<div class="poster-fallback-art is-audio">' +
-          '<div class="poster-wave-bars">' +
-            '<span style="height:26%"></span><span style="height:54%"></span><span style="height:82%"></span><span style="height:46%"></span><span style="height:94%"></span><span style="height:64%"></span><span style="height:38%"></span><span style="height:74%"></span><span style="height:48%"></span><span style="height:30%"></span>' +
-          '</div>' +
-        '</div>';
-    } else {
-      mediaLayer =
-        '<div class="poster-fallback-art">' +
-          fileTypeIconSvg(item.category, 46) +
-        '</div>';
-    }
-
-    var cleanTitle = String(item.name || '').replace(/\.[^.]{1,8}$/, '') || item.name;
-    var tagsArr = Array.isArray(item.tags) ? item.tags.slice(0, 3) : [];
-    var descParts = [];
-    if (item.note) {
-      descParts.push(item.note);
-    } else {
-      descParts.push(item.category + ' · ' + (item.from === 'desktop' ? '桌面双向同步' : '本地文件库归档'));
-      if (tagsArr.length > 0) descParts.push('标签：' + tagsArr.join(' · '));
-      else descParts.push('更新于 ' + formatRelativeTime(item.updatedAt || item.createdAt));
-    }
-    var descText = descParts.join('，');
-    var sizeText = formatSize(item.size);
-    var statRight = item.starred
-      ? '已收藏'
-      : ((item.versions || 1) > 1 ? ('v' + item.versions) : formatRelativeTime(item.updatedAt || item.createdAt).replace('刚刚更新', '刚刚'));
-
-    return (
-      '<div class="poster-card">' +
-        '<div class="poster-media">' + mediaLayer + '</div>' +
-        '<div class="poster-scrim" aria-hidden="true"></div>' +
-        '<div class="poster-top-notch">' + escapeHtml(extLabel) + '</div>' +
-        '<div class="poster-bottom">' +
-          '<div class="poster-copy">' +
-            '<div class="poster-title" title="' + escapeHtml(item.name) + '">' + escapeHtml(cleanTitle) + '</div>' +
-            '<div class="poster-desc">' + escapeHtml(descText) + '</div>' +
-          '</div>' +
-          '<div class="poster-footer">' +
-            '<button class="poster-cta-btn" type="button" data-poster-open="' + escapeHtml(item.id) + '">打开预览</button>' +
-            '<div class="poster-stats">' +
-              '<span class="poster-stat stat-size">' +
-                '<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 4.5A1.5 1.5 0 014.5 3h3l1.3 1.3h2.7A1.5 1.5 0 0113 5.8v5.7a1.5 1.5 0 01-1.5 1.5h-7A1.5 1.5 0 013 11.5v-7z" stroke="currentColor" stroke-width="1.4"/></svg>' +
-                '<span>' + escapeHtml(sizeText) + '</span>' +
-              '</span>' +
-              '<span class="poster-stat stat-meta">' +
-                '<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M8 2.2l1.65 3.35 3.7.54-2.68 2.61.63 3.68L8 10.64l-3.3 1.74.63-3.68-2.68-2.61 3.7-.54L8 2.2z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"' + (item.starred ? ' fill="currentColor"' : '') + '/></svg>' +
-                '<span>' + escapeHtml(statRight) + '</span>' +
-              '</span>' +
-            '</div>' +
-          '</div>' +
-        '</div>' +
-      '</div>'
-    );
-  }
-
   function createRingCardNode(item, slotIdx) {
-    var accent = getPosterAccent(slotIdx);
+    var theme = getCardTheme(item);
     var card = document.createElement('div');
     card.className = 'ring-card';
     card.setAttribute('data-ring-id', item.id);
-    card.style.setProperty('--poster-accent', accent.color);
-    card.style.setProperty('--poster-rgb', accent.rgb);
-    card.style.setProperty('--card-accent', accent.color);
-    card.style.setProperty('--card-rgb', accent.rgb);
-    card.style.setProperty('--card-glow', 'rgba(' + accent.rgb + ', 0.28)');
+    card.style.setProperty('--card-accent', theme.color);
+    card.style.setProperty('--card-rgb', theme.rgb);
+    card.style.setProperty('--card-glow', theme.glow);
 
     card.innerHTML =
-      '<div class="ring-card-shell poster-shell">' +
+      '<div class="ring-card-shell">' +
         '<div class="ring-card-sweep"></div>' +
-        buildPosterCarouselCardHtml(item, slotIdx) +
+        buildObsidianArtifactCardHtml(item, slotIdx, '') +
+        '<div class="ring-card-vignette"></div>' +
       '</div>';
 
     var img = card.querySelector('img.ring-card-thumb');
@@ -2585,11 +2502,12 @@
         }
       });
       img.addEventListener('error', function () {
-        var mediaBox = img.parentNode;
-        if (!mediaBox) return;
-        mediaBox.innerHTML =
-          '<div class="poster-fallback-art">' +
-            fileTypeIconSvg(item.category, 46) +
+        var frame = img.parentNode;
+        if (!frame) return;
+        frame.innerHTML =
+          '<div class="ring-card-doc">' +
+            fileTypeIconSvg(item.category, 34) +
+            '<span class="card-3d-ext-pill">' + escapeHtml(item.ext || item.category) + '</span>' +
           '</div>';
       });
     }
@@ -2681,9 +2599,9 @@
       }
     });
 
-    // 精确复刻参考图 5 卡对称剧场扇形排布：中心居中直视，左右两翼向内优雅折角层叠
-    var stepX1 = Math.min(cardW * 0.68, vpW * 0.205);
-    var stepX2 = Math.min(cardW * 0.56, vpW * 0.165);
+    // 1:1 复刻参考图 5 卡剧场展翼透视排布：中心正面居中，左右两翼带明显梯形透视折角 + 轻度扇面外倾展开
+    var stepX1 = Math.min(cardW * 0.80, vpW * 0.235);
+    var stepX2 = Math.min(cardW * 0.68, vpW * 0.195);
 
     visibleEntries.forEach(function (entry) {
       var id = entry.item.id;
@@ -2702,25 +2620,35 @@
       var x = absD <= 1
         ? delta * stepX1
         : sign * (stepX1 + (absD - 1) * stepX2);
-      var z = -absD * 92;
-      var y = absD * 10 + Math.pow(absD, 1.45) * 4;
-      // 左侧卡向左外扬 (+deg)，右侧卡向右外扬 (-deg)，形成参考图同款凹面剧场透视
-      var rotY = Math.max(-32, Math.min(32, -delta * 16.5));
-      var scale = Math.max(0.56, 1 - absD * 0.14);
-      var brightness = Math.max(0.58, 1 - absD * 0.14).toFixed(2);
+      var z = -absD * 68;
+      var y = absD <= 1
+        ? absD * 4
+        : (4 + (absD - 1) * 14);
+      // 左侧卡外边缘靠近镜头 (+rotateY) 且略微逆时针外展 (-rotateZ)；右侧卡镜像对称
+      var rotY = absD <= 1
+        ? (-delta * 27)
+        : (-sign * Math.min(36, 27 + (absD - 1) * 7.5));
+      var rotZ = absD <= 1
+        ? (delta * 3.4)
+        : (sign * Math.min(7.5, 3.4 + (absD - 1) * 2.8));
+      var scale = absD <= 1
+        ? (1 - absD * 0.115)
+        : Math.max(0.62, 0.885 - (absD - 1) * 0.125);
+      var brightness = Math.max(0.66, 1 - absD * 0.11).toFixed(2);
       var opacity = absD <= 2.15
-        ? Math.max(0.78, 1 - absD * 0.085)
-        : Math.max(0, 1 - (absD - 2.15) / 0.65);
+        ? Math.max(0.84, 1 - absD * 0.06)
+        : Math.max(0, 1 - (absD - 2.15) / 0.55);
       var zIndex = Math.round(100 - absD * 26);
 
       var tx = Math.abs(x) < 0.4 ? 0 : Math.round(x);
       var ty = Math.abs(y) < 0.4 ? 0 : Math.round(y);
       var tz = Math.abs(z) < 0.4 ? 0 : Math.round(z);
       var ryStr = Math.abs(rotY) < 0.1 ? '0deg' : (rotY.toFixed(2) + 'deg');
+      var rzStr = Math.abs(rotZ) < 0.05 ? '0deg' : (rotZ.toFixed(2) + 'deg');
 
       node.style.transform = isCenter && absD < 0.01
         ? 'none'
-        : ('translate3d(' + tx + 'px, ' + ty + 'px, ' + tz + 'px) rotateY(' + ryStr + ') scale(' + scale.toFixed(3) + ')');
+        : ('translate3d(' + tx + 'px, ' + ty + 'px, ' + tz + 'px) rotateY(' + ryStr + ') rotateZ(' + rzStr + ') scale(' + scale.toFixed(3) + ')');
       node.style.opacity = opacity.toFixed(3);
       node.style.filter = isCenter ? 'none' : ('brightness(' + brightness + ')');
       node.style.zIndex = String(zIndex);
@@ -3662,7 +3590,97 @@
     renderFolderPageHero();
   }
 
-  // ==================== 文件导入（带进度条 + 完整保留多级文件夹嵌套结构） ====================
+  // ==================== 拖拽与上传钴蓝玻璃动效浮窗控制器 ====================
+  var uploadFxHideTimer = null;
+  var uploadFxDismissed = false;
+
+  function formatUploadExtBadge(fileName) {
+    var dot = String(fileName || '').lastIndexOf('.');
+    if (dot <= 0 || dot >= fileName.length - 1) return 'FILE';
+    var ext = String(fileName).slice(dot + 1).trim().toUpperCase();
+    if (ext === 'TXT') return 'TEXT';
+    return ext.slice(0, 5) || 'FILE';
+  }
+
+  function showUploadFxDrag(title, sub) {
+    if (state.uploadFxActive) return;
+    if (uploadFxHideTimer) { clearTimeout(uploadFxHideTimer); uploadFxHideTimer = null; }
+    els.dropOverlay.classList.remove('hidden', 'is-uploading', 'is-done');
+    els.dropOverlay.classList.add('is-dragging');
+    if (els.btnUploadFxClose) els.btnUploadFxClose.classList.add('hidden');
+    if (els.uploadFxExt) els.uploadFxExt.textContent = 'DROP';
+    if (els.dropOverlayTitle) els.dropOverlayTitle.textContent = title || '释放以导入到 Vault 文件库';
+    if (els.dropOverlaySub) els.dropOverlaySub.textContent = sub || '支持单文件、多文件与嵌套文件夹拖拽导入';
+    if (els.uploadFxStatusText) els.uploadFxStatusText.textContent = '松开鼠标开始上传…';
+    if (els.uploadFxPercent) els.uploadFxPercent.textContent = 'READY';
+    if (els.uploadFxBar) els.uploadFxBar.style.width = '36%';
+  }
+
+  function hideUploadFxDrag() {
+    if (state.uploadFxActive) return;
+    els.dropOverlay.classList.remove('is-dragging');
+    els.dropOverlay.classList.add('hidden');
+  }
+
+  function updateUploadFxProgress(opts) {
+    if (uploadFxDismissed) return;
+    if (uploadFxHideTimer) { clearTimeout(uploadFxHideTimer); uploadFxHideTimer = null; }
+    els.dropOverlay.classList.remove('hidden', 'is-dragging', 'is-done');
+    els.dropOverlay.classList.add('is-uploading');
+    if (els.btnUploadFxClose) els.btnUploadFxClose.classList.remove('hidden');
+    if (opts.ext && els.uploadFxExt) els.uploadFxExt.textContent = opts.ext;
+    if (opts.title && els.dropOverlayTitle) els.dropOverlayTitle.textContent = opts.title;
+    if (opts.sub != null && els.dropOverlaySub) els.dropOverlaySub.textContent = opts.sub;
+    if (opts.statusText && els.uploadFxStatusText) els.uploadFxStatusText.textContent = opts.statusText;
+    var pct = Math.max(0, Math.min(100, Math.round(opts.percent || 0)));
+    if (els.uploadFxPercent) els.uploadFxPercent.textContent = pct + '%';
+    if (els.uploadFxBar) els.uploadFxBar.style.width = pct + '%';
+  }
+
+  function finishUploadFx(summaryText) {
+    state.uploadFxActive = false;
+    if (uploadFxDismissed) {
+      els.dropOverlay.classList.remove('is-uploading', 'is-done', 'is-dragging');
+      els.dropOverlay.classList.add('hidden');
+      return;
+    }
+    els.dropOverlay.classList.remove('hidden', 'is-dragging', 'is-uploading');
+    els.dropOverlay.classList.add('is-done');
+    if (els.uploadFxStatusText) els.uploadFxStatusText.textContent = summaryText || '上传完成';
+    if (els.uploadFxPercent) els.uploadFxPercent.textContent = '100%';
+    if (els.uploadFxBar) els.uploadFxBar.style.width = '100%';
+    uploadFxHideTimer = setTimeout(function () {
+      els.dropOverlay.classList.remove('is-done', 'is-uploading', 'is-dragging');
+      els.dropOverlay.classList.add('hidden');
+      uploadFxHideTimer = null;
+    }, 820);
+  }
+
+  function postFileWithProgress(file, headers, onByteProgress) {
+    return new Promise(function (resolve, reject) {
+      var xhr = new XMLHttpRequest();
+      xhr.open('POST', '/api/import', true);
+      Object.keys(headers).forEach(function (k) {
+        xhr.setRequestHeader(k, headers[k]);
+      });
+      if (xhr.upload && typeof onByteProgress === 'function') {
+        xhr.upload.onprogress = function (ev) {
+          if (ev.lengthComputable) onByteProgress(ev.loaded, ev.total);
+        };
+      }
+      xhr.onload = function () {
+        var data = null;
+        try { data = JSON.parse(xhr.responseText || '{}'); } catch (_) {}
+        resolve({ ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status, data: data });
+      };
+      xhr.onerror = function () {
+        reject(new Error('网络传输中断'));
+      };
+      xhr.send(file);
+    });
+  }
+
+  // ==================== 文件导入（钴蓝玻璃上传动效 + 真实字节进度 + 完整保留多级文件夹嵌套结构） ====================
   function uploadFileList(entriesOrFiles, explicitBaseFolderId) {
     if (!entriesOrFiles || entriesOrFiles.length === 0) return;
     var entries = entriesOrFiles.map(function (x) {
@@ -3674,22 +3692,50 @@
       : (state.folderPage && state.folderPage.kind === 'custom' ? state.folderPage.id : '');
 
     var total = entries.length;
+    var totalBytes = 0;
+    entries.forEach(function (e) { totalBytes += Math.max(1, (e.file && e.file.size) || 1); });
+
     var done = 0;
+    var completedBytes = 0;
     var importedCount = 0;
     var linkedCount = 0;
     var skippedCount = 0;
     var failedCount = 0;
     var createdDirs = {};
+    var startedAt = Date.now();
 
+    state.uploadFxActive = true;
+    uploadFxDismissed = false;
+
+    var firstFile = entries[0].file;
+    var firstSizeStr = formatSize(firstFile.size) + (total > 1 ? (' · 1 / ' + total) : '');
+    updateUploadFxProgress({
+      ext: formatUploadExtBadge(firstFile.name),
+      title: firstFile.name,
+      sub: firstSizeStr,
+      statusText: 'Uploading...',
+      percent: 6
+    });
     showProgress('准备导入 ' + total + ' 个文件…', 0, total);
 
     var chain = Promise.resolve();
-    entries.forEach(function (entry) {
+    entries.forEach(function (entry, idx) {
       var file = entry.file;
       var relDir = entry.relDir || '';
+      var fileWeight = Math.max(1, file.size || 1);
       chain = chain.then(function () {
         var displayName = relDir ? (relDir + '/' + file.name) : file.name;
+        var subLine = formatSize(file.size) + (total > 1 ? (' · ' + (idx + 1) + ' / ' + total) : '');
+        var basePct = Math.max(8, Math.round((completedBytes / totalBytes) * 96));
+        updateUploadFxProgress({
+          ext: formatUploadExtBadge(file.name),
+          title: file.name,
+          sub: subLine,
+          statusText: 'Uploading...',
+          percent: basePct
+        });
         showProgress('正在导入：' + displayName, done, total);
+
         var headers = {
           'X-File-Name': encodeURIComponent(file.name),
           'Content-Type': 'application/octet-stream'
@@ -3701,27 +3747,42 @@
         if (baseFolderId) {
           headers['X-Folder-Id'] = baseFolderId;
         }
-        return fetch('/api/import', {
-          method: 'POST',
-          headers: headers,
-          body: file
-        }).then(function (res) {
-          return res.json().then(function (data) {
-            if (!res.ok || !data.ok) {
-              failedCount++;
-              toast('导入失败：' + file.name + '（' + ((data && data.error) || res.status) + '）', 'error');
-            } else if (data.skipped) {
-              skippedCount++;
-            } else {
-              importedCount++;
-              if (data.localLinked) linkedCount++;
-            }
+
+        return postFileWithProgress(file, headers, function (loaded, fTotal) {
+          var frac = fTotal > 0 ? Math.min(1, loaded / fTotal) : 1;
+          var curPct = Math.max(basePct, Math.min(98, Math.round(((completedBytes + fileWeight * frac) / totalBytes) * 98)));
+          updateUploadFxProgress({
+            ext: formatUploadExtBadge(file.name),
+            title: file.name,
+            sub: subLine,
+            statusText: 'Uploading...',
+            percent: curPct
           });
+        }).then(function (res) {
+          var data = res.data;
+          if (!res.ok || !data || !data.ok) {
+            failedCount++;
+            toast('导入失败：' + file.name + '（' + ((data && data.error) || res.status) + '）', 'error');
+          } else if (data.skipped) {
+            skippedCount++;
+          } else {
+            importedCount++;
+            if (data.localLinked) linkedCount++;
+          }
         }).catch(function (err) {
           failedCount++;
           toast('导入异常：' + file.name + '（' + err.message + '）', 'error');
         }).finally(function () {
           done++;
+          completedBytes += fileWeight;
+          var donePct = Math.min(99, Math.round((completedBytes / totalBytes) * 99));
+          updateUploadFxProgress({
+            ext: formatUploadExtBadge(file.name),
+            title: file.name,
+            sub: subLine,
+            statusText: done < total ? 'Uploading...' : '正在完成入库…',
+            percent: donePct
+          });
           showProgress('正在导入：' + displayName, done, total);
         });
       });
@@ -3729,6 +3790,8 @@
 
     chain.then(function () {
       hideProgress();
+      var elapsed = Date.now() - startedAt;
+      var minVisualDelay = Math.max(0, 480 - elapsed);
       var dirCount = Object.keys(createdDirs).length;
       var msgParts = [];
       if (importedCount > 0) {
@@ -3739,7 +3802,14 @@
       }
       if (skippedCount > 0) msgParts.push('跳过重复 ' + skippedCount + ' 个');
       if (failedCount > 0) msgParts.push('失败 ' + failedCount + ' 个');
-      toast(msgParts.join('，') || '未导入新文件', failedCount > 0 ? 'error' : (importedCount > 0 ? 'success' : 'info'));
+      var summaryTxt = importedCount > 0
+        ? ('上传完成 · 已导入 ' + importedCount + ' 个文件')
+        : (skippedCount > 0 ? '文件已存在（自动跳过）' : '处理完成');
+
+      setTimeout(function () {
+        finishUploadFx(summaryTxt);
+        toast(msgParts.join('，') || '未导入新文件', failedCount > 0 ? 'error' : (importedCount > 0 ? 'success' : 'info'));
+      }, minVisualDelay);
       return loadData();
     });
   }
@@ -6366,14 +6436,10 @@
         state.ringTarget = Math.round(state.ringTarget);
         ensureRingLoop();
       } else if (!isCancel && clickedCard) {
-        // 点击左下角「打开预览」角标按钮直接打开；否则中央卡打开预览，侧卡旋至中央
-        var ctaBtn = e && e.target ? e.target.closest('[data-poster-open]') : null;
+        // 未拖动视为点击卡片：中央焦点卡直接打开预览，侧边卡平滑旋至中央
         var id = clickedCard.getAttribute('data-ring-id');
         var idx = Number(clickedCard.getAttribute('data-ring-idx'));
-        if (ctaBtn) {
-          var openId = ctaBtn.getAttribute('data-poster-open') || id;
-          if (openId) openPreview(openId);
-        } else if (clickedCard.classList.contains('is-center')) {
+        if (clickedCard.classList.contains('is-center')) {
           if (id) openPreview(id);
         } else if (!Number.isNaN(idx)) {
           spinRingToIndex(idx);
@@ -7377,19 +7443,24 @@
       }
     });
 
+    if (els.btnUploadFxClose) {
+      els.btnUploadFxClose.addEventListener('click', function () {
+        uploadFxDismissed = true;
+        els.dropOverlay.classList.remove('is-uploading', 'is-done', 'is-dragging');
+        els.dropOverlay.classList.add('hidden');
+      });
+    }
+
     window.addEventListener('dragenter', function (e) {
       if (!e.dataTransfer || Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') === -1) return;
       e.preventDefault();
       state.dragDepth++;
       if (state.folderPage && state.folderPage.kind === 'custom') {
         var fullPath = getFolderAncestors(state.folderPage.id).map(function (a) { return a.name; }).join(' / ');
-        els.dropOverlayTitle.textContent = '释放以导入到「' + (fullPath || state.folderPage.name) + '」';
-        if (els.dropOverlaySub) els.dropOverlaySub.textContent = '支持同时拖入文件或整个嵌套文件夹，自动保留目录结构';
+        showUploadFxDrag('释放以导入到「' + (fullPath || state.folderPage.name) + '」', '支持同时拖入文件或整个嵌套文件夹，自动保留目录结构');
       } else {
-        els.dropOverlayTitle.textContent = '释放以导入到 Vault 文件库';
-        if (els.dropOverlaySub) els.dropOverlaySub.textContent = '支持单文件、多文件与嵌套文件夹拖拽导入（原文件不受影响）';
+        showUploadFxDrag('释放以导入到 Vault 文件库', '支持单文件、多文件与嵌套文件夹拖拽导入（原文件不受影响）');
       }
-      els.dropOverlay.classList.remove('hidden');
     });
     window.addEventListener('dragover', function (e) {
       if (!e.dataTransfer || Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') === -1) return;
@@ -7397,12 +7468,12 @@
     });
     window.addEventListener('dragleave', function (e) {
       if (state.dragDepth > 0) state.dragDepth--;
-      if (state.dragDepth === 0) els.dropOverlay.classList.add('hidden');
+      if (state.dragDepth === 0) hideUploadFxDrag();
     });
     window.addEventListener('drop', function (e) {
       e.preventDefault();
       state.dragDepth = 0;
-      els.dropOverlay.classList.add('hidden');
+      hideUploadFxDrag();
       if (!e.dataTransfer) return;
       extractDroppedFiles(e.dataTransfer).then(function (files) {
         uploadFileList(files);

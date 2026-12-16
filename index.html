@@ -621,7 +621,7 @@
               <span class="shortcut-tip">⌘ 多选 · ⌘A 全选 · Delete 删除</span>
               <span id="files-result-meta" class="block-subtitle">共 0 个文件</span>
               <div class="view-mode-switch" role="group" aria-label="视图切换">
-                <button id="btn-mode-ring" class="mode-btn" type="button" title="3D 环形轮播展示">
+                <button id="btn-mode-ring" class="mode-btn active" type="button" title="3D 环形轮播展示">
                   <svg width="13.5" height="13.5" viewBox="0 0 16 16" fill="none"><ellipse cx="8" cy="8" rx="6.2" ry="3.2" stroke="currentColor" stroke-width="1.35"/><circle cx="8" cy="11.2" r="1.5" fill="currentColor"/></svg>
                   <span>3D 轮播</span>
                 </button>
@@ -629,7 +629,7 @@
                   <svg width="13.5" height="13.5" viewBox="0 0 16 16" fill="none"><rect x="2" y="2.5" width="5" height="4.5" rx="1.2" stroke="currentColor" stroke-width="1.3"/><rect x="9" y="2.5" width="5" height="4.5" rx="1.2" stroke="currentColor" stroke-width="1.3"/><rect x="2" y="9" width="5" height="4.5" rx="1.2" stroke="currentColor" stroke-width="1.3"/><rect x="9" y="9" width="5" height="4.5" rx="1.2" stroke="currentColor" stroke-width="1.3"/></svg>
                   <span>卡片平铺</span>
                 </button>
-                <button id="btn-mode-list" class="mode-btn active" type="button" title="列表视图">
+                <button id="btn-mode-list" class="mode-btn" type="button" title="列表视图">
                   <svg width="13.5" height="13.5" viewBox="0 0 16 16" fill="none"><path d="M2.5 4h11M2.5 8h11M2.5 12h11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
                   <span>列表</span>
                 </button>
@@ -776,14 +776,70 @@
     </main>
   </div>
 
-  <!-- 全屏拖拽上传提示层 -->
-  <div id="drop-overlay" class="drop-overlay hidden">
-    <div class="drop-overlay-card">
-      <div class="drop-overlay-ring">
-        <svg width="32" height="32" viewBox="0 0 24 24" fill="none"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M4 17v1.5A1.5 1.5 0 005.5 20h13a1.5 1.5 0 001.5-1.5V17" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  <!-- 全屏拖拽 / 上传玻璃光晕动效卡片（1:1 复刻深邃钴蓝磨砂折角文档 + 发光白光进度条） -->
+  <div id="drop-overlay" class="drop-overlay hidden" role="status" aria-live="polite">
+    <div class="upload-fx-stage">
+      <div class="upload-fx-halo" aria-hidden="true"></div>
+      <div class="upload-fx-card">
+        <button id="btn-upload-fx-close" class="upload-fx-close hidden" type="button" title="收起上传浮窗" aria-label="收起上传浮窗">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+        </button>
+
+        <div class="upload-fx-top">
+          <div class="upload-fx-doc" aria-hidden="true">
+            <svg class="upload-fx-doc-svg" width="76" height="92" viewBox="0 0 76 92" fill="none">
+              <defs>
+                <linearGradient id="ufxDocBody" x1="12" y1="8" x2="66" y2="86" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stop-color="#222a4d" stop-opacity="0.92"/>
+                  <stop offset="48%" stop-color="#14182b" stop-opacity="0.95"/>
+                  <stop offset="100%" stop-color="#191e36" stop-opacity="0.92"/>
+                </linearGradient>
+                <radialGradient id="ufxDocGlow" cx="28%" cy="38%" r="58%">
+                  <stop offset="0%" stop-color="#6088ff" stop-opacity="0.72"/>
+                  <stop offset="55%" stop-color="#3b5bff" stop-opacity="0.22"/>
+                  <stop offset="100%" stop-color="#12162a" stop-opacity="0"/>
+                </radialGradient>
+                <linearGradient id="ufxDocFold" x1="48" y1="6" x2="68" y2="26" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stop-color="#6b728e" stop-opacity="0.88"/>
+                  <stop offset="100%" stop-color="#3b4158" stop-opacity="0.92"/>
+                </linearGradient>
+              </defs>
+              <path d="M14 6H47L68 27V78C68 83.5228 63.5228 88 58 88H14C8.47715 88 4 83.5228 4 78V16C4 10.4772 8.47715 6 14 6Z" fill="url(#ufxDocBody)" stroke="rgba(148,163,255,0.22)" stroke-width="1.2"/>
+              <path d="M14 6H47L68 27V78C68 83.5228 63.5228 88 58 88H14C8.47715 88 4 83.5228 4 78V16C4 10.4772 8.47715 6 14 6Z" fill="url(#ufxDocGlow)"/>
+              <path d="M47 6V21C47 24.3137 49.6863 27 53 27H68L47 6Z" fill="url(#ufxDocFold)"/>
+            </svg>
+            <div class="upload-fx-ext-wrap">
+              <span id="upload-fx-ext" class="upload-fx-ext">DROP</span>
+            </div>
+          </div>
+
+          <div class="upload-fx-meta">
+            <div id="drop-overlay-title" class="upload-fx-name">释放以导入到 Vault 文件库</div>
+            <div id="drop-overlay-sub" class="upload-fx-size">支持任意文件与多级文件夹，自动保留层级并归类</div>
+          </div>
+        </div>
+
+        <div class="upload-fx-pod">
+          <div class="upload-fx-status-row">
+            <div class="upload-fx-status-left">
+              <span id="upload-fx-spinner" class="upload-fx-spinner" aria-hidden="true">
+                <svg class="ufx-arc" width="18" height="18" viewBox="0 0 24 24" fill="none">
+                  <path d="M12 3a9 9 0 1 1-7.79 4.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
+                </svg>
+                <svg class="ufx-check" width="18" height="18" viewBox="0 0 24 24" fill="none">
+                  <circle cx="12" cy="12" r="9.5" fill="rgba(52,211,153,0.18)" stroke="#34d399" stroke-width="1.8"/>
+                  <path d="M8.2 12.4l2.5 2.5 5.3-5.4" stroke="#34d399" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </span>
+              <span id="upload-fx-status-text" class="upload-fx-status-text">松开鼠标开始上传…</span>
+            </div>
+            <span id="upload-fx-percent" class="upload-fx-percent">0%</span>
+          </div>
+          <div class="upload-fx-track">
+            <div id="upload-fx-bar" class="upload-fx-bar" style="width: 0%"></div>
+          </div>
+        </div>
       </div>
-      <div id="drop-overlay-title" class="drop-overlay-title">释放以导入到 Vault 文件库</div>
-      <div id="drop-overlay-sub" class="drop-overlay-sub">支持任意文件与多级文件夹（自动保留原始嵌套目录结构），同名同体积自动跳过，桌面原文件不受影响</div>
     </div>
   </div>
 
