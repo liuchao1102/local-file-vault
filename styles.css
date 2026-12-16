@@ -10376,3 +10376,46 @@ html[data-theme="light"] .app-launch-badge {
   border-color: rgba(15, 23, 42, 0.12);
   color: #1e293b;
 }
+
+/* ==================== 文件夹拖拽嵌套 & 移动反馈态 ==================== */
+.folder-card--nested[draggable="true"],
+.subfolder-chip-card[draggable="true"],
+.nested-row[draggable="true"] {
+  cursor: grab;
+}
+
+.folder-card--nested.is-dragging-folder,
+.subfolder-chip-card.is-dragging-folder,
+.nested-row.is-dragging-folder {
+  opacity: 0.42 !important;
+  transform: scale(0.96) !important;
+  cursor: grabbing;
+}
+
+.folder-card--nested.folder-drop-active,
+.subfolder-chip-card.folder-drop-active {
+  border-color: rgba(129, 140, 248, 0.85) !important;
+  box-shadow:
+    0 0 0 2px rgba(99, 102, 241, 0.34),
+    0 14px 36px rgba(99, 102, 241, 0.24) !important;
+  transform: translateY(-2px) scale(1.018);
+  transition: transform 0.14s ease, box-shadow 0.14s ease, border-color 0.14s ease;
+}
+
+.tree-root-header.drop-target {
+  background: rgba(99, 102, 241, 0.2) !important;
+  border-color: rgba(129, 140, 248, 0.7) !important;
+  color: #ffffff !important;
+}
+
+.move-folder-opt.disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+.move-folder-disabled-hint {
+  margin-left: auto;
+  font-size: 11px;
+  color: #7c8192;
+}

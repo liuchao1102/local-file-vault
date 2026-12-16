@@ -2846,7 +2846,7 @@
           var metaTxt = subCnt + ' 个文件' + (grandCnt > 0 ? (' · ' + grandCnt + ' 个子目录') : '');
           var starHtml = cf.starred ? '<span class="subfolder-star-badge" title="已收藏文件夹">★</span>' : '';
           return (
-            '<button class="subfolder-chip-card" type="button" data-open-custom-folder="' + escapeHtml(cf.id) + '">' +
+            '<button class="subfolder-chip-card" type="button" draggable="true" data-open-custom-folder="' + escapeHtml(cf.id) + '">' +
               miniFolderSvg(cf.color || '#818cf8', cf.name, 24) +
               '<div class="subfolder-chip-info">' +
                 '<div class="subfolder-chip-name" title="' + escapeHtml(cf.name) + '">' + escapeHtml(cf.name) + starHtml + '</div>' +
@@ -3102,7 +3102,7 @@
           : '';
         return (
           '<div class="nested-node">' +
-            '<div class="nested-row' + activeCls + '" data-custom-folder-id="' + escapeHtml(f.id) + '" title="' + escapeHtml(f.name) + '">' +
+            '<div class="nested-row' + activeCls + '" draggable="true" data-custom-folder-id="' + escapeHtml(f.id) + '" title="' + escapeHtml(f.name) + '">' +
               '<button class="' + caretCls + '" type="button" data-toggle-folder="' + escapeHtml(f.id) + '" aria-label="展开或收起">' +
                 '<svg width="10" height="10" viewBox="0 0 12 12" fill="none"><path d="M3 4.5l3 3 3-3" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
               '</button>' +
@@ -3183,7 +3183,7 @@
         var accent = fTheme.color;
         var rgb = hexToRgbStr(accent);
         return (
-          '<div class="folder-card folder-card--nested is-starred" data-custom-folder-id="' + escapeHtml(cf.id) +
+          '<div class="folder-card folder-card--nested is-starred" draggable="true" data-custom-folder-id="' + escapeHtml(cf.id) +
             '" style="--idx:' + idx + ';--folder-glow:rgba(' + rgb + ', 0.24);--card-accent:' + escapeHtml(accent) + '">' +
             '<span class="folder-star-badge" title="已收藏文件夹">★</span>' +
             renderNested3DFolder(cf, kids, st) +
@@ -3294,7 +3294,7 @@
       var accent = fTheme.color;
       var rgb = hexToRgbStr(accent);
       return (
-        '<div class="folder-card folder-card--nested' + (cf.starred ? ' is-starred' : '') + '" data-custom-folder-id="' + escapeHtml(cf.id) +
+        '<div class="folder-card folder-card--nested' + (cf.starred ? ' is-starred' : '') + '" draggable="true" data-custom-folder-id="' + escapeHtml(cf.id) +
           '" style="--idx:' + idx + ';--folder-glow:rgba(' + rgb + ', 0.24);--card-accent:' + escapeHtml(accent) + '">' +
           (cf.starred ? '<span class="folder-star-badge" title="已收藏文件夹">★</span>' : '') +
           renderNested3DFolder(cf, kids, st) +
@@ -4272,20 +4272,66 @@
     });
   }
 
+  function canMoveFolderTo(srcFolderId, destParentId) {
+    if (!srcFolderId) return false;
+    var dest = destParentId || null;
+    if (dest === srcFolderId) return false;
+    if (dest) {
+      var subtree = getSubtreeFolderIdSet(srcFolderId);
+      if (subtree[dest]) return false;
+    }
+    return true;
+  }
+
+  function moveCustomFolder(srcFolderId, destParentId) {
+    var src = getFolderById(srcFolderId);
+    if (!src) return;
+    var nextParent = destParentId || null;
+    if ((src.parentId || null) === nextParent) {
+      toast('文件夹「' + src.name + '」已在该目录下', 'info');
+      return;
+    }
+    if (!canMoveFolderTo(srcFolderId, nextParent)) {
+      toast('不能将文件夹移动到自身或其子文件夹内', 'error');
+      return;
+    }
+    apiJson('/api/folders/move?id=' + encodeURIComponent(srcFolderId), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ parentId: nextParent })
+    }).then(function (data) {
+      state.folders = data.folders || state.folders;
+      if (nextParent) {
+        state.expandedFolders[nextParent] = true;
+      }
+      var dest = nextParent ? getFolderById(nextParent) : null;
+      toast('已将文件夹「' + src.name + '」移动到「' + (dest ? dest.name : '根目录') + '」', 'success');
+      renderAll();
+    }).catch(function (err) {
+      toast('移动文件夹失败：' + err.message, 'error');
+    });
+  }
+
   function renderMoveFolderList() {
+    var isFolderMode = state.moveMode === 'folder';
+    var forbidden = isFolderMode && state.moveFolderId ? getSubtreeFolderIdSet(state.moveFolderId) : {};
+    var rootLabel = isFolderMode ? '根目录（作为顶层我的文件夹）' : '根目录（不归属自定义文件夹）';
     var rows = [
       '<button class="move-folder-opt' + (state.moveSelectedFolderId === null ? ' active' : '') + '" type="button" data-move-dest="">' +
         miniFolderSvg('#71717a', '其他', 16) +
-        '<span>根目录（不归属自定义文件夹）</span>' +
+        '<span>' + rootLabel + '</span>' +
       '</button>'
     ];
     function walk(parentId, depth) {
       getChildFolders(parentId).forEach(function (f) {
-        var act = state.moveSelectedFolderId === f.id ? ' active' : '';
+        var isBlocked = !!forbidden[f.id];
+        var act = (!isBlocked && state.moveSelectedFolderId === f.id) ? ' active' : '';
+        var disCls = isBlocked ? ' disabled' : '';
         rows.push(
-          '<button class="move-folder-opt' + act + '" type="button" data-move-dest="' + escapeHtml(f.id) + '" style="padding-left:' + (10 + depth * 18) + 'px">' +
+          '<button class="move-folder-opt' + act + disCls + '" type="button" data-move-dest="' + escapeHtml(f.id) + '"' + (isBlocked ? ' disabled' : '') + ' style="padding-left:' + (10 + depth * 18) + 'px">' +
             miniFolderSvg(f.color || '#818cf8', f.name, 16) +
             '<span>' + escapeHtml(f.name) + '</span>' +
+            (isBlocked ? '<span class="move-folder-disabled-hint">不可选</span>' : '') +
           '</button>'
         );
         walk(f.id, depth + 1);
@@ -4297,9 +4343,28 @@
 
   function openMoveModal(ids) {
     if (!ids || !ids.length) return;
+    state.moveMode = 'files';
+    state.moveFolderId = null;
     state.moveTargetIds = ids.slice();
     state.moveSelectedFolderId = state.customFolderId || null;
+    var titleEl = els.moveModal.querySelector('.modal-title');
+    if (titleEl) titleEl.textContent = '移动到文件夹';
     els.moveSummary.textContent = '将选中的 ' + ids.length + ' 个文件移动到：';
+    renderMoveFolderList();
+    els.moveModal.classList.remove('hidden');
+    syncModalBodyState();
+  }
+
+  function openMoveFolderModal(folderId) {
+    var fld = getFolderById(folderId);
+    if (!fld) return;
+    state.moveMode = 'folder';
+    state.moveFolderId = fld.id;
+    state.moveTargetIds = [];
+    state.moveSelectedFolderId = fld.parentId || null;
+    var titleEl = els.moveModal.querySelector('.modal-title');
+    if (titleEl) titleEl.textContent = '移动文件夹';
+    els.moveSummary.textContent = '将文件夹「' + fld.name + '」移动到目标目录（可移入其他文件夹或根目录）：';
     renderMoveFolderList();
     els.moveModal.classList.remove('hidden');
     syncModalBodyState();
@@ -4311,6 +4376,13 @@
   }
 
   function confirmMoveFiles() {
+    if (state.moveMode === 'folder' && state.moveFolderId) {
+      var fid = state.moveFolderId;
+      var destParent = state.moveSelectedFolderId || null;
+      closeMoveModal();
+      moveCustomFolder(fid, destParent);
+      return;
+    }
     apiJson('/api/move', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -7068,10 +7140,63 @@
         enterFolderPage('custom', row.getAttribute('data-custom-folder-id'));
       }
     });
-    // 支持直接将本地文件/多级文件夹拖放到侧栏任意嵌套目录节点中
+    // 支持侧栏目录树：拖拽文件夹互相嵌套 + 拖入本地文件/文件夹
+    function startFolderDrag(e, folderId, sourceEl) {
+      if (!folderId) return;
+      state.draggingFolderId = folderId;
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = 'move';
+        try {
+          e.dataTransfer.setData('application/x-vault-folder', folderId);
+          e.dataTransfer.setData('text/plain', 'vault-folder:' + folderId);
+        } catch (_) {}
+      }
+      if (sourceEl) sourceEl.classList.add('is-dragging-folder');
+    }
+
+    function clearFolderDragState() {
+      state.draggingFolderId = null;
+      document.querySelectorAll('.is-dragging-folder').forEach(function (el) { el.classList.remove('is-dragging-folder'); });
+      document.querySelectorAll('.folder-drop-active').forEach(function (el) { el.classList.remove('folder-drop-active'); });
+      document.querySelectorAll('.drop-target').forEach(function (el) { el.classList.remove('drop-target'); });
+    }
+
+    function getDraggedFolderId(e) {
+      if (state.draggingFolderId) return state.draggingFolderId;
+      if (!e || !e.dataTransfer) return '';
+      try {
+        var v = e.dataTransfer.getData('application/x-vault-folder');
+        if (v) return v;
+        var txt = e.dataTransfer.getData('text/plain') || '';
+        if (txt.indexOf('vault-folder:') === 0) return txt.slice('vault-folder:'.length);
+      } catch (_) {}
+      return '';
+    }
+
+    document.addEventListener('dragend', clearFolderDragState);
+
+    els.customFolderTree.addEventListener('dragstart', function (e) {
+      var row = e.target.closest('.nested-row[data-custom-folder-id]');
+      if (!row) return;
+      startFolderDrag(e, row.getAttribute('data-custom-folder-id'), row);
+    });
     els.customFolderTree.addEventListener('dragover', function (e) {
       var row = e.target.closest('[data-custom-folder-id]');
       if (!row) return;
+      var destId = row.getAttribute('data-custom-folder-id');
+      var srcFolderId = getDraggedFolderId(e);
+      if (srcFolderId) {
+        if (!canMoveFolderTo(srcFolderId, destId)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        e.dataTransfer.dropEffect = 'move';
+        els.customFolderTree.querySelectorAll('.nested-row.drop-target').forEach(function (n) {
+          if (n !== row) n.classList.remove('drop-target');
+        });
+        row.classList.add('drop-target');
+        return;
+      }
+      if (!e.dataTransfer || Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') === -1) return;
       e.preventDefault();
       e.stopPropagation();
       els.customFolderTree.querySelectorAll('.nested-row.drop-target').forEach(function (n) {
@@ -7081,7 +7206,7 @@
     });
     els.customFolderTree.addEventListener('dragleave', function (e) {
       var row = e.target.closest('[data-custom-folder-id]');
-      if (row) row.classList.remove('drop-target');
+      if (row && !row.contains(e.relatedTarget)) row.classList.remove('drop-target');
     });
     els.customFolderTree.addEventListener('drop', function (e) {
       var row = e.target.closest('[data-custom-folder-id]');
@@ -7089,15 +7214,46 @@
       e.preventDefault();
       e.stopPropagation();
       row.classList.remove('drop-target');
+      var destFolderId = row.getAttribute('data-custom-folder-id');
+      var srcFolderId = getDraggedFolderId(e);
+      if (srcFolderId) {
+        clearFolderDragState();
+        moveCustomFolder(srcFolderId, destFolderId);
+        return;
+      }
       state.dragDepth = 0;
       els.dropOverlay.classList.add('hidden');
-      var destFolderId = row.getAttribute('data-custom-folder-id');
       if (e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') !== -1) {
         extractDroppedFiles(e.dataTransfer).then(function (entries) {
           uploadFileList(entries, destFolderId);
         });
       }
     });
+
+    // 支持把子文件夹拖到侧栏「我的文件夹」根节点，一键移回根目录
+    if (els.treeRootCustom) {
+      els.treeRootCustom.addEventListener('dragover', function (e) {
+        var srcFolderId = getDraggedFolderId(e);
+        if (!srcFolderId) return;
+        e.preventDefault();
+        e.stopPropagation();
+        e.dataTransfer.dropEffect = 'move';
+        els.treeRootCustom.classList.add('drop-target');
+      });
+      els.treeRootCustom.addEventListener('dragleave', function (e) {
+        if (!els.treeRootCustom.contains(e.relatedTarget)) {
+          els.treeRootCustom.classList.remove('drop-target');
+        }
+      });
+      els.treeRootCustom.addEventListener('drop', function (e) {
+        var srcFolderId = getDraggedFolderId(e);
+        if (!srcFolderId) return;
+        e.preventDefault();
+        e.stopPropagation();
+        clearFolderDragState();
+        moveCustomFolder(srcFolderId, null);
+      });
+    }
 
     els.categoryList.addEventListener('click', function (e) {
       var btn = e.target.closest('.cat-item');
@@ -7283,10 +7439,28 @@
 
     function bindFolderDropTarget(container, cardSelector, idAttr) {
       if (!container) return;
-      container.addEventListener('dragover', function (e) {
-        if (!e.dataTransfer || Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') === -1) return;
+      container.addEventListener('dragstart', function (e) {
         var card = e.target.closest(cardSelector);
         if (!card) return;
+        startFolderDrag(e, card.getAttribute(idAttr), card);
+      });
+      container.addEventListener('dragover', function (e) {
+        var card = e.target.closest(cardSelector);
+        if (!card) return;
+        var destId = card.getAttribute(idAttr);
+        var srcFolderId = getDraggedFolderId(e);
+        if (srcFolderId) {
+          if (!canMoveFolderTo(srcFolderId, destId)) return;
+          e.preventDefault();
+          e.stopPropagation();
+          e.dataTransfer.dropEffect = 'move';
+          container.querySelectorAll('.folder-drop-active').forEach(function (n) {
+            if (n !== card) n.classList.remove('folder-drop-active');
+          });
+          card.classList.add('folder-drop-active');
+          return;
+        }
+        if (!e.dataTransfer || Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') === -1) return;
         e.preventDefault();
         e.stopPropagation();
         e.dataTransfer.dropEffect = 'copy';
@@ -7307,10 +7481,16 @@
         if (!card) return;
         e.preventDefault();
         e.stopPropagation();
-        state.dragDepth = 0;
-        els.dropOverlay.classList.add('hidden');
         card.classList.remove('folder-drop-active');
         var destId = card.getAttribute(idAttr);
+        var srcFolderId = getDraggedFolderId(e);
+        if (srcFolderId) {
+          clearFolderDragState();
+          moveCustomFolder(srcFolderId, destId);
+          return;
+        }
+        state.dragDepth = 0;
+        els.dropOverlay.classList.add('hidden');
         if (destId && e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') !== -1) {
           extractDroppedFiles(e.dataTransfer).then(function (entries) {
             uploadFileList(entries, destId);
@@ -7319,7 +7499,7 @@
       });
     }
     bindFolderDropTarget(els.folderCards, '.folder-card--nested', 'data-custom-folder-id');
-    bindFolderDropTarget(els.folderSubfoldersGrid, '.subfolder-chip', 'data-open-custom-folder');
+    bindFolderDropTarget(els.folderSubfoldersGrid, '.subfolder-chip-card', 'data-open-custom-folder');
 
     function triggerPicker(targetFolderId) {
       state.pendingUploadFolderId = typeof targetFolderId === 'string' ? targetFolderId : undefined;
@@ -7971,6 +8151,7 @@
             { action: 'folder-open', icon: 'folder-open', label: '打开文件夹', hint: 'Enter' },
             { action: 'folder-star', icon: fld.starred ? 'star-fill' : 'star', label: fld.starred ? '取消收藏' : '收藏文件夹', cls: fld.starred ? 'is-starred' : '' },
             { action: 'folder-rename', icon: 'rename', label: '重命名文件夹' },
+            { action: 'folder-move', icon: 'move', label: '移动到其他文件夹…' },
             { sep: true },
             { action: 'folder-upload-files', icon: 'upload', label: '上传文件到此目录' },
             { action: 'folder-upload-dir', icon: 'folder-open', label: '上传本地文件夹到此目录' },
@@ -8052,6 +8233,7 @@
         else if (action === 'folder-open') enterFolderPage('custom', payload.folderId);
         else if (action === 'folder-star') toggleFolderStar(payload.folderId);
         else if (action === 'folder-rename') openRenameFolderModal(payload.folderId);
+        else if (action === 'folder-move') openMoveFolderModal(payload.folderId);
         else if (action === 'folder-upload-files') triggerPicker(payload.folderId);
         else if (action === 'folder-upload-dir') triggerFolderPicker(payload.folderId);
         else if (action === 'folder-new-sub') openCreateFolderModal(payload.folderId);
@@ -8216,6 +8398,7 @@
     }
 
     window.addEventListener('dragenter', function (e) {
+      if (state.draggingFolderId) return;
       if (!e.dataTransfer || Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') === -1) return;
       e.preventDefault();
       state.dragDepth++;
@@ -8227,6 +8410,7 @@
       }
     });
     window.addEventListener('dragover', function (e) {
+      if (state.draggingFolderId) return;
       if (!e.dataTransfer || Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') === -1) return;
       e.preventDefault();
     });
