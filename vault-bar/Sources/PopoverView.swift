@@ -133,6 +133,7 @@ struct PopoverView: View {
     @ObservedObject var ui: PopoverUIState
 
     var onClosePopover: () -> Void
+    var onOpenPopover: () -> Void
     var onStatusModeChanged: (StatusDisplayMode) -> Void
     var onQuit: () -> Void
 
@@ -707,20 +708,30 @@ struct PopoverView: View {
                         actions.performTranslate()
                     }
                 }
+                .contextMenu {
+                    Button("截屏翻译（框选屏幕文字）") {
+                        actions.captureAndTranslate(
+                            onClosePopover: onClosePopover,
+                            onReopenTranslator: {
+                                ui.selectedTab = .overview
+                                ui.showTranslatorModal = true
+                                onOpenPopover()
+                            }
+                        )
+                    }
+                }
+                quickMiniTile(icon: "scroll.fill", title: "长截图", tint: Color(red: 1.0, green: 0.56, blue: 0.24)) {
+                    ScrollingCaptureManager.shared.start(onClosePopover: onClosePopover, vault: vault, actions: actions)
+                }
                 quickMiniTile(icon: "camera.viewfinder", title: "截图存库", tint: Color(red: 0.16, green: 0.82, blue: 0.74)) {
                     actions.captureToVault(onClosePopover: onClosePopover, vault: vault)
                 }
-                quickMiniTile(icon: "trash.slash", title: "清废纸篓", tint: Color(red: 1.0, green: 0.60, blue: 0.24)) {
-                    requestConfirm(
-                        title: "确认永久清空废纸篓？",
-                        message: "当前废纸篓共 \(monitor.trashSizeText)，清空后其中的文件将无法恢复。",
-                        confirmLabel: "清空废纸篓",
-                        isDestructive: true
-                    ) {
-                        monitor.emptyTrash { msg in
-                            actions.showToast(msg)
-                            cleaner.scanCaches()
-                        }
+                .contextMenu {
+                    Button("区域截图直存 Vault") {
+                        actions.captureToVault(onClosePopover: onClosePopover, vault: vault)
+                    }
+                    Button("滚动长截图（自动/手动拼接）") {
+                        ScrollingCaptureManager.shared.start(onClosePopover: onClosePopover, vault: vault, actions: actions)
                     }
                 }
             }
@@ -1484,30 +1495,61 @@ struct PopoverView: View {
                         .liquidGlassWell(cornerRadius: 10, isDark: isDark)
                 }
 
-                // 翻译操作按钮
-                Button {
-                    actions.performTranslate()
-                } label: {
-                    HStack(spacing: 6) {
-                        if actions.isTranslating {
-                            ProgressView().scaleEffect(0.58).frame(width: 12, height: 12)
-                        } else {
-                            Image(systemName: "sparkles")
+                // 翻译操作按钮（立即翻译 + 截屏翻译）
+                HStack(spacing: 7) {
+                    Button {
+                        actions.captureAndTranslate(
+                            onClosePopover: onClosePopover,
+                            onReopenTranslator: {
+                                ui.selectedTab = .overview
+                                ui.showTranslatorModal = true
+                                onOpenPopover()
+                            }
+                        )
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "viewfinder")
                                 .font(.system(size: 11, weight: .semibold))
+                            Text("截屏翻译")
+                                .font(.system(size: 11.5, weight: .semibold))
                         }
-                        Text(actions.isTranslating ? "正在翻译…" : "立即翻译")
-                            .font(.system(size: 11.5, weight: .semibold))
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 7.5)
+                        .foregroundColor(.primary)
+                        .background(
+                            Capsule().fill(isDark ? Color.white.opacity(0.12) : Color.black.opacity(0.06))
+                        )
+                        .overlay(
+                            Capsule().stroke(isDark ? Color.white.opacity(0.22) : Color.black.opacity(0.08), lineWidth: 0.55)
+                        )
                     }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 7.5)
-                    .foregroundColor(.white)
-                    .background(
-                        Capsule().fill(LinearGradient(colors: [Color(red: 0.48, green: 0.40, blue: 1.0), Color(red: 0.22, green: 0.58, blue: 1.0)], startPoint: .leading, endPoint: .trailing))
-                    )
-                    .shadow(color: Color(red: 0.36, green: 0.50, blue: 1.0).opacity(0.36), radius: 7, y: 2)
+                    .buttonStyle(TactilePressStyle())
+                    .help("框选屏幕任意文字区域，自动识别并翻译")
+
+                    Button {
+                        actions.performTranslate()
+                    } label: {
+                        HStack(spacing: 6) {
+                            if actions.isTranslating {
+                                ProgressView().scaleEffect(0.58).frame(width: 12, height: 12)
+                            } else {
+                                Image(systemName: "sparkles")
+                                    .font(.system(size: 11, weight: .semibold))
+                            }
+                            Text(actions.isTranslating ? "正在翻译…" : "立即翻译")
+                                .font(.system(size: 11.5, weight: .semibold))
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 7.5)
+                        .foregroundColor(.white)
+                        .background(
+                            Capsule().fill(LinearGradient(colors: [Color(red: 0.48, green: 0.40, blue: 1.0), Color(red: 0.22, green: 0.58, blue: 1.0)], startPoint: .leading, endPoint: .trailing))
+                        )
+                        .shadow(color: Color(red: 0.36, green: 0.50, blue: 1.0).opacity(0.36), radius: 7, y: 2)
+                    }
+                    .buttonStyle(TactilePressStyle())
+                    .disabled(actions.isTranslating)
                 }
-                .buttonStyle(TactilePressStyle())
-                .disabled(actions.isTranslating)
 
                 // 译文结果区
                 VStack(alignment: .leading, spacing: 4) {

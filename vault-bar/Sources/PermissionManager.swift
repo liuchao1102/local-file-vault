@@ -30,20 +30,60 @@ final class PermissionManager: ObservableObject {
     }
 
     func refreshStatus() {
-        let screenOK = CGPreflightScreenCaptureAccess()
-        let axOK = AXIsProcessTrusted()
-        let fm = FileManager.default
-        let home = fm.homeDirectoryForCurrentUser.path
-        let dlOK = (try? fm.contentsOfDirectory(atPath: "\(home)/Downloads")) != nil
-        let deskOK = (try? fm.contentsOfDirectory(atPath: "\(home)/Desktop")) != nil
-        let autoDone = UserDefaults.standard.bool(forKey: "VaultBarAutomationAuthorized")
+        DispatchQueue.global(qos: .utility).async {
+            let screenOK = CGPreflightScreenCaptureAccess() || Self.probeLiveScreenRecording()
+            let axOK = AXIsProcessTrusted()
+            let fm = FileManager.default
+            let home = fm.homeDirectoryForCurrentUser.path
+            let dlOK = (try? fm.contentsOfDirectory(atPath: "\(home)/Downloads")) != nil
+            let deskOK = (try? fm.contentsOfDirectory(atPath: "\(home)/Desktop")) != nil
+            let autoOK = Self.checkAutomationPermission(bundleId: "com.apple.systemevents")
+                || Self.checkAutomationPermission(bundleId: "com.apple.finder")
+                || UserDefaults.standard.bool(forKey: "VaultBarAutomationAuthorized")
 
-        DispatchQueue.main.async {
-            self.screenRecordingGranted = screenOK
-            self.accessibilityGranted = axOK
-            self.foldersGranted = dlOK && deskOK
-            self.automationTriggered = autoDone
+            DispatchQueue.main.async {
+                self.screenRecordingGranted = screenOK
+                self.accessibilityGranted = axOK
+                self.foldersGranted = dlOK && deskOK
+                self.automationTriggered = autoOK
+            }
         }
+    }
+
+    /// 实时检测屏幕录制权限（弥补 CGPreflightScreenCaptureAccess 在进程未重启前缓存 false 的延迟）
+    private static func probeLiveScreenRecording() -> Bool {
+        let myPid = ProcessInfo.processInfo.processIdentifier
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+            return false
+        }
+        let systemOwners: Set<String> = ["Window Server", "WindowServer", "Dock", "Control Center", "Notification Center", "SystemUIServer"]
+        for win in list {
+            guard let pid = win[kCGWindowOwnerPID as String] as? Int32, pid != myPid,
+                  let layer = win[kCGWindowLayer as String] as? Int, layer == 0,
+                  let owner = win[kCGWindowOwnerName as String] as? String, !systemOwners.contains(owner),
+                  let title = win[kCGWindowName as String] as? String, !title.isEmpty else {
+                continue
+            }
+            return true
+        }
+        return false
+    }
+
+    /// 原生无弹窗查询 macOS 自动化（AppleEvents）授权状态
+    private static func checkAutomationPermission(bundleId: String) -> Bool {
+        let target = NSAppleEventDescriptor(bundleIdentifier: bundleId)
+        guard let desc = target.aeDesc else { return false }
+        let status = AEDeterminePermissionToAutomateTarget(desc, typeWildCard, typeWildCard, false)
+        return status == noErr
+    }
+
+    func relaunchApp() {
+        let bundlePath = Bundle.main.bundlePath
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/bin/sh")
+        proc.arguments = ["-c", "sleep 0.35 && open -n \"\(bundlePath)\""]
+        try? proc.run()
+        NSApp.terminate(nil)
     }
 
     func requestScreenRecording() {
@@ -94,7 +134,16 @@ final class PermissionManager: ObservableObject {
             if runningBundles.contains("com.spotify.client") {
                 _ = ShellRunner.run("/usr/bin/osascript", args: ["-e", "tell application \"Spotify\" to get player state as text"], timeout: 10)
             }
-            UserDefaults.standard.set(true, forKey: "VaultBarAutomationAuthorized")
+            let granted = Self.checkAutomationPermission(bundleId: "com.apple.systemevents")
+            if granted {
+                UserDefaults.standard.set(true, forKey: "VaultBarAutomationAuthorized")
+            } else {
+                DispatchQueue.main.async {
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+            }
             DispatchQueue.main.async {
                 self.refreshStatus()
             }
@@ -269,7 +318,7 @@ struct PermissionOnboardingView: View {
                     }
                 }
 
-                Text("提示：在「系统设置」中勾选 Vault Bar 后状态会自动变绿（屏幕录制开启后重启一次立即生效）。")
+                Text("提示：若在系统设置中刚开启或更新版本后仍显示未授权，请在对应项「关→开」重勾一次并点击下方「重启刷新」。")
                     .font(.system(size: 10))
                     .foregroundColor(.secondary.opacity(0.85))
                     .multilineTextAlignment(.center)
@@ -277,19 +326,35 @@ struct PermissionOnboardingView: View {
                 Spacer(minLength: 0)
 
                 // 底部操作按钮
-                HStack(spacing: 10) {
+                HStack(spacing: 8) {
                     Button {
                         manager.markOnboardingCompleted()
                         onComplete()
                     } label: {
                         Text("稍后再说")
-                            .font(.system(size: 12, weight: .medium))
-                            .frame(maxWidth: .infinity)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .padding(.horizontal, 14)
                             .padding(.vertical, 9)
                             .foregroundColor(.secondary)
                             .background(Capsule().fill(isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.06)))
                     }
                     .buttonStyle(TactilePressStyle())
+
+                    if manager.grantedCount < 4 {
+                        Button {
+                            manager.relaunchApp()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "arrow.clockwise").font(.system(size: 10.5, weight: .semibold))
+                                Text("重启刷新").font(.system(size: 11.5, weight: .semibold))
+                            }
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 9)
+                            .foregroundColor(.primary)
+                            .background(Capsule().fill(isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.08)))
+                        }
+                        .buttonStyle(TactilePressStyle())
+                    }
 
                     Button {
                         manager.markOnboardingCompleted()

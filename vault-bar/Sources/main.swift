@@ -179,6 +179,9 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
             onClosePopover: { [weak self] in
                 self?.closePopover()
             },
+            onOpenPopover: { [weak self] in
+                self?.openPopover()
+            },
             onStatusModeChanged: { [weak self] mode in
                 self?.statusMode = mode
                 self?.updateStatusButtonTitle()
@@ -249,6 +252,8 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
         menu.addItem(withTitle: "打开 Vault 文件库", action: #selector(ctxOpenVault), keyEquivalent: "")
         menu.addItem(NSMenuItem.separator())
         menu.addItem(withTitle: "截图识字 OCR", action: #selector(ctxOCR), keyEquivalent: "")
+        menu.addItem(withTitle: "截屏翻译", action: #selector(ctxScreenTranslate), keyEquivalent: "")
+        menu.addItem(withTitle: "滚动长截图", action: #selector(ctxScrollingCapture), keyEquivalent: "")
         menu.addItem(withTitle: "屏幕取色器", action: #selector(ctxColor), keyEquivalent: "")
         menu.addItem(withTitle: actions.desktopHidden ? "恢复显示桌面图标" : "隐藏桌面图标", action: #selector(ctxDesktop), keyEquivalent: "")
         menu.addItem(withTitle: actions.keepAwakeMode == "off" ? "开启防休眠（2小时）" : "关闭防休眠", action: #selector(ctxAwake), keyEquivalent: "")
@@ -263,6 +268,20 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
 
     @objc private func ctxOpenVault() { vault.openVaultApp() }
     @objc private func ctxOCR() { actions.captureAndOCR(onClosePopover: {}, clipboard: clipboard) }
+    @objc private func ctxScreenTranslate() {
+        actions.captureAndTranslate(
+            onClosePopover: { [weak self] in self?.closePopover() },
+            onReopenTranslator: { [weak self] in
+                guard let self = self else { return }
+                self.uiState.selectedTab = .overview
+                self.uiState.showTranslatorModal = true
+                self.openPopover()
+            }
+        )
+    }
+    @objc private func ctxScrollingCapture() {
+        ScrollingCaptureManager.shared.start(onClosePopover: { [weak self] in self?.closePopover() }, vault: vault, actions: actions)
+    }
     @objc private func ctxColor() { actions.pickScreenColor(onClosePopover: {}, clipboard: clipboard) }
     @objc private func ctxDesktop() { actions.toggleDesktopIcons() }
     @objc private func ctxAwake() { actions.setKeepAwake(mode: actions.keepAwakeMode == "off" ? "2h" : "off") }

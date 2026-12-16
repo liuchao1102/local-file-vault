@@ -824,6 +824,50 @@ final class SystemActions: ObservableObject {
         return code
     }
 
+    // MARK: - 截屏翻译（框选屏幕任意区域 -> 原生 Vision 多语种 OCR -> 自动弹出译文）
+    func captureAndTranslate(onClosePopover: @escaping () -> Void, onReopenTranslator: @escaping () -> Void) {
+        onClosePopover()
+        DispatchQueue.global(qos: .userInitiated).async {
+            let tmpPath = "/tmp/vaultbar_tr_\(Int(Date().timeIntervalSince1970)).png"
+            ShellRunner.run("/usr/sbin/screencapture", args: ["-i", "-x", tmpPath], timeout: 60)
+            defer { try? FileManager.default.removeItem(atPath: tmpPath) }
+            guard FileManager.default.fileExists(atPath: tmpPath),
+                  let img = NSImage(contentsOfFile: tmpPath),
+                  let cgImage = img.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+                return
+            }
+
+            let req = VNRecognizeTextRequest()
+            req.recognitionLevel = .accurate
+            req.recognitionLanguages = ["en-US", "zh-Hans", "zh-Hant", "ja-JP", "ko-KR", "fr-FR", "de-DE", "es-ES"]
+            req.usesLanguageCorrection = true
+
+            let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+            do {
+                try handler.perform([req])
+                let lines = (req.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+                let text = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+                DispatchQueue.main.async {
+                    if text.isEmpty {
+                        onReopenTranslator()
+                        self.showToast("截屏区域未识别到文字")
+                    } else {
+                        self.translateFromLang = "auto"
+                        self.translateInput = text
+                        self.translateOutput = ""
+                        onReopenTranslator()
+                        self.performTranslate()
+                    }
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    onReopenTranslator()
+                    self.showToast("截屏文字识别失败")
+                }
+            }
+        }
+    }
+
     // MARK: - 网络与端口监听速查
     func readLocalIP() -> String {
         var ifaddr: UnsafeMutablePointer<ifaddrs>?
