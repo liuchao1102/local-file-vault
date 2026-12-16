@@ -1465,7 +1465,7 @@
     }
 
     container.addEventListener('pointermove', function (e) {
-      if (e.pointerType === 'touch') return;
+      if (e.pointerType === 'touch' || state.draggingFolderId) return;
       if (shouldSkip && shouldSkip()) {
         resetCard(activeCard);
         activeCard = null;
@@ -1493,7 +1493,7 @@
     var rafId = null;
     var lastEv = null;
     container.addEventListener('pointermove', function (e) {
-      if (e.pointerType === 'touch') return;
+      if (e.pointerType === 'touch' || state.draggingFolderId) return;
       lastEv = e;
       if (rafId) return;
       rafId = requestAnimationFrame(function () {
@@ -2165,7 +2165,26 @@
     if (els.ringGestureHint) els.ringGestureHint.classList.add('faded');
   }
 
-  // 从中心卡片真实缩略图采样克制的主色调，产生柔和的动态环境弥散光
+  var ambientSampleCanvas = null;
+  var ambientSampleCtx = null;
+  var ringCachedVpW = 0;
+  var ringCachedCardW = 0;
+  var ringLastDockTotal = -1;
+  var ringLastDockIdx = -1;
+
+  function measureRingMetrics() {
+    if (!els.ringViewport) return;
+    var w = els.ringViewport.clientWidth;
+    if (w > 0) ringCachedVpW = w;
+    var firstCard = els.ringTrack && els.ringTrack.firstElementChild;
+    if (firstCard && firstCard.offsetWidth > 0) {
+      ringCachedCardW = firstCard.offsetWidth;
+    } else if (!ringCachedCardW) {
+      ringCachedCardW = Math.min(320, Math.max(248, window.innerHeight * 0.32));
+    }
+  }
+
+  // 从中心卡片真实缩略图采样克制的主色调，产生柔和的动态环境弥散光（拖拽中跳过 Canvas 同步采样避免掉帧）
   function applyDynamicStageGlow(item, imgEl) {
     if (!els.ringStageWrap || !item) return;
     var fallbackMeta = getActiveFolderMeta();
@@ -2174,16 +2193,21 @@
       els.ringStageWrap.style.setProperty('--stage-ambient', ringColorCache[item.id]);
       return;
     }
+    if (ringDragging) return;
     if (!imgEl || !imgEl.complete || !imgEl.naturalWidth || isTextSvgThumb(item)) {
       els.ringStageWrap.style.setProperty('--stage-ambient', fallbackGlow);
       return;
     }
     try {
-      var canvas = document.createElement('canvas');
-      canvas.width = 18;
-      canvas.height = 18;
-      var ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (!ambientSampleCanvas) {
+        ambientSampleCanvas = document.createElement('canvas');
+        ambientSampleCanvas.width = 18;
+        ambientSampleCanvas.height = 18;
+        ambientSampleCtx = ambientSampleCanvas.getContext('2d', { willReadFrequently: true });
+      }
+      var ctx = ambientSampleCtx;
       if (!ctx) return;
+      ctx.clearRect(0, 0, 18, 18);
       ctx.drawImage(imgEl, 0, 0, 18, 18);
       var data = ctx.getImageData(0, 0, 18, 18).data;
       var rSum = 0, gSum = 0, bSum = 0, weightSum = 0;
@@ -2417,6 +2441,9 @@
 
   function clearRingNodes() {
     ringCardNodes = {};
+    ringLastDockId = null;
+    ringLastDockIdx = -1;
+    ringLastDockTotal = -1;
     if (els.ringTrack) els.ringTrack.innerHTML = '';
   }
 
@@ -2567,7 +2594,7 @@
 
     var isApp = isAppItem(item);
     var frameInner = hasThumb
-      ? '<img class="ring-card-thumb' + (isApp ? ' thumb-app' : cropCls) + '" loading="lazy" src="' + thumbUrl + '" alt="" data-fallback-cat="' + escapeHtml(item.category) + '" data-fallback-ext="' + escapeHtml(extUpper) + '" />' +
+      ? '<img class="ring-card-thumb' + (isApp ? ' thumb-app' : cropCls) + '" loading="lazy" decoding="async" src="' + thumbUrl + '" alt="" data-fallback-cat="' + escapeHtml(item.category) + '" data-fallback-ext="' + escapeHtml(extUpper) + '" />' +
         '<span class="ring-ext-pill">' + escapeHtml(isApp ? 'APP' : extUpper) + '</span>' +
         (isApp ? '<span class="app-launch-badge">▶ 点击启动</span>' : (isVid ? '<span class="card-3d-play-badge">▶</span>' : zoomBadge))
       : fallbackPocket +
@@ -2649,7 +2676,12 @@
   function updateRingDock(item, activeIdx, total) {
     if (!item) return;
     var changed = ringLastDockId !== item.id;
+    if (!changed && ringLastDockIdx === activeIdx && ringLastDockTotal === total) {
+      return;
+    }
     ringLastDockId = item.id;
+    ringLastDockIdx = activeIdx;
+    ringLastDockTotal = total;
     state.ringFocusId = item.id;
 
     var isAppDock = isAppItem(item);
@@ -2657,21 +2689,9 @@
       ? ('应用程序' + (item.appVersion ? (' · v' + item.appVersion) : '') + ' · 点击启动')
       : (formatSize(item.size) + ' · ' + formatTime(item.updatedAt || item.createdAt) + ((item.versions || 1) > 1 ? (' · v' + item.versions) : ''));
 
-    if (changed && els.ringFocusMeta) {
-      els.ringFocusMeta.classList.add('is-swapping');
-      requestAnimationFrame(function () {
-        els.ringFocusTitle.textContent = middleEllipsis(item.name, 34);
-        els.ringFocusTitle.title = item.name;
-        els.ringFocusSub.textContent = dockSubText;
-        requestAnimationFrame(function () {
-          if (els.ringFocusMeta) els.ringFocusMeta.classList.remove('is-swapping');
-        });
-      });
-    } else {
-      els.ringFocusTitle.textContent = middleEllipsis(item.name, 34);
-      els.ringFocusTitle.title = item.name;
-      els.ringFocusSub.textContent = dockSubText;
-    }
+    els.ringFocusTitle.textContent = middleEllipsis(item.name, 34);
+    els.ringFocusTitle.title = item.name;
+    els.ringFocusSub.textContent = dockSubText;
 
     if (els.btnRingOpen) {
       var openSpan = els.btnRingOpen.querySelector('span');
@@ -2684,7 +2704,7 @@
     if (els.ringStarText) els.ringStarText.textContent = item.starred ? '已收藏' : '收藏';
     els.ringCounter.textContent = (activeIdx + 1) + ' / ' + total;
 
-    if (changed) {
+    if (changed && !ringDragging) {
       var centerNode = ringCardNodes[item.id];
       var centerImg = centerNode ? centerNode.querySelector('img.ring-card-thumb') : null;
       applyDynamicStageGlow(item, centerImg);
@@ -2699,15 +2719,15 @@
       return;
     }
 
-    var vpW = els.ringViewport.clientWidth || 960;
-    var firstCard = els.ringTrack.firstElementChild;
-    var cardW = (firstCard && firstCard.offsetWidth) || Math.min(320, Math.max(248, window.innerHeight * 0.32));
+    // 使用缓存尺寸，彻底消除每帧读取 clientWidth/offsetWidth 导致的强制同步回流
+    if (!ringCachedVpW || !ringCachedCardW) measureRingMetrics();
+    var vpW = ringCachedVpW || 960;
+    var cardW = ringCachedCardW || Math.min(320, Math.max(248, window.innerHeight * 0.32));
 
     var centerFloat = state.ringCurrent;
     var centerInt = Math.round(centerFloat);
     var activeIdx = modIndex(centerInt, n);
 
-    // 5 张沉浸式对称扇形封面流（-2 / -1 / 0 / +1 / +2），拖动旋转时平滑淡入淡出
     var halfWin = Math.min(3, Math.floor((n - 1) / 2));
     var visibleMap = {};
     var visibleEntries = [];
@@ -2738,15 +2758,16 @@
       }
     });
 
-    // 1:1 复刻参考图 5 卡剧场展翼透视排布：中心正面居中，左右两翼带明显梯形透视折角 + 轻度扇面外倾展开
     var stepX1 = Math.min(cardW * 0.80, vpW * 0.235);
     var stepX2 = Math.min(cardW * 0.68, vpW * 0.195);
 
-    visibleEntries.forEach(function (entry) {
+    for (var vi = 0; vi < visibleEntries.length; vi++) {
+      var entry = visibleEntries[vi];
       var id = entry.item.id;
       var node = ringCardNodes[id];
       if (!node) {
         node = createRingCardNode(entry.item, entry.idx);
+        node._vignetteEl = node.querySelector('.ring-card-vignette');
         ringCardNodes[id] = node;
         els.ringTrack.appendChild(node);
       }
@@ -2763,7 +2784,6 @@
       var y = absD <= 1
         ? absD * 4
         : (4 + (absD - 1) * 14);
-      // 左侧卡外边缘靠近镜头 (+rotateY) 且略微逆时针外展 (-rotateZ)；右侧卡镜像对称
       var rotY = absD <= 1
         ? (-delta * 27)
         : (-sign * Math.min(36, 27 + (absD - 1) * 7.5));
@@ -2773,42 +2793,56 @@
       var scale = absD <= 1
         ? (1 - absD * 0.115)
         : Math.max(0.62, 0.885 - (absD - 1) * 0.125);
-      var brightness = Math.max(0.66, 1 - absD * 0.11).toFixed(2);
       var opacity = absD <= 2.15
         ? Math.max(0.84, 1 - absD * 0.06)
         : Math.max(0, 1 - (absD - 2.15) / 0.55);
       var zIndex = Math.round(100 - absD * 26);
 
-      var tx = Math.abs(x) < 0.4 ? 0 : Math.round(x);
-      var ty = Math.abs(y) < 0.4 ? 0 : Math.round(y);
-      var tz = Math.abs(z) < 0.4 ? 0 : Math.round(z);
-      var ryStr = Math.abs(rotY) < 0.1 ? '0deg' : (rotY.toFixed(2) + 'deg');
-      var rzStr = Math.abs(rotZ) < 0.05 ? '0deg' : (rotZ.toFixed(2) + 'deg');
-
-      node.style.transform = isCenter && absD < 0.01
-        ? 'none'
-        : ('translate3d(' + tx + 'px, ' + ty + 'px, ' + tz + 'px) rotateY(' + ryStr + ') rotateZ(' + rzStr + ') scale(' + scale.toFixed(3) + ')');
+      // 纯 GPU 合成器变换（连续小数坐标 + 保持 translate3d 不退层 + 零 CSS filter 栅格化）
+      node.style.transform =
+        'translate3d(' + x.toFixed(2) + 'px,' + y.toFixed(2) + 'px,' + z.toFixed(2) + 'px) ' +
+        'rotateY(' + rotY.toFixed(2) + 'deg) rotateZ(' + rotZ.toFixed(2) + 'deg) scale(' + scale.toFixed(4) + ')';
       node.style.opacity = opacity.toFixed(3);
-      node.style.filter = isCenter ? 'none' : ('brightness(' + brightness + ')');
       node.style.zIndex = String(zIndex);
-      node.classList.toggle('is-center', isCenter);
-      node.setAttribute('data-ring-idx', String(entry.idx));
-    });
+      if (node._vignetteEl) {
+        var dimOp = isCenter ? 0 : Math.min(0.42, absD * 0.17);
+        node._vignetteEl.style.opacity = dimOp.toFixed(3);
+      }
+      if (node._isCenter !== isCenter) {
+        node._isCenter = isCenter;
+        node.classList.toggle('is-center', isCenter);
+      }
+      if (node._ringIdx !== entry.idx) {
+        node._ringIdx = entry.idx;
+        node.setAttribute('data-ring-idx', String(entry.idx));
+      }
+    }
 
     updateRingDock(list[activeIdx], activeIdx, n);
   }
 
   function ensureRingLoop() {
     if (state.ringRafId) return;
-    function tick() {
+    var lastTs = 0;
+    function tick(ts) {
+      var dt = lastTs ? Math.min(0.05, Math.max(0.004, (ts - lastTs) / 1000)) : (1 / 60);
+      lastTs = ts;
       var diff = state.ringTarget - state.ringCurrent;
-      if (Math.abs(diff) < 0.002 && !ringDragging) {
+      if (Math.abs(diff) < 0.0012 && !ringDragging) {
         state.ringCurrent = state.ringTarget;
         layoutRingFrame();
         state.ringRafId = null;
+        var focusItem = state.filtered[modIndex(Math.round(state.ringCurrent), state.filtered.length)];
+        if (focusItem) {
+          var cNode = ringCardNodes[focusItem.id];
+          applyDynamicStageGlow(focusItem, cNode ? cNode.querySelector('img.ring-card-thumb') : null);
+        }
         return;
       }
-      state.ringCurrent += diff * (ringDragging ? 0.32 : 0.14);
+      // 时间无关指数阻尼：60Hz / 120Hz ProMotion 刷新率下阻尼手感和跟手度完全一致
+      var lambda = ringDragging ? 34 : 11.5;
+      var alpha = 1 - Math.exp(-lambda * dt);
+      state.ringCurrent += diff * alpha;
       layoutRingFrame();
       state.ringRafId = requestAnimationFrame(tick);
     }
@@ -3642,9 +3676,13 @@
         state.ringCurrent = state.ringTarget;
       }
       // 下一帧补一次居中测量，避免由 hidden 刚显露时 clientWidth 为 0 导致卡片偏心
+      measureRingMetrics();
       layoutRingFrame();
       requestAnimationFrame(function () {
-        if (isRingViewActive()) layoutRingFrame();
+        if (isRingViewActive()) {
+          measureRingMetrics();
+          layoutRingFrame();
+        }
       });
       ensureRingLoop();
       renderBatchBar();
@@ -3725,7 +3763,7 @@
         var hasThumb = supportsRealThumb(item);
         var thumbUrl = '/api/thumb?id=' + encodeURIComponent(item.id) + '&r=8&v=' + (item.updatedAt || 0);
         var thumbHtml = hasThumb
-          ? '<img class="file-thumb-img" loading="lazy" src="' + thumbUrl +
+          ? '<img class="file-thumb-img" loading="lazy" decoding="async" src="' + thumbUrl +
             '" alt="" data-fallback-cat="' + escapeHtml(item.category) + '" />' +
             (isVid ? '<span class="video-thumb-badge"><span>▶</span></span>' : '')
           : fileTypeIconSvg(item.category);
@@ -6614,20 +6652,39 @@
     });
     bindRowSpotlight(els.fileList);
 
-    // 窗口重新聚焦 + 4秒轻量静默心跳，确保桌面原文件改动/重命名实时双向同步显现
+    // 窗口重新聚焦 + 4秒极轻量 /api/status 心跳（无变更绝不拉取 /api/library，零主线程抖动）
+    function pollSyncStatusOnly() {
+      if (document.visibilityState !== 'visible' || state.editMode || ringDragging || state.draggingFolderId) return;
+      apiJson('/api/status').then(function (st) {
+        if (!state.status) {
+          loadData(true);
+          return;
+        }
+        var changed =
+          st.activeCount !== state.status.activeCount ||
+          st.trashedCount !== state.status.trashedCount ||
+          st.totalSize !== state.status.totalSize ||
+          st.linkedDesktopCount !== state.status.linkedDesktopCount ||
+          st.syncRevision !== state.status.syncRevision ||
+          st.syncEventSeq !== state.status.syncEventSeq ||
+          st.twoWaySyncEnabled !== state.status.twoWaySyncEnabled;
+        if (changed) loadData(true);
+      }).catch(function () {});
+    }
+
     document.addEventListener('visibilitychange', function () {
-      if (document.visibilityState === 'visible' && !state.editMode) {
-        loadData(true);
+      if (document.visibilityState === 'visible') pollSyncStatusOnly();
+    });
+    window.addEventListener('focus', pollSyncStatusOnly);
+    setInterval(pollSyncStatusOnly, 4000);
+    window.addEventListener('resize', function () {
+      ringCachedVpW = 0;
+      ringCachedCardW = 0;
+      if (isRingViewActive()) {
+        measureRingMetrics();
+        layoutRingFrame();
       }
     });
-    window.addEventListener('focus', function () {
-      if (!state.editMode) loadData(true);
-    });
-    setInterval(function () {
-      if (document.visibilityState === 'visible' && !state.editMode && !ringDragging) {
-        loadData(true);
-      }
-    }, 2500);
 
     // 统一三态视图切换（3D 轮播 / 卡片平铺 / 列表）
     if (els.btnModeRing) {
@@ -6889,11 +6946,18 @@
     var dragDownCard = null;
     var dragPointerId = null;
 
+    var ringLastMoveX = 0;
+    var ringLastMoveTs = 0;
+    var ringDragVel = 0;
+
     els.ringViewport.addEventListener('pointerdown', function (e) {
       if (e.button !== 0) return;
       dragDownCard = e.target.closest('.ring-card');
       dragMoved = false;
       dragStartX = e.clientX;
+      ringLastMoveX = e.clientX;
+      ringLastMoveTs = performance.now();
+      ringDragVel = 0;
       dragStartTarget = state.ringTarget;
       dragPointerId = e.pointerId;
       ringDragging = true;
@@ -6911,6 +6975,12 @@
         }
       }
       if (dragMoved) {
+        var nowTs = performance.now();
+        var stepDt = Math.max(4, nowTs - ringLastMoveTs);
+        var instVel = -((e.clientX - ringLastMoveX) / 145) / stepDt;
+        ringDragVel = ringDragVel * 0.55 + instVel * 0.45;
+        ringLastMoveX = e.clientX;
+        ringLastMoveTs = nowTs;
         state.ringTarget = dragStartTarget - dx / 145;
         ensureRingLoop();
       }
@@ -6920,15 +6990,18 @@
       if (!ringDragging) return;
       var wasMoved = dragMoved;
       var clickedCard = dragDownCard;
+      var releaseVel = (performance.now() - ringLastMoveTs < 90) ? ringDragVel : 0;
       ringDragging = false;
       dragMoved = false;
       dragDownCard = null;
+      ringDragVel = 0;
       els.ringViewport.classList.remove('dragging');
       if (els.ringViewport.releasePointerCapture && e && e.pointerId != null) {
         try { els.ringViewport.releasePointerCapture(e.pointerId); } catch (_) {}
       }
       if (wasMoved) {
-        state.ringTarget = Math.round(state.ringTarget);
+        var inertia = Math.max(-2.2, Math.min(2.2, releaseVel * 135));
+        state.ringTarget = Math.round(state.ringTarget + inertia);
         ensureRingLoop();
       } else if (!isCancel && clickedCard) {
         // 未拖动视为点击卡片：中央焦点卡直接打开预览，侧边卡平滑旋至中央
@@ -6944,6 +7017,8 @@
 
     els.ringViewport.addEventListener('pointerup', function (e) { endRingDrag(e, false); });
     els.ringViewport.addEventListener('pointercancel', function (e) { endRingDrag(e, true); });
+    els.ringViewport.addEventListener('lostpointercapture', function (e) { endRingDrag(e, true); });
+    window.addEventListener('pointerup', function (e) { if (ringDragging) endRingDrag(e, false); });
 
     var wheelAccum = 0;
     var wheelResetTimer = null;
@@ -7157,40 +7232,74 @@
         enterFolderPage('custom', row.getAttribute('data-custom-folder-id'));
       }
     });
-    // 支持侧栏目录树：拖拽文件夹互相嵌套 + 拖入本地文件/文件夹
+    // 支持侧栏目录树：120fps 零卡顿拖拽文件夹互相嵌套 + 拖入本地文件/文件夹
+    var dragGhostEl = null;
+    var activeDropEl = null;
+    var activeDropCls = '';
+
+    function setActiveDropTarget(el, cls) {
+      if (activeDropEl === el && activeDropCls === cls) return;
+      if (activeDropEl && activeDropCls) {
+        activeDropEl.classList.remove(activeDropCls);
+      }
+      activeDropEl = el || null;
+      activeDropCls = cls || '';
+      if (activeDropEl && activeDropCls) {
+        activeDropEl.classList.add(activeDropCls);
+      }
+    }
+
     function startFolderDrag(e, folderId, sourceEl) {
       if (!folderId) return;
       state.draggingFolderId = folderId;
+      document.body.classList.add('is-folder-dragging');
       if (e.dataTransfer) {
         e.dataTransfer.effectAllowed = 'move';
         try {
           e.dataTransfer.setData('application/x-vault-folder', folderId);
           e.dataTransfer.setData('text/plain', 'vault-folder:' + folderId);
         } catch (_) {}
+        // 使用极轻量胶囊幽灵替代重型 3D backdrop-filter 卡片截图，兼容 Chromium 与 macOS WKWebView，消除起拖卡顿
+        if (typeof e.dataTransfer.setDragImage === 'function') {
+          var fld = getFolderById(folderId);
+          if (!dragGhostEl) {
+            dragGhostEl = document.createElement('div');
+            dragGhostEl.className = 'vault-drag-ghost';
+            document.body.appendChild(dragGhostEl);
+          }
+          dragGhostEl.innerHTML =
+            miniFolderSvg((fld && fld.color) || '#818cf8', (fld && fld.name) || '文件夹', 16) +
+            '<span>' + escapeHtml((fld && fld.name) || '文件夹') + '</span>';
+          dragGhostEl.style.transform = 'translate3d(0, 0, 0)';
+          try { e.dataTransfer.setDragImage(dragGhostEl, 24, 18); } catch (_) {}
+          requestAnimationFrame(function () {
+            if (dragGhostEl) dragGhostEl.style.transform = 'translate3d(-9999px, -9999px, 0)';
+          });
+        }
       }
       if (sourceEl) sourceEl.classList.add('is-dragging-folder');
     }
 
     function clearFolderDragState() {
       state.draggingFolderId = null;
+      document.body.classList.remove('is-folder-dragging');
+      setActiveDropTarget(null, '');
       document.querySelectorAll('.is-dragging-folder').forEach(function (el) { el.classList.remove('is-dragging-folder'); });
-      document.querySelectorAll('.folder-drop-active').forEach(function (el) { el.classList.remove('folder-drop-active'); });
-      document.querySelectorAll('.drop-target').forEach(function (el) { el.classList.remove('drop-target'); });
     }
 
     function getDraggedFolderId(e) {
       if (state.draggingFolderId) return state.draggingFolderId;
       if (!e || !e.dataTransfer) return '';
+      if (Array.prototype.indexOf.call(e.dataTransfer.types || [], 'application/x-vault-folder') === -1) return '';
       try {
-        var v = e.dataTransfer.getData('application/x-vault-folder');
-        if (v) return v;
-        var txt = e.dataTransfer.getData('text/plain') || '';
-        if (txt.indexOf('vault-folder:') === 0) return txt.slice('vault-folder:'.length);
-      } catch (_) {}
-      return '';
+        return e.dataTransfer.getData('application/x-vault-folder') || '';
+      } catch (_) {
+        return '';
+      }
     }
 
     document.addEventListener('dragend', clearFolderDragState);
+    window.addEventListener('blur', clearFolderDragState);
 
     els.customFolderTree.addEventListener('dragstart', function (e) {
       var row = e.target.closest('.nested-row[data-custom-folder-id]');
@@ -7200,37 +7309,32 @@
     els.customFolderTree.addEventListener('dragover', function (e) {
       var row = e.target.closest('[data-custom-folder-id]');
       if (!row) return;
-      var destId = row.getAttribute('data-custom-folder-id');
-      var srcFolderId = getDraggedFolderId(e);
+      var srcFolderId = state.draggingFolderId;
       if (srcFolderId) {
-        if (!canMoveFolderTo(srcFolderId, destId)) return;
+        if (!canMoveFolderTo(srcFolderId, row.getAttribute('data-custom-folder-id'))) return;
         e.preventDefault();
         e.stopPropagation();
         e.dataTransfer.dropEffect = 'move';
-        els.customFolderTree.querySelectorAll('.nested-row.drop-target').forEach(function (n) {
-          if (n !== row) n.classList.remove('drop-target');
-        });
-        row.classList.add('drop-target');
+        setActiveDropTarget(row, 'drop-target');
         return;
       }
       if (!e.dataTransfer || Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') === -1) return;
       e.preventDefault();
       e.stopPropagation();
-      els.customFolderTree.querySelectorAll('.nested-row.drop-target').forEach(function (n) {
-        if (n !== row) n.classList.remove('drop-target');
-      });
-      row.classList.add('drop-target');
+      setActiveDropTarget(row, 'drop-target');
     });
     els.customFolderTree.addEventListener('dragleave', function (e) {
       var row = e.target.closest('[data-custom-folder-id]');
-      if (row && !row.contains(e.relatedTarget)) row.classList.remove('drop-target');
+      if (row && row === activeDropEl && !row.contains(e.relatedTarget)) {
+        setActiveDropTarget(null, '');
+      }
     });
     els.customFolderTree.addEventListener('drop', function (e) {
       var row = e.target.closest('[data-custom-folder-id]');
       if (!row) return;
       e.preventDefault();
       e.stopPropagation();
-      row.classList.remove('drop-target');
+      setActiveDropTarget(null, '');
       var destFolderId = row.getAttribute('data-custom-folder-id');
       var srcFolderId = getDraggedFolderId(e);
       if (srcFolderId) {
@@ -7250,16 +7354,15 @@
     // 支持把子文件夹拖到侧栏「我的文件夹」根节点，一键移回根目录
     if (els.treeRootCustom) {
       els.treeRootCustom.addEventListener('dragover', function (e) {
-        var srcFolderId = getDraggedFolderId(e);
-        if (!srcFolderId) return;
+        if (!state.draggingFolderId) return;
         e.preventDefault();
         e.stopPropagation();
         e.dataTransfer.dropEffect = 'move';
-        els.treeRootCustom.classList.add('drop-target');
+        setActiveDropTarget(els.treeRootCustom, 'drop-target');
       });
       els.treeRootCustom.addEventListener('dragleave', function (e) {
-        if (!els.treeRootCustom.contains(e.relatedTarget)) {
-          els.treeRootCustom.classList.remove('drop-target');
+        if (activeDropEl === els.treeRootCustom && !els.treeRootCustom.contains(e.relatedTarget)) {
+          setActiveDropTarget(null, '');
         }
       });
       els.treeRootCustom.addEventListener('drop', function (e) {
@@ -7464,33 +7567,26 @@
       container.addEventListener('dragover', function (e) {
         var card = e.target.closest(cardSelector);
         if (!card) return;
-        var destId = card.getAttribute(idAttr);
-        var srcFolderId = getDraggedFolderId(e);
+        var srcFolderId = state.draggingFolderId;
         if (srcFolderId) {
-          if (!canMoveFolderTo(srcFolderId, destId)) return;
+          if (!canMoveFolderTo(srcFolderId, card.getAttribute(idAttr))) return;
           e.preventDefault();
           e.stopPropagation();
           e.dataTransfer.dropEffect = 'move';
-          container.querySelectorAll('.folder-drop-active').forEach(function (n) {
-            if (n !== card) n.classList.remove('folder-drop-active');
-          });
-          card.classList.add('folder-drop-active');
+          setActiveDropTarget(card, 'folder-drop-active');
           return;
         }
         if (!e.dataTransfer || Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') === -1) return;
         e.preventDefault();
         e.stopPropagation();
         e.dataTransfer.dropEffect = 'copy';
-        els.dropOverlay.classList.add('hidden');
-        container.querySelectorAll('.folder-drop-active').forEach(function (n) {
-          if (n !== card) n.classList.remove('folder-drop-active');
-        });
-        card.classList.add('folder-drop-active');
+        if (!els.dropOverlay.classList.contains('hidden')) els.dropOverlay.classList.add('hidden');
+        setActiveDropTarget(card, 'folder-drop-active');
       });
       container.addEventListener('dragleave', function (e) {
         var card = e.target.closest(cardSelector);
-        if (card && !card.contains(e.relatedTarget)) {
-          card.classList.remove('folder-drop-active');
+        if (card && card === activeDropEl && !card.contains(e.relatedTarget)) {
+          setActiveDropTarget(null, '');
         }
       });
       container.addEventListener('drop', function (e) {
@@ -7498,7 +7594,7 @@
         if (!card) return;
         e.preventDefault();
         e.stopPropagation();
-        card.classList.remove('folder-drop-active');
+        setActiveDropTarget(null, '');
         var destId = card.getAttribute(idAttr);
         var srcFolderId = getDraggedFolderId(e);
         if (srcFolderId) {
@@ -8419,11 +8515,13 @@
       if (!e.dataTransfer || Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') === -1) return;
       e.preventDefault();
       state.dragDepth++;
-      if (state.folderPage && state.folderPage.kind === 'custom') {
-        var fullPath = getFolderAncestors(state.folderPage.id).map(function (a) { return a.name; }).join(' / ');
-        showUploadFxDrag('释放以导入到「' + (fullPath || state.folderPage.name) + '」', '支持同时拖入文件或整个嵌套文件夹，自动保留目录结构');
-      } else {
-        showUploadFxDrag('释放以导入到 Vault 文件库', '支持单文件、多文件与嵌套文件夹拖拽导入（原文件不受影响）');
+      if (state.dragDepth === 1) {
+        if (state.folderPage && state.folderPage.kind === 'custom') {
+          var fullPath = getFolderAncestors(state.folderPage.id).map(function (a) { return a.name; }).join(' / ');
+          showUploadFxDrag('释放以导入到「' + (fullPath || state.folderPage.name) + '」', '支持同时拖入文件或整个嵌套文件夹，自动保留目录结构');
+        } else {
+          showUploadFxDrag('释放以导入到 Vault 文件库', '支持单文件、多文件与嵌套文件夹拖拽导入（原文件不受影响）');
+        }
       }
     });
     window.addEventListener('dragover', function (e) {
@@ -8432,13 +8530,25 @@
       e.preventDefault();
     });
     window.addEventListener('dragleave', function (e) {
+      if (state.draggingFolderId) return;
       if (state.dragDepth > 0) state.dragDepth--;
       if (state.dragDepth === 0) hideUploadFxDrag();
+    });
+    window.addEventListener('dragend', function () {
+      if (state.draggingFolderId) clearFolderDragState();
+      if (state.dragDepth > 0) {
+        state.dragDepth = 0;
+        hideUploadFxDrag();
+      }
     });
     window.addEventListener('drop', function (e) {
       e.preventDefault();
       state.dragDepth = 0;
       hideUploadFxDrag();
+      if (state.draggingFolderId) {
+        clearFolderDragState();
+        return;
+      }
       if (!e.dataTransfer) return;
       extractDroppedFiles(e.dataTransfer).then(function (files) {
         uploadFileList(files);

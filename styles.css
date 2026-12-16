@@ -3174,8 +3174,12 @@ button {
   overflow: visible;
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
-  -webkit-box-reflect: below 10px linear-gradient(to bottom, transparent 78%, rgba(0, 0, 0, 0.13));
-  will-change: transform, opacity, filter;
+  contain: layout style;
+  will-change: transform, opacity;
+}
+
+.ring-viewport.dragging .ring-card-shell {
+  transition: none !important;
 }
 
 /* 内壳：承载与文件夹一致的 3D 陀螺仪倾斜、彩色环境光晕、光标高光与斜向玻璃扫光 */
@@ -3725,20 +3729,20 @@ button {
   z-index: 4;
 }
 
-/* 侧边非激活卡片暗角压暗，突出中心聚焦 */
+/* 侧边非激活卡片暗角压暗，突出中心聚焦（rAF 直控 opacity，零 CSS 过渡冲突） */
 .ring-card-vignette {
   position: absolute;
   inset: 0;
   background: radial-gradient(circle at center, rgba(10, 11, 15, 0.06) 35%, rgba(8, 9, 13, 0.56) 100%);
-  opacity: 1;
-  transition: opacity 0.28s ease;
+  opacity: 0;
+  transition: none;
+  will-change: opacity;
   pointer-events: none;
   z-index: 3;
 }
 
-.ring-card.is-center .ring-card-vignette,
-.ring-card:hover .ring-card-vignette {
-  opacity: 0;
+.ring-viewport:not(.dragging) .ring-card:hover .ring-card-vignette {
+  opacity: 0 !important;
 }
 
 .ring-card-thumb {
@@ -8787,7 +8791,7 @@ html[data-theme="light"] .ring-gesture-hint {
   box-shadow: 0 4px 14px rgba(15, 23, 42, 0.07);
 }
 html[data-theme="light"] .ring-card {
-  -webkit-box-reflect: below 10px linear-gradient(to bottom, transparent 84%, rgba(15, 23, 42, 0.08));
+  will-change: transform, opacity;
 }
 html[data-theme="light"] .ring-card-shell {
   background: linear-gradient(180deg, #ffffff 0%, #f6f8fc 100%);
@@ -9977,9 +9981,14 @@ html[data-theme="light"] .subfolder-star-badge {
   color: #d97706;
 }
 
-.ctx-target-highlight {
-  outline: 1.5px solid rgba(96, 165, 250, 0.65) !important;
-  outline-offset: 2px;
+.ctx-target-highlight,
+.folder-card:focus,
+.subfolder-chip-card:focus,
+.nested-row:focus,
+.file-row:focus,
+.card-3d:focus,
+.ring-card:focus {
+  outline: none !important;
 }
 
 /* ==================== 自定义毛玻璃右键菜单（macOS Sequoia 质感） ==================== */
@@ -10377,29 +10386,67 @@ html[data-theme="light"] .app-launch-badge {
   color: #1e293b;
 }
 
-/* ==================== 文件夹拖拽嵌套 & 移动反馈态 ==================== */
+/* ==================== 文件夹拖拽嵌套 & 120fps 零卡顿丝滑反馈 ==================== */
+.folder-card {
+  contain: layout style;
+}
+
 .folder-card--nested[draggable="true"],
 .subfolder-chip-card[draggable="true"],
 .nested-row[draggable="true"] {
   cursor: grab;
 }
 
+/* 拖拽期间屏蔽子元素指针事件，彻底消除 dragover/dragleave 抖动与重排 */
+body.is-folder-dragging .folder-card--nested > *,
+body.is-folder-dragging .subfolder-chip-card > *,
+body.is-folder-dragging .nested-row > *,
+body.is-folder-dragging #tree-root-custom > * {
+  pointer-events: none !important;
+}
+
+body.is-folder-dragging .folder-card {
+  transition: border-color 0.12s ease, opacity 0.12s ease !important;
+}
+
+body.is-folder-dragging .f3d-front {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
 .folder-card--nested.is-dragging-folder,
 .subfolder-chip-card.is-dragging-folder,
 .nested-row.is-dragging-folder {
-  opacity: 0.42 !important;
-  transform: scale(0.96) !important;
+  opacity: 0.38 !important;
   cursor: grabbing;
 }
 
 .folder-card--nested.folder-drop-active,
 .subfolder-chip-card.folder-drop-active {
-  border-color: rgba(129, 140, 248, 0.85) !important;
-  box-shadow:
-    0 0 0 2px rgba(99, 102, 241, 0.34),
-    0 14px 36px rgba(99, 102, 241, 0.24) !important;
-  transform: translateY(-2px) scale(1.018);
-  transition: transform 0.14s ease, box-shadow 0.14s ease, border-color 0.14s ease;
+  border-color: rgba(129, 140, 248, 0.88) !important;
+  background: rgba(99, 102, 241, 0.1) !important;
+  box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.32) !important;
+}
+
+.vault-drag-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  transform: translate3d(-9999px, -9999px, 0);
+  z-index: 99999;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-radius: 12px;
+  background: #1d1f29;
+  border: 1px solid rgba(129, 140, 248, 0.55);
+  color: #f8fafc;
+  font-size: 13px;
+  font-weight: 560;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.48);
+  white-space: nowrap;
+  pointer-events: none;
 }
 
 .tree-root-header.drop-target {
