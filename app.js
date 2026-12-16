@@ -6286,6 +6286,11 @@
     if (kind === 'edited') return '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M11.3 2.5a1.5 1.5 0 012.12 2.12L6.2 11.84 3 12.6l.76-3.2 7.54-6.9z" stroke="#9dc2ff" stroke-width="1.3" stroke-linejoin="round"/></svg>';
     if (kind === 'trash') return '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M3 4.5h10M6 4.5V3.3a.8.8 0 01.8-.8h2.4a.8.8 0 01.8.8v1.2M4.5 4.5l.6 8.3a1 1 0 001 .9h3.8a1 1 0 001-.9l.6-8.3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>';
     if (kind === 'search') return '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><circle cx="7.2" cy="7.2" r="4.6" stroke="#7eb0ff" stroke-width="1.4"/><path d="M10.8 10.8l2.9 2.9" stroke="#7eb0ff" stroke-width="1.4" stroke-linecap="round"/></svg>';
+    if (kind === 'action-import') return '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M2.8 10.2v1.6a1.5 1.5 0 001.5 1.5h7.4a1.5 1.5 0 001.5-1.5v-1.6" stroke="#7eb0ff" stroke-width="1.35" stroke-linecap="round"/><path d="M8 9.8V2.8M8 2.8L5.4 5.4M8 2.8l2.6 2.6" stroke="#7eb0ff" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    if (kind === 'action-desktop') return '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="2.2" y="2.8" width="11.6" height="7.8" rx="1.6" stroke="#a5b4fc" stroke-width="1.35"/><path d="M5.6 13.2h4.8M8 10.6v2.6" stroke="#a5b4fc" stroke-width="1.35" stroke-linecap="round"/></svg>';
+    if (kind === 'action-grid') return '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="2.4" y="2.4" width="4.6" height="4.6" rx="1.2" stroke="#6ee7b7" stroke-width="1.3"/><rect x="9" y="2.4" width="4.6" height="4.6" rx="1.2" stroke="#6ee7b7" stroke-width="1.3"/><rect x="2.4" y="9" width="4.6" height="4.6" rx="1.2" stroke="#6ee7b7" stroke-width="1.3"/><rect x="9" y="9" width="4.6" height="4.6" rx="1.2" stroke="#6ee7b7" stroke-width="1.3"/></svg>';
+    if (kind === 'action-list') return '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M3 4.2h10M3 8h10M3 11.8h10" stroke="#6ee7b7" stroke-width="1.4" stroke-linecap="round"/></svg>';
+    if (kind === 'action-export') return '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M9.4 2.6H4.8a1.8 1.8 0 00-1.8 1.8v7.2a1.8 1.8 0 001.8 1.8h6.4a1.8 1.8 0 001.8-1.8V7.2" stroke="#f5b942" stroke-width="1.35" stroke-linecap="round"/><path d="M8.6 7.4L13.2 2.8M13.2 2.8H10M13.2 2.8V6" stroke="#f5b942" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>';
     if (kind === 'action') return '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
     if (kind === 'tag') return '<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M2.5 8.2V3.5a1 1 0 011-1h4.7l5.3 5.3a1 1 0 010 1.4l-4.3 4.3a1 1 0 01-1.4 0L2.5 8.2z" stroke="#a78bfa" stroke-width="1.3"/><circle cx="5.8" cy="5.8" r="1" fill="#a78bfa"/></svg>';
     return miniFolderSvg('#8f84f8', '其他', 17);
@@ -6341,10 +6346,10 @@
       }));
 
       pushGroup('快捷操作', [
-        { type: 'action', action: 'import', title: '导入本地文件', sub: '打开文件选择器多选导入 (⌘I)', icon: spotlightNavIconSvg('action') },
-        { type: 'action', action: 'desktop', title: '从桌面导入', sub: '只读浏览 ~/Desktop 并勾选复制副本', icon: spotlightNavIconSvg('action') },
-        { type: 'action', action: 'toggle3d', title: state.displayMode === '3d' ? '切换到列表视图' : '切换到 3D 空间卡片视图', sub: '实时切换文件浏览形态', icon: spotlightNavIconSvg('action') },
-        { type: 'action', action: 'csv', title: '导出 CSV 文件清单', sub: '带 UTF-8 BOM，Excel 打开不乱码', icon: spotlightNavIconSvg('action') }
+        { type: 'action', action: 'import', title: '导入本地文件', sub: '打开文件选择器多选导入 (⌘I)', icon: spotlightNavIconSvg('action-import') },
+        { type: 'action', action: 'desktop', title: '从桌面导入', sub: '只读浏览 ~/Desktop 并勾选复制副本', icon: spotlightNavIconSvg('action-desktop') },
+        { type: 'action', action: 'toggle3d', title: state.displayMode === '3d' ? '切换到列表视图' : '切换到 3D 空间卡片视图', sub: '实时切换文件浏览形态', icon: spotlightNavIconSvg(state.displayMode === '3d' ? 'action-list' : 'action-grid') },
+        { type: 'action', action: 'csv', title: '导出 CSV 文件清单', sub: '带 UTF-8 BOM，Excel 打开不乱码', icon: spotlightNavIconSvg('action-export') }
       ]);
 
       var latestFiles = state.files.slice().sort(function (a, b) {
@@ -8581,9 +8586,9 @@
     overlay.classList.remove('hidden', 'is-exiting');
     overlay.setAttribute('aria-hidden', 'false');
 
-    // 重播时重装舞台与光刃以重新播放全部电影级关键帧
+    // 重播时重装舞台与光学层以重新播放全部 Apple Keynote 级关键帧
     if (forcePlay) {
-      ['.vsp-light-blade', '.vsp-studio-spot', '.vsp-cinema-stage'].forEach(function (sel) {
+      ['.vsp-anamorphic-flare', '.vsp-horizon-beam', '.vsp-cinema-stage'].forEach(function (sel) {
         var el = overlay.querySelector(sel);
         if (el) {
           var clone = el.cloneNode(true);
@@ -8595,7 +8600,7 @@
     var textEl = document.getElementById('splash-status-text');
     var canvas = document.getElementById('vsp-cinema-canvas');
 
-    // Apple 宣传片级柔和光学虚化微尘与摄影棚漫射流光（60fps Canvas）
+    // Apple Event 级体积天幕流光与柔和呼吸光弧（纯 60/120fps Canvas，零噪点零廉价粒子）
     if (canvas && canvas.getContext) {
       var ctx = canvas.getContext('2d');
       var dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -8606,74 +8611,72 @@
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
       var isLight = document.documentElement.getAttribute('data-theme') === 'light';
-      var motes = [];
-      for (var i = 0; i < 36; i++) {
-        motes.push({
-          x: Math.random() * w,
-          y: Math.random() * h,
-          r: 1.2 + Math.random() * 2.8,
-          vx: (Math.random() - 0.5) * 0.28,
-          vy: -0.18 - Math.random() * 0.36,
-          alpha: 0.08 + Math.random() * 0.28,
-          phase: Math.random() * Math.PI * 2
-        });
-      }
-
       var startTs = performance.now();
       var renderCinema = function (now) {
         if (!splashState.active) return;
-        var elapsed = (now - startTs) / 1000;
+        var t = (now - startTs) / 1000;
+        var bloom = Math.min(1, t / 0.95);
+        var easeBloom = 1 - Math.pow(1 - bloom, 3);
         ctx.clearRect(0, 0, w, h);
 
-        // 缓慢呼吸的摄影棚顶部柔光幕
-        var grad = ctx.createRadialGradient(
-          w * 0.5, h * 0.36, 20,
-          w * 0.5, h * 0.44, Math.max(w, h) * 0.58
+        var cx = w * 0.5;
+        var cy = h * 0.41;
+        var driftX = Math.sin(t * 0.7) * Math.min(72, w * 0.05);
+        var driftY = Math.cos(t * 0.55) * 18;
+        var maxR = Math.max(w, h) * 0.68;
+
+        // 主体积顶光（铂金银白 + 极克制钛冷蓝光幕）
+        var mainGrad = ctx.createRadialGradient(
+          cx + driftX * 0.45, cy + driftY, 16,
+          cx, cy, maxR * (0.62 + easeBloom * 0.24)
         );
         if (isLight) {
-          grad.addColorStop(0, 'rgba(99, 102, 241, 0.09)');
-          grad.addColorStop(0.45, 'rgba(56, 189, 248, 0.04)');
-          grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+          mainGrad.addColorStop(0, 'rgba(15, 23, 42, ' + (0.055 * easeBloom).toFixed(4) + ')');
+          mainGrad.addColorStop(0.38, 'rgba(100, 116, 139, ' + (0.032 * easeBloom).toFixed(4) + ')');
+          mainGrad.addColorStop(1, 'rgba(251, 251, 253, 0)');
         } else {
-          grad.addColorStop(0, 'rgba(129, 140, 248, 0.14)');
-          grad.addColorStop(0.42, 'rgba(56, 189, 248, 0.05)');
-          grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+          mainGrad.addColorStop(0, 'rgba(226, 232, 240, ' + (0.145 * easeBloom).toFixed(4) + ')');
+          mainGrad.addColorStop(0.26, 'rgba(148, 163, 184, ' + (0.075 * easeBloom).toFixed(4) + ')');
+          mainGrad.addColorStop(0.56, 'rgba(99, 102, 241, ' + (0.032 * easeBloom).toFixed(4) + ')');
+          mainGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
         }
-        ctx.fillStyle = grad;
+        ctx.fillStyle = mainGrad;
         ctx.fillRect(0, 0, w, h);
 
-        // 漂浮光学焦外微尘
-        for (var j = 0; j < motes.length; j++) {
-          var m = motes[j];
-          m.x += m.vx;
-          m.y += m.vy;
-          if (m.y < -12) { m.y = h + 12; m.x = Math.random() * w; }
-          if (m.x < -12) m.x = w + 12;
-          if (m.x > w + 12) m.x = -12;
-          var twinkle = 0.65 + 0.35 * Math.sin(elapsed * 2.2 + m.phase);
-          var a = (m.alpha * twinkle).toFixed(3);
-          ctx.beginPath();
-          ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
-          ctx.fillStyle = isLight ? ('rgba(79, 70, 229, ' + a + ')') : ('rgba(226, 232, 240, ' + a + ')');
-          ctx.fill();
+        // 缓慢滑过的 Apple 硬件大片式广角光带
+        var sweepProg = Math.min(1, Math.max(0, (t - 0.15) / 2.2));
+        var sweepX = w * (0.18 + sweepProg * 0.64);
+        var sheenGrad = ctx.createRadialGradient(
+          sweepX, cy - h * 0.08, 8,
+          sweepX, cy, maxR * 0.44
+        );
+        var sheenAlpha = Math.sin(sweepProg * Math.PI) * (isLight ? 0.045 : 0.085);
+        if (sheenAlpha > 0.002) {
+          sheenGrad.addColorStop(0, isLight
+            ? ('rgba(51, 65, 85, ' + sheenAlpha.toFixed(4) + ')')
+            : ('rgba(255, 255, 255, ' + sheenAlpha.toFixed(4) + ')'));
+          sheenGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+          ctx.fillStyle = sheenGrad;
+          ctx.fillRect(0, 0, w, h);
         }
+
         splashState.raf = requestAnimationFrame(renderCinema);
       };
       splashState.raf = requestAnimationFrame(renderCinema);
     }
 
-    // 实时同步库文件数量到 Keynote 副标
+    // 实时同步库文件数量到 Keynote 副标（使用真实 state.files 计数）
     var metaTimer = setTimeout(function () {
       if (!splashState.active || !textEl) return;
-      var liveCount = (state.items && state.items.length) ? state.items.length : 0;
+      var liveCount = (state.files && state.files.length) ? state.files.length : 0;
       if (liveCount > 0) {
-        textEl.textContent = liveCount + ' 个本地资产 · 空间双向同步已就绪';
+        textEl.textContent = liveCount + ' 个本地资产 · 空间文件库已就绪';
       }
-    }, 1150);
+    }, 980);
     splashState.timers.push(metaTimer);
 
-    // 约 2.85 秒后执行电影级镜头推进转场进入工作区
-    var exitTimer = setTimeout(finishVaultSplash, 2850);
+    // 约 2.75 秒后执行极顺滑镜头推进转场进入工作区
+    var exitTimer = setTimeout(finishVaultSplash, 2750);
     splashState.timers.push(exitTimer);
 
     var onSkipClick = function () { finishVaultSplash(); };

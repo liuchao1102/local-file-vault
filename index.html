@@ -17,75 +17,54 @@
   <!-- Apple 发布会大片级开屏动画（光刃破幕 → 3D 玻璃空间画廊展开 → 磁吸聚拢成镜面文件夹 → Keynote 落版 → 镜头推进） -->
   <div id="vault-splash" class="vault-splash hidden" aria-hidden="true">
     <canvas id="vsp-cinema-canvas" class="vsp-cinema-canvas" aria-hidden="true"></canvas>
-    <div class="vsp-light-blade" aria-hidden="true"></div>
-    <div class="vsp-studio-spot" aria-hidden="true"></div>
+    <div class="vsp-anamorphic-flare" aria-hidden="true"></div>
+    <div class="vsp-horizon-beam" aria-hidden="true"></div>
 
     <div class="vsp-cinema-stage">
-      <!-- 3D 玻璃空间纵深舞台 -->
-      <div class="vsp-spatial-theater">
-        <div class="vsp-floor-reflection" aria-hidden="true"></div>
-        <div class="vsp-pulse-ring" aria-hidden="true"></div>
+      <!-- Apple Keynote 级精密钛金与光学同心舞台 -->
+      <div class="vsp-emblem-theater" aria-hidden="true">
+        <div class="vsp-orbit-ring r-outer"></div>
+        <div class="vsp-orbit-ring r-mid"></div>
+        <div class="vsp-orbit-ring r-inner"></div>
+        <div class="vsp-shockwave"></div>
 
-        <!-- 6 片透明光学玻璃文件卡片：如 Apple Vision Pro / 宣传片般从景深扇面展开，再磁吸聚拢进中央文件夹 -->
-        <div class="vsp-glass-fan" aria-hidden="true">
-          <div class="vsp-pane p1" style="--p-tint: 244, 63, 94;">
-            <span class="vsp-pane-tag">VIDEO</span>
-            <span class="vsp-pane-bar"></span>
-          </div>
-          <div class="vsp-pane p2" style="--p-tint: 168, 85, 247;">
-            <span class="vsp-pane-tag">IMAGE</span>
-            <span class="vsp-pane-bar"></span>
-          </div>
-          <div class="vsp-pane p3" style="--p-tint: 6, 182, 212;">
-            <span class="vsp-pane-tag">AUDIO</span>
-            <span class="vsp-pane-bar"></span>
-          </div>
-          <div class="vsp-pane p4" style="--p-tint: 99, 102, 241;">
-            <span class="vsp-pane-tag">DOCS</span>
-            <span class="vsp-pane-bar"></span>
-          </div>
-          <div class="vsp-pane p5" style="--p-tint: 16, 185, 129;">
-            <span class="vsp-pane-tag">SHEET</span>
-            <span class="vsp-pane-bar"></span>
-          </div>
-          <div class="vsp-pane p6" style="--p-tint: 245, 158, 11;">
-            <span class="vsp-pane-tag">TEST</span>
-            <span class="vsp-pane-bar"></span>
-          </div>
-        </div>
-
-        <!-- 中央钛金属与光学磨砂玻璃 3D 雕塑文件夹（大片级镜面高光与阶梯棱线） -->
-        <div class="vsp-monolith">
-          <div class="vsp-mono-shadow"></div>
-          <div class="vsp-mono-back"></div>
-          <div class="vsp-mono-core-sheets">
-            <div class="vsp-core-sheet cs-1"></div>
-            <div class="vsp-core-sheet cs-2"></div>
-            <div class="vsp-core-sheet cs-3"></div>
-          </div>
-          <div class="vsp-mono-front">
-            <svg class="vsp-mono-rim" viewBox="0 0 228 128" fill="none" preserveAspectRatio="none">
+        <!-- 精密倒角黑曜石钛金属 Vault 图标雕塑（macOS 圆角矩形比例） -->
+        <div class="vsp-tile-monolith">
+          <div class="vsp-tile-rim"></div>
+          <div class="vsp-tile-surface">
+            <div class="vsp-tile-top-sheen"></div>
+            <svg class="vsp-v-mark" viewBox="0 0 120 120" fill="none">
               <defs>
-                <linearGradient id="vspRimMetal" x1="0" y1="0" x2="228" y2="128" gradientUnits="userSpaceOnUse">
-                  <stop offset="0%" stop-color="rgba(255,255,255,0.82)"/>
-                  <stop offset="35%" stop-color="rgba(199,210,254,0.52)"/>
-                  <stop offset="72%" stop-color="rgba(255,255,255,0.22)"/>
-                  <stop offset="100%" stop-color="rgba(147,197,253,0.48)"/>
+                <linearGradient id="vspPlatinumStroke" x1="22" y1="20" x2="98" y2="100" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stop-color="#ffffff"/>
+                  <stop offset="52%" stop-color="#e5e9f2"/>
+                  <stop offset="100%" stop-color="#9ca6b8"/>
                 </linearGradient>
+                <filter id="vspVGlow" x="-30%" y="-30%" width="160%" height="160%">
+                  <feGaussianBlur stdDeviation="3.2" result="blur"/>
+                  <feMerge>
+                    <feMergeNode in="blur"/>
+                    <feMergeNode in="SourceGraphic"/>
+                  </feMerge>
+                </filter>
               </defs>
-              <path d="M 22 16 L 70 16 C 84 16 90 1 105 1 L 206 1 A 21 21 0 0 1 227 22 L 227 106 A 21 21 0 0 1 206 127 L 22 127 A 21 21 0 0 1 1 106 L 1 37 A 21 21 0 0 1 22 16 Z" stroke="url(#vspRimMetal)" stroke-width="1.5"/>
+              <!-- 标志性 Vault 双翼 V 激光勾勒轨迹 -->
+              <path class="vsp-v-path" d="M31 32 L60 88 L89 32" stroke="url(#vspPlatinumStroke)" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round" filter="url(#vspVGlow)"/>
+              <circle class="vsp-v-dot" cx="60" cy="34" r="4.2" fill="#ffffff"/>
             </svg>
-            <div class="vsp-mono-caustic"></div>
-            <div class="vsp-mono-glint"></div>
+            <div class="vsp-tile-glint"></div>
           </div>
         </div>
       </div>
 
-      <!-- Apple Keynote 电影级字标落版 -->
+      <!-- Apple Keynote 宏大电影级字标落版 -->
       <div class="vsp-keynote-copy">
-        <div class="vsp-keynote-title">Vault</div>
-        <div class="vsp-keynote-sub">万物归序，触手可及。</div>
-        <div id="splash-status-text" class="vsp-keynote-meta">本地 3D 空间文件库 · 实时双向同步</div>
+        <div class="vsp-keynote-title" data-text="Vault">Vault</div>
+        <div class="vsp-keynote-sub">万物归序 · 触手可及</div>
+        <div class="vsp-keynote-rail" aria-hidden="true">
+          <div class="vsp-keynote-rail-fill"></div>
+        </div>
+        <div id="splash-status-text" class="vsp-keynote-meta">本地空间文件库 · 实时双向同步</div>
       </div>
     </div>
   </div>
