@@ -946,16 +946,21 @@ html[data-theme="light"] .theme-icon-moon {
   color: #c7d2fe;
 }
 
+:root {
+  --tree-line: rgba(255, 255, 255, 0.16);
+  --sb-glass-glyph: rgba(255, 255, 255, 0.94);
+}
+
 .tree-root-header {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 35px;
-  padding: 0 9px 0 5px;
+  height: 36px;
+  padding: 0 8px 0 6px;
   border-radius: 10px;
   background: transparent;
   border: 1px solid transparent;
-  color: #a8abb6;
+  color: #c2c5d0;
   font-size: 13px;
   font-weight: 480;
   cursor: pointer;
@@ -969,15 +974,15 @@ html[data-theme="light"] .theme-icon-moon {
 
 .tree-root-header:not(.collapsed),
 .tree-root-header.scope-active {
-  background: #232327;
-  border-color: rgba(255, 255, 255, 0.11);
+  background: #232328;
+  border-color: rgba(255, 255, 255, 0.1);
   box-shadow: 0 1px 0 rgba(255, 255, 255, 0.04) inset;
   color: #f4f4f7;
-  font-weight: 520;
+  font-weight: 530;
 }
 
 .tree-caret-hit {
-  width: 18px;
+  width: 16px;
   height: 20px;
   border-radius: 5px;
   display: inline-flex;
@@ -1013,24 +1018,32 @@ html[data-theme="light"] .theme-icon-moon {
 }
 
 .tree-root-count {
-  font-size: 11.5px;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  color: #636672;
-  padding: 0 2px;
-  background: transparent;
+  color: #8f93a1;
+  background: rgba(255, 255, 255, 0.055);
+  border: 1px solid rgba(255, 255, 255, 0.07);
 }
 
 .tree-root-header:not(.collapsed) .tree-root-count,
 .tree-root-header.scope-active .tree-root-count {
-  color: #9a9eaa;
-  background: transparent;
+  color: #d7dbe6;
+  background: rgba(255, 255, 255, 0.085);
+  border-color: rgba(255, 255, 255, 0.1);
 }
 
 .unified-tree-stack {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
 }
 
 .tree-group-item {
@@ -1047,24 +1060,40 @@ html[data-theme="light"] .theme-icon-moon {
 .tree-root-folder {
   flex-shrink: 0;
   color: #7a7a82;
+  filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.38));
 }
 
+.sb-matte-icon,
+.sb-glass-icon {
+  display: block;
+  flex-shrink: 0;
+  filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.36));
+}
+
+html[data-theme="light"] .tree-root-folder,
+html[data-theme="light"] .sb-matte-icon,
+html[data-theme="light"] .sb-glass-icon {
+  filter: drop-shadow(0 1.5px 3px rgba(15, 23, 42, 0.12));
+}
+
+/* 圆角 L 形分支树：按文件类型 / 后缀名 / 测试专题 */
 .category-tree {
   position: relative;
   display: flex;
   flex-direction: column;
   gap: 2px;
-  margin: 3px 0 6px 13px;
-  padding-left: 11px;
-  border-left: 1px solid rgba(255, 255, 255, 0.08);
+  margin: 2px 0 6px 0;
+  padding-left: 28px;
+  border-left: none;
 }
 
 .cat-item {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8.5px;
   height: 33px;
-  padding: 0 9px;
+  padding: 0 7px 0 7px;
   border: 1px solid transparent;
   border-radius: 9px;
   background: transparent;
@@ -1075,6 +1104,30 @@ html[data-theme="light"] .theme-icon-moon {
   width: 100%;
   text-align: left;
   transition: background 0.12s, color 0.12s, border-color 0.12s, opacity 0.14s;
+}
+
+.cat-item::before {
+  content: '';
+  position: absolute;
+  left: -13px;
+  top: -3px;
+  width: 12px;
+  height: 20px;
+  border-left: 1.35px solid var(--tree-line);
+  border-bottom: 1.35px solid var(--tree-line);
+  border-bottom-left-radius: 7px;
+  pointer-events: none;
+}
+
+.cat-item:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  left: -13px;
+  top: 9px;
+  bottom: -4px;
+  width: 1.35px;
+  background: var(--tree-line);
+  pointer-events: none;
 }
 
 .cat-item.empty-cat {
@@ -1089,8 +1142,8 @@ html[data-theme="light"] .theme-icon-moon {
 
 .cat-item.active {
   opacity: 1;
-  background: #232327;
-  border-color: rgba(255, 255, 255, 0.11);
+  background: #232328;
+  border-color: rgba(255, 255, 255, 0.1);
   color: #ffffff;
   font-weight: 520;
 }
@@ -1110,14 +1163,25 @@ html[data-theme="light"] .theme-icon-moon {
 }
 
 .cat-count {
-  font-size: 11.5px;
+  min-width: 22px;
+  height: 19px;
+  padding: 0 6px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  color: #636672;
+  color: #828694;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.065);
 }
 
 .cat-item.active .cat-count {
-  color: #a4a8b6;
+  color: #d7dbe6;
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(255, 255, 255, 0.11);
 }
 
 .ext-item-label {
@@ -1147,15 +1211,15 @@ html[data-theme="light"] .f3d-ext-wordmark {
   text-shadow: 0 1px 8px rgba(15, 23, 42, 0.28);
 }
 
-/* ==================== 嵌套知识库目录树（1:1 复刻参考图层级缩进 + 纵向细引导线 + 纯净无框质感） ==================== */
+/* ==================== 嵌套知识库目录树（圆角 L 形树状分支 ├─ / ╰─ + 胶囊计数） ==================== */
 .nested-folder-tree {
   position: relative;
   display: flex;
   flex-direction: column;
   gap: 2px;
-  margin: 3px 0 6px 13px;
-  padding-left: 11px;
-  border-left: 1px solid rgba(255, 255, 255, 0.08);
+  margin: 2px 0 6px 0;
+  padding-left: 28px;
+  border-left: none;
 }
 
 .nested-tree-empty {
@@ -1170,17 +1234,42 @@ html[data-theme="light"] .f3d-ext-wordmark {
 }
 
 .nested-node {
+  position: relative;
   display: flex;
   flex-direction: column;
+}
+
+.nested-node::before {
+  content: '';
+  position: absolute;
+  left: -13px;
+  top: -3px;
+  width: 12px;
+  height: 20px;
+  border-left: 1.35px solid var(--tree-line);
+  border-bottom: 1.35px solid var(--tree-line);
+  border-bottom-left-radius: 7px;
+  pointer-events: none;
+}
+
+.nested-node:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  left: -13px;
+  top: 9px;
+  bottom: -4px;
+  width: 1.35px;
+  background: var(--tree-line);
+  pointer-events: none;
 }
 
 .nested-row {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7.5px;
   height: 33px;
-  padding: 0 8px 0 4px;
+  padding: 0 7px 0 6px;
   border-radius: 9px;
   border: 1px solid transparent;
   background: transparent;
@@ -1198,8 +1287,8 @@ html[data-theme="light"] .f3d-ext-wordmark {
 }
 
 .nested-row.active {
-  background: #232327;
-  border-color: rgba(255, 255, 255, 0.11);
+  background: #232328;
+  border-color: rgba(255, 255, 255, 0.1);
   color: #ffffff;
   font-weight: 520;
 }
@@ -1236,8 +1325,7 @@ html[data-theme="light"] .f3d-ext-wordmark {
 }
 
 .nested-caret.is-leaf {
-  visibility: hidden;
-  pointer-events: none;
+  display: none;
 }
 
 .nested-folder-icon {
@@ -1256,15 +1344,26 @@ html[data-theme="light"] .f3d-ext-wordmark {
 }
 
 .nested-folder-count {
-  font-size: 11.5px;
+  min-width: 22px;
+  height: 19px;
+  padding: 0 6px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  color: #6a6e7a;
+  color: #828694;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.065);
   flex-shrink: 0;
 }
 
 .nested-row.active .nested-folder-count {
-  color: #b4b8c5;
+  color: #d7dbe6;
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(255, 255, 255, 0.11);
 }
 
 .nested-row-actions {
@@ -1313,11 +1412,12 @@ html[data-theme="light"] .f3d-ext-wordmark {
   color: #fda4af;
 }
 
-/* 嵌套子级纵向细引导线 */
+/* 嵌套子级圆角 L 形分支容器 */
 .nested-children {
-  margin-left: 11px;
-  padding-left: 13px;
-  border-left: 1px solid rgba(255, 255, 255, 0.08);
+  position: relative;
+  margin-left: 0;
+  padding-left: 26px;
+  border-left: none;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -8005,13 +8105,15 @@ html[data-theme="light"] .section-toggle-btn.is-expanded {
 }
 
 html[data-theme="light"] {
+  --tree-line: rgba(15, 23, 42, 0.16);
   --sidebar-icon-cut: #ffffff;
+  --sb-glass-glyph: rgba(30, 41, 59, 0.84);
 }
 
 html[data-theme="light"] .tree-root-header {
   background: transparent;
   border-color: transparent;
-  color: #4b5563;
+  color: #374151;
 }
 html[data-theme="light"] .tree-root-header:hover {
   background: rgba(15, 23, 42, 0.045);
@@ -8019,23 +8121,25 @@ html[data-theme="light"] .tree-root-header:hover {
 }
 html[data-theme="light"] .tree-root-header:not(.collapsed),
 html[data-theme="light"] .tree-root-header.scope-active {
-  background: #eff2f8;
-  border-color: rgba(15, 23, 42, 0.09);
+  background: #eef0f4;
+  border-color: rgba(15, 23, 42, 0.07);
   box-shadow: none;
   color: #0f172a;
 }
-html[data-theme="light"] .tree-root-count {
-  background: transparent;
-  color: #94a3b8;
-}
-html[data-theme="light"] .tree-root-header:not(.collapsed) .tree-root-count,
-html[data-theme="light"] .tree-root-header.scope-active .tree-root-count {
-  background: transparent;
+html[data-theme="light"] .tree-root-count,
+html[data-theme="light"] .nested-folder-count,
+html[data-theme="light"] .cat-count {
+  background: #f1f3f7;
+  border-color: rgba(15, 23, 42, 0.07);
   color: #475569;
 }
-html[data-theme="light"] .nested-folder-tree,
-html[data-theme="light"] .category-tree {
-  border-left-color: rgba(15, 23, 42, 0.09);
+html[data-theme="light"] .tree-root-header:not(.collapsed) .tree-root-count,
+html[data-theme="light"] .tree-root-header.scope-active .tree-root-count,
+html[data-theme="light"] .nested-row.active .nested-folder-count,
+html[data-theme="light"] .cat-item.active .cat-count {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.09);
+  color: #111827;
 }
 
 html[data-theme="light"] .cat-item,

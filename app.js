@@ -765,114 +765,171 @@
   }
 
   // 侧栏与搜索列表专用的 Iconsax Two-Tone Bulk 精致语义图标（16~20px 零杂讯、双层半透玻璃质感）
-  function sidebarSemanticSvg(emblemKey, c, sz) {
-    var s = sz || 17;
-    var cut = 'var(--sidebar-icon-cut, #151519)';
+  function muteSidebarColor(emblemKey, fallbackHex, depth) {
+    // 透亮低饱和磨砂玻璃粉彩色系（明度柔和通透，不发暗、不刺眼）
+    var MUTED_MAP = {
+      '视频': '#e091a0',
+      '图片': '#b2a4e6',
+      '文档': '#84cca9',
+      '音频': '#82c4db',
+      'server': '#8eb8db',
+      'lock': '#e8c474',
+      'key': '#c2aae3',
+      '代码': '#9caae8',
+      '表格': '#86c9a7',
+      '演示': '#e09b7d',
+      'PDF': '#e09494',
+      '压缩包': '#c4b8a6',
+      '字体': '#b8bcc9',
+      '测试计划': '#8fb3e3',
+      '测试点': '#b6a5e0',
+      '测试用例': '#82c9a6',
+      '测试报告': '#e6c173',
+      'female': '#de9fbc',
+      'male': '#90b6de',
+      '其他': '#b8bcc9'
+    };
+    if (depth && depth >= 2) {
+      var SUB_MUTED_MAP = {
+        '视频': '#eab4be',
+        '图片': '#cbc2ed',
+        '文档': '#a8dbc1',
+        '音频': '#a8d6e6',
+        '代码': '#bcc5f0',
+        'female': '#e8bcd0',
+        'male': '#b3cde8'
+      };
+      return SUB_MUTED_MAP[emblemKey] || '#cbc2ed';
+    }
+    return MUTED_MAP[emblemKey] || '#b2a4e6';
+  }
+
+  function sidebarSemanticSvg(emblemKey, c, sz, depth) {
+    var s = sz || 18;
+    var mc = muteSidebarColor(emblemKey, c, depth);
+    // 透亮磨砂玻璃质感：通透粉彩玻璃体 + 细腻亮白顶缘高光 + 清晰磨砂浮雕内图标
+    var rim = 'rgba(255,255,255,0.62)';
+    var fg = 'var(--sb-glass-glyph, rgba(255, 255, 255, 0.94))';
     var body = '';
     if (emblemKey === '视频') {
       body =
-        '<rect x="2.4" y="4.2" width="19.2" height="15.6" rx="4.4" fill="' + c + '"/>' +
-        '<path d="M10 8.8L15.6 12L10 15.2V8.8Z" fill="' + cut + '"/>';
+        '<rect x="2.4" y="4.2" width="19.2" height="15.6" rx="4.6" fill="' + mc + '" fill-opacity="0.4" stroke="' + mc + '" stroke-width="1.35" stroke-opacity="0.82"/>' +
+        '<path d="M5.6 5.2H18.4" stroke="' + rim + '" stroke-width="1.15" stroke-linecap="round"/>' +
+        '<path d="M10.1 8.8L15.4 12L10.1 15.2V8.8Z" fill="' + fg + '"/>';
     } else if (emblemKey === '图片') {
       body =
-        '<rect x="2.6" y="3.4" width="18.8" height="17.2" rx="4.6" fill="' + c + '"/>' +
-        '<circle cx="8.6" cy="8.6" r="1.75" fill="' + cut + '"/>' +
-        '<path d="M4.2 17.6L9.1 12.6C9.7 12.02 10.65 12.04 11.22 12.64L13.1 14.6L15.3 12.5C15.9 11.94 16.82 11.98 17.38 12.56L20 15.4V17.4C20 18.8 18.8 19.6 17.4 19.6H6.6C5.1 19.6 4.2 18.7 4.2 17.6Z" fill="' + cut + '" opacity="0.88"/>';
+        '<rect x="2.6" y="3.4" width="18.8" height="17.2" rx="4.8" fill="' + mc + '" fill-opacity="0.4" stroke="' + mc + '" stroke-width="1.35" stroke-opacity="0.82"/>' +
+        '<path d="M6 4.4H18" stroke="' + rim + '" stroke-width="1.15" stroke-linecap="round"/>' +
+        '<circle cx="8.8" cy="8.6" r="1.55" fill="' + fg + '"/>' +
+        '<path d="M4.8 17.1L9.2 12.6C9.75 12.05 10.65 12.08 11.2 12.64L13.1 14.6L15.2 12.6C15.75 12.05 16.65 12.08 17.2 12.64L19.4 15" stroke="' + fg + '" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/>';
     } else if (emblemKey === '文档') {
       body =
-        '<path d="M6.4 2.8H13.6L19.4 8.6V17.6C19.4 19.6 17.9 21.2 15.8 21.2H6.4C4.4 21.2 3.2 19.6 3.2 17.6V6.4C3.2 4.4 4.4 2.8 6.4 2.8Z" fill="' + c + '"/>' +
-        '<path d="M13.6 2.8V7.2C13.6 8 14.2 8.6 15 8.6H19.4" fill="' + cut + '" opacity="0.34"/>' +
-        '<path d="M7.8 12.4H14.8M7.8 16H12.4" stroke="' + cut + '" stroke-width="1.95" stroke-linecap="round"/>';
+        '<path d="M6.4 2.8H13.5L19.2 8.5V17.6C19.2 19.6 17.7 21.2 15.6 21.2H6.4C4.4 21.2 3.2 19.6 3.2 17.6V6.4C3.2 4.4 4.4 2.8 6.4 2.8Z" fill="' + mc + '" fill-opacity="0.4" stroke="' + mc + '" stroke-width="1.35" stroke-opacity="0.82" stroke-linejoin="round"/>' +
+        '<path d="M6.2 3.8H12.8" stroke="' + rim + '" stroke-width="1.15" stroke-linecap="round"/>' +
+        '<path d="M13.5 3.1V7.2C13.5 8 14.1 8.6 14.9 8.6H18.9" stroke="' + mc + '" stroke-width="1.35" stroke-opacity="0.86" stroke-linecap="round" stroke-linejoin="round"/>' +
+        '<path d="M7.8 12.5H14.8M7.8 16H12.3" stroke="' + fg + '" stroke-width="1.7" stroke-linecap="round"/>';
     } else if (emblemKey === '音频') {
       body =
-        '<rect x="2.6" y="3.4" width="18.8" height="17.2" rx="5" fill="' + c + '"/>' +
-        '<path d="M7.6 10.4V13.6M10.5 7.8V16.2M13.5 9.1V14.9M16.4 10.8V13.2" stroke="' + cut + '" stroke-width="2" stroke-linecap="round"/>';
+        '<rect x="2.6" y="3.4" width="18.8" height="17.2" rx="5.2" fill="' + mc + '" fill-opacity="0.4" stroke="' + mc + '" stroke-width="1.35" stroke-opacity="0.82"/>' +
+        '<path d="M6.2 4.4H17.8" stroke="' + rim + '" stroke-width="1.15" stroke-linecap="round"/>' +
+        '<path d="M7.6 10.5V13.5M10.5 8V16M13.5 9.2V14.8M16.4 10.9V13.1" stroke="' + fg + '" stroke-width="1.8" stroke-linecap="round"/>';
     } else if (emblemKey === 'server') {
       body =
-        '<rect x="3" y="3.8" width="18" height="7" rx="2.6" fill="' + c + '"/>' +
-        '<rect x="3" y="13.2" width="18" height="7" rx="2.6" fill="' + c + '"/>' +
-        '<circle cx="7.2" cy="7.3" r="1.25" fill="' + cut + '"/>' +
-        '<circle cx="7.2" cy="16.7" r="1.25" fill="' + cut + '"/>' +
-        '<path d="M11.2 7.3H16.6M11.2 16.7H16.6" stroke="' + cut + '" stroke-width="1.85" stroke-linecap="round"/>';
+        '<rect x="3" y="3.8" width="18" height="7" rx="2.6" fill="' + mc + '" fill-opacity="0.4" stroke="' + mc + '" stroke-width="1.35" stroke-opacity="0.82"/>' +
+        '<rect x="3" y="13.2" width="18" height="7" rx="2.6" fill="' + mc + '" fill-opacity="0.34" stroke="' + mc + '" stroke-width="1.35" stroke-opacity="0.78"/>' +
+        '<path d="M5.4 4.8H18.6" stroke="' + rim + '" stroke-width="1.05" stroke-linecap="round"/>' +
+        '<circle cx="7.2" cy="7.3" r="1.15" fill="' + fg + '"/>' +
+        '<circle cx="7.2" cy="16.7" r="1.15" fill="' + fg + '"/>' +
+        '<path d="M11.3 7.3H16.6M11.3 16.7H16.6" stroke="' + fg + '" stroke-width="1.6" stroke-linecap="round"/>';
     } else if (emblemKey === 'lock') {
       body =
-        '<path d="M8.2 10.2V7.6C8.2 5.2 9.8 3.4 12 3.4C14.2 3.4 15.8 5.2 15.8 7.6V10.2" stroke="' + c + '" stroke-width="2.1" stroke-linecap="round"/>' +
-        '<rect x="4.2" y="9.8" width="15.6" height="11.2" rx="3.6" fill="' + c + '"/>' +
-        '<circle cx="12" cy="15.2" r="1.65" fill="' + cut + '"/>';
+        '<path d="M8.3 10.2V7.7C8.3 5.4 9.85 3.6 12 3.6C14.15 3.6 15.7 5.4 15.7 7.7V10.2" stroke="' + mc + '" stroke-width="1.85" stroke-opacity="0.9" stroke-linecap="round"/>' +
+        '<rect x="4.2" y="9.8" width="15.6" height="11.2" rx="3.8" fill="' + mc + '" fill-opacity="0.42" stroke="' + mc + '" stroke-width="1.35" stroke-opacity="0.84"/>' +
+        '<path d="M6.8 10.9H17.2" stroke="' + rim + '" stroke-width="1.15" stroke-linecap="round"/>' +
+        '<circle cx="12" cy="15.4" r="1.55" fill="' + fg + '"/>';
     } else if (emblemKey === 'key') {
       body =
-        '<circle cx="8.4" cy="12" r="4.8" fill="' + c + '"/>' +
-        '<circle cx="8.4" cy="12" r="1.75" fill="' + cut + '"/>' +
-        '<path d="M12.6 12H20.8M17.2 12V15.4M20.2 12V14.6" stroke="' + c + '" stroke-width="2.2" stroke-linecap="round"/>';
+        '<circle cx="8.5" cy="12" r="4.6" fill="' + mc + '" fill-opacity="0.42" stroke="' + mc + '" stroke-width="1.5" stroke-opacity="0.88"/>' +
+        '<circle cx="8.5" cy="12" r="1.5" fill="' + fg + '"/>' +
+        '<path d="M13.1 12H20.6M17.2 12V15.2M20 12V14.4" stroke="' + fg + '" stroke-width="1.8" stroke-linecap="round"/>';
     } else if (emblemKey === '表格') {
       body =
-        '<rect x="2.8" y="3.8" width="18.4" height="16.4" rx="4" fill="' + c + '"/>' +
-        '<path d="M3.2 9.6H20.8M9.6 9.6V20" stroke="' + cut + '" stroke-width="1.85" stroke-linecap="round"/>';
+        '<rect x="2.8" y="3.8" width="18.4" height="16.4" rx="4.2" fill="' + mc + '" fill-opacity="0.4" stroke="' + mc + '" stroke-width="1.35" stroke-opacity="0.82"/>' +
+        '<path d="M5.8 4.8H18.2" stroke="' + rim + '" stroke-width="1.15" stroke-linecap="round"/>' +
+        '<path d="M3.5 9.8H20.5M9.6 9.8V19.6" stroke="' + fg + '" stroke-width="1.55" stroke-linecap="round" stroke-opacity="0.88"/>';
     } else if (emblemKey === '演示') {
       body =
-        '<rect x="2.8" y="3.8" width="18.4" height="12.8" rx="3.4" fill="' + c + '"/>' +
-        '<path d="M10.2 7.9L14.8 10.2L10.2 12.5V7.9Z" fill="' + cut + '"/>' +
-        '<path d="M12 16.6V20.2M8.6 20.2H15.4" stroke="' + c + '" stroke-width="1.95" stroke-linecap="round"/>';
+        '<rect x="2.8" y="3.8" width="18.4" height="12.8" rx="3.6" fill="' + mc + '" fill-opacity="0.4" stroke="' + mc + '" stroke-width="1.35" stroke-opacity="0.82"/>' +
+        '<path d="M5.8 4.8H18.2" stroke="' + rim + '" stroke-width="1.15" stroke-linecap="round"/>' +
+        '<path d="M10.2 8L14.8 10.2L10.2 12.4V8Z" fill="' + fg + '"/>' +
+        '<path d="M12 16.8V20M8.8 20H15.2" stroke="' + mc + '" stroke-width="1.7" stroke-opacity="0.86" stroke-linecap="round"/>';
     } else if (emblemKey === 'PDF') {
       body =
-        '<path d="M6.4 2.8H13.6L19.4 8.6V17.6C19.4 19.6 17.9 21.2 15.8 21.2H6.4C4.4 21.2 3.2 19.6 3.2 17.6V6.4C3.2 4.4 4.4 2.8 6.4 2.8Z" fill="' + c + '"/>' +
-        '<path d="M8.3 15.4C10.3 11.1 12.1 10.2 14.8 14.9M8 14.6H15.3" stroke="' + cut + '" stroke-width="1.8" stroke-linecap="round"/>';
+        '<path d="M6.4 2.8H13.5L19.2 8.5V17.6C19.2 19.6 17.7 21.2 15.6 21.2H6.4C4.4 21.2 3.2 19.6 3.2 17.6V6.4C3.2 4.4 4.4 2.8 6.4 2.8Z" fill="' + mc + '" fill-opacity="0.4" stroke="' + mc + '" stroke-width="1.35" stroke-opacity="0.82" stroke-linejoin="round"/>' +
+        '<path d="M6.2 3.8H12.8" stroke="' + rim + '" stroke-width="1.15" stroke-linecap="round"/>' +
+        '<path d="M8.3 15.4C10.3 11.2 12.1 10.2 14.8 14.9M8 14.6H15.2" stroke="' + fg + '" stroke-width="1.6" stroke-linecap="round"/>';
     } else if (emblemKey === '压缩包') {
       body =
-        '<rect x="3.8" y="3" width="16.4" height="18" rx="4" fill="' + c + '"/>' +
-        '<path d="M12 3.8V14M10.3 6.8H12M12 9.4H13.7M10.3 12H12" stroke="' + cut + '" stroke-width="1.75" stroke-linecap="round"/>' +
-        '<rect x="9.9" y="14.2" width="4.2" height="3.4" rx="1.1" fill="' + cut + '"/>';
+        '<rect x="3.8" y="3" width="16.4" height="18" rx="4.2" fill="' + mc + '" fill-opacity="0.4" stroke="' + mc + '" stroke-width="1.35" stroke-opacity="0.82"/>' +
+        '<path d="M6.5 4H17.5" stroke="' + rim + '" stroke-width="1.15" stroke-linecap="round"/>' +
+        '<path d="M12 4.4V13.8M10.4 7H12M12 9.4H13.6M10.4 11.8H12" stroke="' + fg + '" stroke-width="1.55" stroke-linecap="round"/>' +
+        '<rect x="10" y="14.2" width="4" height="3.2" rx="1" fill="' + fg + '"/>';
     } else if (emblemKey === '代码') {
       body =
-        '<rect x="2.6" y="3.8" width="18.8" height="16.4" rx="4.2" fill="' + c + '"/>' +
-        '<path d="M9.6 9.1L6.7 12L9.6 14.9M14.4 9.1L17.3 12L14.4 14.9" stroke="' + cut + '" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"/>';
+        '<rect x="2.6" y="3.8" width="18.8" height="16.4" rx="4.4" fill="' + mc + '" fill-opacity="0.4" stroke="' + mc + '" stroke-width="1.35" stroke-opacity="0.82"/>' +
+        '<path d="M5.8 4.8H18.2" stroke="' + rim + '" stroke-width="1.15" stroke-linecap="round"/>' +
+        '<path d="M9.6 9.2L6.8 12L9.6 14.8M14.4 9.2L17.2 12L14.4 14.8" stroke="' + fg + '" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>';
     } else if (emblemKey === '字体') {
       body =
-        '<rect x="2.8" y="3.4" width="18.4" height="17.2" rx="4.4" fill="' + c + '"/>' +
-        '<path d="M8.2 16.5L12 7.5L15.8 16.5M9.6 13.8H14.4" stroke="' + cut + '" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"/>';
+        '<rect x="2.8" y="3.4" width="18.4" height="17.2" rx="4.6" fill="' + mc + '" fill-opacity="0.4" stroke="' + mc + '" stroke-width="1.35" stroke-opacity="0.82"/>' +
+        '<path d="M5.8 4.4H18.2" stroke="' + rim + '" stroke-width="1.15" stroke-linecap="round"/>' +
+        '<path d="M8.3 16.4L12 7.6L15.7 16.4M9.6 13.8H14.4" stroke="' + fg + '" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>';
     } else if (emblemKey === '测试计划') {
       body =
-        '<rect x="3.2" y="4.6" width="17.6" height="16.2" rx="4.2" fill="' + c + '"/>' +
-        '<path d="M8.2 2.8V5.8M15.8 2.8V5.8" stroke="' + c + '" stroke-width="2" stroke-linecap="round"/>' +
-        '<path d="M7.8 11.4H16.2M7.8 15.4H13" stroke="' + cut + '" stroke-width="1.95" stroke-linecap="round"/>';
+        '<rect x="3.2" y="4.6" width="17.6" height="16.2" rx="4.4" fill="' + mc + '" fill-opacity="0.4" stroke="' + mc + '" stroke-width="1.35" stroke-opacity="0.82"/>' +
+        '<path d="M8.2 3V5.8M15.8 3V5.8" stroke="' + mc + '" stroke-width="1.75" stroke-opacity="0.9" stroke-linecap="round"/>' +
+        '<path d="M6.2 5.6H17.8" stroke="' + rim + '" stroke-width="1.15" stroke-linecap="round"/>' +
+        '<path d="M7.9 11.4H16.1M7.9 15.2H12.9" stroke="' + fg + '" stroke-width="1.7" stroke-linecap="round"/>';
     } else if (emblemKey === '测试点') {
       body =
-        '<circle cx="12" cy="12" r="8.8" fill="' + c + '"/>' +
-        '<circle cx="12" cy="12" r="3.9" stroke="' + cut + '" stroke-width="1.85"/>' +
-        '<circle cx="12" cy="12" r="1.4" fill="' + cut + '"/>';
+        '<circle cx="12" cy="12" r="8.6" fill="' + mc + '" fill-opacity="0.4" stroke="' + mc + '" stroke-width="1.35" stroke-opacity="0.82"/>' +
+        '<circle cx="12" cy="12" r="3.6" stroke="' + fg + '" stroke-width="1.6"/>' +
+        '<circle cx="12" cy="12" r="1.35" fill="' + fg + '"/>';
     } else if (emblemKey === '测试用例') {
       body =
-        '<rect x="3.2" y="3.2" width="17.6" height="17.6" rx="4.8" fill="' + c + '"/>' +
-        '<path d="M8.1 12.2L10.8 14.9L16.1 9.3" stroke="' + cut + '" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>';
+        '<rect x="3.2" y="3.2" width="17.6" height="17.6" rx="4.8" fill="' + mc + '" fill-opacity="0.4" stroke="' + mc + '" stroke-width="1.35" stroke-opacity="0.82"/>' +
+        '<path d="M6.4 4.2H17.6" stroke="' + rim + '" stroke-width="1.15" stroke-linecap="round"/>' +
+        '<path d="M8.2 12.2L10.8 14.8L16 9.4" stroke="' + fg + '" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>';
     } else if (emblemKey === '测试报告') {
       body =
-        '<rect x="3.2" y="3.2" width="17.6" height="17.6" rx="4.6" fill="' + c + '"/>' +
-        '<path d="M8.3 16.2V13.2M12 16.2V9.6M15.7 16.2V7.8" stroke="' + cut + '" stroke-width="2.15" stroke-linecap="round"/>';
+        '<rect x="3.2" y="3.2" width="17.6" height="17.6" rx="4.6" fill="' + mc + '" fill-opacity="0.4" stroke="' + mc + '" stroke-width="1.35" stroke-opacity="0.82"/>' +
+        '<path d="M6.4 4.2H17.6" stroke="' + rim + '" stroke-width="1.15" stroke-linecap="round"/>' +
+        '<path d="M8.4 16V13.2M12 16V9.7M15.6 16V7.9" stroke="' + fg + '" stroke-width="1.9" stroke-linecap="round"/>';
     } else if (emblemKey === 'female') {
       body =
-        '<circle cx="12" cy="9.2" r="5.3" fill="' + c + '"/>' +
-        '<circle cx="12" cy="9.2" r="2.1" fill="' + cut + '"/>' +
-        '<path d="M12 14.4V20.6M9 17.8H15" stroke="' + c + '" stroke-width="2.1" stroke-linecap="round"/>';
+        '<circle cx="12" cy="9.2" r="5" fill="' + mc + '" fill-opacity="0.42" stroke="' + mc + '" stroke-width="1.5" stroke-opacity="0.86"/>' +
+        '<path d="M12 14.4V20.4M9.2 17.8H14.8" stroke="' + fg + '" stroke-width="1.8" stroke-linecap="round"/>';
     } else if (emblemKey === 'male') {
       body =
-        '<circle cx="9.8" cy="14.2" r="5.2" fill="' + c + '"/>' +
-        '<circle cx="9.8" cy="14.2" r="2.1" fill="' + cut + '"/>' +
-        '<path d="M13.6 10.4L19.2 4.8M14.6 4.8H19.2V9.4" stroke="' + c + '" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>';
+        '<circle cx="9.8" cy="14.2" r="5" fill="' + mc + '" fill-opacity="0.42" stroke="' + mc + '" stroke-width="1.5" stroke-opacity="0.86"/>' +
+        '<path d="M13.6 10.4L19 5M14.6 5H19V9.4" stroke="' + fg + '" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>';
     } else {
       body =
-        '<path d="M2.6 6.8A2.8 2.8 0 015.4 4h3.55c.78 0 1.52.35 2.02.95l.88 1.05h6.75A2.8 2.8 0 0121.4 8.8v8.4a2.8 2.8 0 01-2.8 2.8H5.4a2.8 2.8 0 01-2.8-2.8V6.8z" fill="' + c + '"/>';
+        '<path d="M3 7.2A2.6 2.6 0 015.6 4.6h3.4c.74 0 1.44.34 1.9.92l.9 1.08h6.6A2.6 2.6 0 0121 9.2v8a2.8 2.8 0 01-2.8 2.8H5.8A2.8 2.8 0 013 17.2V7.2z" fill="' + mc + '" fill-opacity="0.38" stroke="' + mc + '" stroke-width="1.35" stroke-opacity="0.8" stroke-linejoin="round"/>' +
+        '<path d="M3.2 10.6h5.8c.9 0 1.55-.95 2.45-.95h9.35v7.55a2.6 2.6 0 01-2.6 2.6H5.8a2.6 2.6 0 01-2.6-2.6v-6.6z" fill="' + mc + '" fill-opacity="0.28"/>' +
+        '<path d="M3.8 10.6h5.1c.85 0 1.5-.9 2.35-.9h8.95" stroke="' + rim + '" stroke-width="1.2" stroke-linecap="round"/>';
     }
-    return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 24 24" fill="none">' + body + '</svg>';
+    return '<svg class="sb-matte-icon sb-glass-icon" width="' + s + '" height="' + s + '" viewBox="0 0 24 24" fill="none">' + body + '</svg>';
   }
 
-  function miniFolderSvg(color, name, size) {
+  function miniFolderSvg(color, name, size, depth) {
     var sz = size || 16;
     var theme = resolveFolderVisualTheme(name);
     var isKnownCat = !!(CAT_MAP[name] || TEST_CATEGORIES.some(function (t) { return t.name === name; }));
     var c = isKnownCat ? (color || theme.color) : theme.color;
     var emblemKey = isKnownCat ? name : theme.emblemKey;
     if (sz <= 20) {
-      return sidebarSemanticSvg(emblemKey, c, sz);
+      return sidebarSemanticSvg(emblemKey, c, sz, depth || 1);
     }
     var emblem = folderEmblemSvg(emblemKey, 'rgba(255,255,255,0.95)', 'rgba(255,255,255,0.95)');
     return (
@@ -2967,7 +3024,8 @@
       return;
     }
 
-    function buildBranch(parentId) {
+    function buildBranch(parentId, depth) {
+      var curDepth = depth || 1;
       var nodes = getChildFolders(parentId);
       return nodes.map(function (f) {
         var children = getChildFolders(f.id);
@@ -2977,15 +3035,15 @@
         var activeCls = state.customFolderId === f.id ? ' active' : '';
         var caretCls = 'nested-caret' + (hasKids ? (collapsed ? ' collapsed' : '') : ' is-leaf');
         var childrenHtml = hasKids
-          ? '<div class="nested-children' + (collapsed ? ' hidden' : '') + '">' + buildBranch(f.id) + '</div>'
+          ? '<div class="nested-children' + (collapsed ? ' hidden' : '') + '">' + buildBranch(f.id, curDepth + 1) + '</div>'
           : '';
         return (
           '<div class="nested-node">' +
             '<div class="nested-row' + activeCls + '" data-custom-folder-id="' + escapeHtml(f.id) + '" title="' + escapeHtml(f.name) + '">' +
               '<button class="' + caretCls + '" type="button" data-toggle-folder="' + escapeHtml(f.id) + '" aria-label="展开或收起">' +
-                '<svg width="10" height="10" viewBox="0 0 12 12" fill="none"><path d="M3 4.5l3 3 3-3" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
+                '<svg width="10" height="10" viewBox="0 0 12 12" fill="none"><path d="M3 4.5l3 3 3-3" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
               '</button>' +
-              '<span class="nested-folder-icon">' + miniFolderSvg(f.color || '#818cf8', f.name, 17) + '</span>' +
+              '<span class="nested-folder-icon">' + miniFolderSvg(f.color || '#8478b8', f.name, 17, curDepth) + '</span>' +
               '<span class="nested-folder-name">' + escapeHtml(f.name) + '</span>' +
               (f.starred ? '<span class="nested-folder-star" title="已收藏文件夹">★</span>' : '') +
               '<span class="nested-folder-count">' + cnt + '</span>' +
