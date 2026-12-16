@@ -2644,14 +2644,21 @@ button {
 }
 
 .content-scroll.ring-fullscreen-mode .folder-page-hero {
+  flex: 0 0 auto;
+  gap: 12px;
+}
+
+.content-scroll.ring-fullscreen-mode .files-section {
   flex: 1;
   min-height: 0;
-  gap: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 
 .content-scroll.ring-fullscreen-mode .ring-stage-wrap {
   flex: 1;
-  min-height: 500px;
+  min-height: 460px;
 }
 
 .trash-banner {

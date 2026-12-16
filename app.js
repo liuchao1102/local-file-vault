@@ -396,6 +396,7 @@
     filesSection: document.querySelector('.files-section'),
     filesSectionTitle: document.getElementById('files-section-title'),
     filesResultMeta: document.getElementById('files-result-meta'),
+    btnModeRing: document.getElementById('btn-mode-ring'),
     btnModeList: document.getElementById('btn-mode-list'),
     btnMode3d: document.getElementById('btn-mode-3d'),
     loadingSkeleton: document.getElementById('loading-skeleton'),
@@ -2238,6 +2239,39 @@
     renderAll();
   }
 
+  function getActiveViewMode() {
+    if (state.folderPage) {
+      if (state.folderMode === 'spread') return '3d';
+      if (state.folderMode === 'list') return 'list';
+      return 'ring';
+    }
+    return state.displayMode || 'list';
+  }
+
+  function isRingViewActive() {
+    return getActiveViewMode() === 'ring' && state.filtered.length > 0;
+  }
+
+  function setUnifiedViewMode(mode) {
+    if (state.folderPage) {
+      setFolderMode(mode === '3d' ? 'spread' : mode);
+      return;
+    }
+    if (state.displayMode === mode) return;
+    state.displayMode = mode;
+    if (mode !== 'ring') {
+      stopRingAutoOrbit();
+      stopRingLoop();
+    } else {
+      state.ringTarget = 0;
+      state.ringCurrent = 0;
+      ringLastDockId = null;
+      clearRingNodes();
+    }
+    renderBreadcrumb();
+    renderFileList();
+  }
+
   function setFolderMode(mode) {
     state.folderMode = mode;
     if (mode !== 'ring') {
@@ -2270,7 +2304,7 @@
     }
     if (!state.ringAutoOrbit) return;
     state.ringOrbitTimer = setInterval(function () {
-      if (!state.folderPage || state.folderMode !== 'ring') return stopRingAutoOrbit();
+      if (!isRingViewActive()) return stopRingAutoOrbit();
       if (ringPointerHovering || ringDragging || document.body.classList.contains('modal-open')) return;
       stepRing(1);
     }, getOrbitIntervalMs());
@@ -2516,7 +2550,7 @@
   function layoutRingFrame() {
     var list = state.filtered;
     var n = list.length;
-    if (!state.folderPage || state.folderMode !== 'ring' || n === 0) {
+    if (getActiveViewMode() !== 'ring' || n === 0) {
       stopRingLoop();
       return;
     }
@@ -2631,13 +2665,8 @@
   }
 
   function renderFolderPageHero() {
-    var contentScroll = document.querySelector('.content-scroll');
     if (!state.folderPage) {
-      if (contentScroll) contentScroll.classList.remove('ring-fullscreen-mode');
       els.folderPageHero.classList.add('hidden');
-      els.ringStageWrap.classList.add('hidden');
-      els.filesSection.classList.remove('hidden');
-      stopRingLoop();
       return;
     }
 
@@ -2717,27 +2746,9 @@
         (meta && meta.sub ? (' · ' + meta.sub) : '');
     }
 
-    els.btnFolderModeRing.classList.toggle('active', state.folderMode === 'ring');
-    els.btnFolderModeSpread.classList.toggle('active', state.folderMode === 'spread');
-    els.btnFolderModeList.classList.toggle('active', state.folderMode === 'list');
-
-    if (state.folderMode === 'ring' && state.filtered.length > 0) {
-      if (contentScroll) contentScroll.classList.add('ring-fullscreen-mode');
-      els.ringStageWrap.classList.remove('hidden');
-      els.filesSection.classList.add('hidden');
-      var n = state.filtered.length;
-      if (state.ringTarget >= n * 100 || state.ringTarget <= -n * 100) {
-        state.ringTarget = modIndex(Math.round(state.ringTarget), n);
-        state.ringCurrent = state.ringTarget;
-      }
-      layoutRingFrame();
-      ensureRingLoop();
-    } else {
-      if (contentScroll) contentScroll.classList.remove('ring-fullscreen-mode');
-      els.ringStageWrap.classList.add('hidden');
-      els.filesSection.classList.remove('hidden');
-      stopRingLoop();
-    }
+    if (els.btnFolderModeRing) els.btnFolderModeRing.classList.toggle('active', state.folderMode === 'ring');
+    if (els.btnFolderModeSpread) els.btnFolderModeSpread.classList.toggle('active', state.folderMode === 'spread');
+    if (els.btnFolderModeList) els.btnFolderModeList.classList.toggle('active', state.folderMode === 'list');
   }
 
   // ==================== 渲染侧栏、批量条、真 3D 文件夹、列表与 3D 空间画廊 ====================
@@ -3290,8 +3301,10 @@
       (state.view === 'all' ? 'Files' : viewNames[state.view]);
     els.trashBanner.classList.toggle('hidden', state.view !== 'trash' || state.trash.length === 0);
 
-    els.btnModeList.classList.toggle('active', state.displayMode === 'list');
-    els.btnMode3d.classList.toggle('active', state.displayMode === '3d');
+    var activeMode = getActiveViewMode();
+    if (els.btnModeRing) els.btnModeRing.classList.toggle('active', activeMode === 'ring');
+    if (els.btnMode3d) els.btnMode3d.classList.toggle('active', activeMode === '3d');
+    if (els.btnModeList) els.btnModeList.classList.toggle('active', activeMode === 'list');
   }
 
   function renderBatchBar() {
@@ -3354,7 +3367,11 @@
 
     var totalInView = state.view === 'trash' ? state.trash.length : state.files.length;
 
+    var contentScroll = document.querySelector('.content-scroll');
     if (total === 0) {
+      if (contentScroll) contentScroll.classList.remove('ring-fullscreen-mode');
+      els.ringStageWrap.classList.add('hidden');
+      stopRingLoop();
       els.fileTableWrap.classList.add('hidden');
       els.fileGrid3d.classList.add('hidden');
       els.loadMoreWrap.classList.add('hidden');
@@ -3384,10 +3401,33 @@
     }
 
     els.emptyState.classList.add('hidden');
+    var activeMode = getActiveViewMode();
+    if (activeMode === 'ring') {
+      els.fileTableWrap.classList.add('hidden');
+      els.fileGrid3d.classList.add('hidden');
+      els.loadMoreWrap.classList.add('hidden');
+      els.ringStageWrap.classList.remove('hidden');
+      if (contentScroll) {
+        contentScroll.classList.toggle('ring-fullscreen-mode', !!state.folderPage || state.view !== 'all');
+      }
+      if (state.ringTarget >= total * 100 || state.ringTarget <= -total * 100) {
+        state.ringTarget = modIndex(Math.round(state.ringTarget), total);
+        state.ringCurrent = state.ringTarget;
+      }
+      layoutRingFrame();
+      ensureRingLoop();
+      renderBatchBar();
+      return;
+    }
+
+    if (contentScroll) contentScroll.classList.remove('ring-fullscreen-mode');
+    els.ringStageWrap.classList.add('hidden');
+    stopRingLoop();
+
     var slice = state.filtered.slice(0, state.renderLimit);
     var kw = state.search;
     var isTrashView = state.view === 'trash';
-    var use3dGrid = state.folderPage ? (state.folderMode === 'spread') : (state.displayMode === '3d');
+    var use3dGrid = activeMode === '3d';
 
     if (use3dGrid) {
       els.fileTableWrap.classList.add('hidden');
@@ -5935,19 +5975,12 @@
       }
     }, 2500);
 
-    // 视图模式切换（列表 / 3D 空间卡片）
-    els.btnModeList.addEventListener('click', function () {
-      if (state.displayMode === 'list') return;
-      state.displayMode = 'list';
-      renderBreadcrumb();
-      renderFileList();
-    });
-    els.btnMode3d.addEventListener('click', function () {
-      if (state.displayMode === '3d') return;
-      state.displayMode = '3d';
-      renderBreadcrumb();
-      renderFileList();
-    });
+    // 统一三态视图切换（3D 轮播 / 卡片平铺 / 列表）
+    if (els.btnModeRing) {
+      els.btnModeRing.addEventListener('click', function () { setUnifiedViewMode('ring'); });
+    }
+    els.btnMode3d.addEventListener('click', function () { setUnifiedViewMode('3d'); });
+    els.btnModeList.addEventListener('click', function () { setUnifiedViewMode('list'); });
 
     function applyTheme(theme) {
       var isLight = theme === 'light';
@@ -5981,7 +6014,7 @@
       }
       try { localStorage.setItem('vault_sidebar_collapsed', collapsed ? '1' : '0'); } catch (_) {}
       setTimeout(function () {
-        if (state.folderPage && state.folderMode === 'ring') {
+        if (isRingViewActive()) {
           layoutRingFrame();
         }
       }, 300);
@@ -6128,9 +6161,9 @@
     document.querySelector('.crumb-root').addEventListener('click', function () {
       if (state.folderPage) exitFolderPage();
     });
-    els.btnFolderModeRing.addEventListener('click', function () { setFolderMode('ring'); });
-    els.btnFolderModeSpread.addEventListener('click', function () { setFolderMode('spread'); });
-    els.btnFolderModeList.addEventListener('click', function () { setFolderMode('list'); });
+    if (els.btnFolderModeRing) els.btnFolderModeRing.addEventListener('click', function () { setFolderMode('ring'); });
+    if (els.btnFolderModeSpread) els.btnFolderModeSpread.addEventListener('click', function () { setFolderMode('spread'); });
+    if (els.btnFolderModeList) els.btnFolderModeList.addEventListener('click', function () { setFolderMode('list'); });
     els.btnRingPrev.addEventListener('click', function () { stepRing(-1); });
     els.btnRingNext.addEventListener('click', function () { stepRing(1); });
     els.btnDockPrev.addEventListener('click', function () { stepRing(-1); });
@@ -6261,7 +6294,7 @@
     var wheelAccum = 0;
     var wheelResetTimer = null;
     els.ringViewport.addEventListener('wheel', function (e) {
-      if (!state.folderPage || state.folderMode !== 'ring' || state.filtered.length <= 1) return;
+      if (!isRingViewActive() || state.filtered.length <= 1) return;
       e.preventDefault();
       var delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
       wheelAccum += delta;
@@ -6274,7 +6307,7 @@
     }, { passive: false });
 
     window.addEventListener('resize', function () {
-      if (state.folderPage && state.folderMode === 'ring') {
+      if (isRingViewActive()) {
         layoutRingFrame();
       }
     });
@@ -6658,7 +6691,7 @@
       });
       closeSortDropdown();
       renderFileList();
-      if (state.folderPage && state.folderMode === 'ring') {
+      if (isRingViewActive()) {
         layoutRingFrame();
       }
     }
@@ -7208,8 +7241,8 @@
 
       if (isEditableTarget(e.target)) return;
 
-      // 专属文件夹 3D 环形轮播下，← → 左右键直接旋转圆环
-      if (state.folderPage && state.folderMode === 'ring' && state.filtered.length > 1) {
+      // 3D 环形轮播下，← → 左右键直接旋转圆环
+      if (isRingViewActive() && state.filtered.length > 1) {
         if (e.key === 'ArrowLeft') {
           e.preventDefault();
           stepRing(-1);
