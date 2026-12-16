@@ -790,167 +790,169 @@
 
   // 侧栏与搜索列表专用的 Iconsax Two-Tone Bulk 精致语义图标（16~20px 零杂讯、双层半透玻璃质感）
   function muteSidebarColor(emblemKey, fallbackHex, depth) {
-    // 透亮低饱和磨砂玻璃粉彩色系（明度柔和通透，不发暗、不刺眼）
+    // 晶莹清透的磨砂玻璃色系（柔和不刺眼，同时在暗底上清晰通透、毫不发灰发暗）
     var MUTED_MAP = {
-      '应用程序': '#9ea8ee',
-      '视频': '#e091a0',
-      '图片': '#b2a4e6',
-      '文档': '#84cca9',
-      '音频': '#82c4db',
-      'server': '#8eb8db',
-      'lock': '#e8c474',
-      'key': '#c2aae3',
-      '代码': '#9caae8',
-      '表格': '#86c9a7',
-      '演示': '#e09b7d',
-      'PDF': '#e09494',
-      '压缩包': '#c4b8a6',
-      '字体': '#b8bcc9',
-      '测试计划': '#8fb3e3',
-      '测试点': '#b6a5e0',
-      '测试用例': '#82c9a6',
-      '测试报告': '#e6c173',
-      'female': '#de9fbc',
-      'male': '#90b6de',
-      '其他': '#b8bcc9'
+      '应用程序': '#7d8ef5',
+      '视频': '#ea7188',
+      '图片': '#9f89ef',
+      '文档': '#52cc96',
+      '音频': '#4cbcd9',
+      'server': '#5ea9e3',
+      'lock': '#edb747',
+      'key': '#b78bef',
+      '代码': '#7e93f5',
+      '表格': '#52cc92',
+      '演示': '#ed8e5c',
+      'PDF': '#ed7474',
+      '压缩包': '#c9b393',
+      '字体': '#b4bdd1',
+      '测试计划': '#65a6ef',
+      '测试点': '#ab8bef',
+      '测试用例': '#52cc8f',
+      '测试报告': '#edb547',
+      'female': '#eb83ae',
+      'male': '#6dadeb',
+      '其他': '#b4bdd1'
     };
     if (depth && depth >= 2) {
       var SUB_MUTED_MAP = {
-        '视频': '#eab4be',
-        '图片': '#cbc2ed',
-        '文档': '#a8dbc1',
-        '音频': '#a8d6e6',
-        '代码': '#bcc5f0',
-        'female': '#e8bcd0',
-        'male': '#b3cde8'
+        '视频': '#f294a6',
+        '图片': '#b9a7f5',
+        '文档': '#7adcb0',
+        '音频': '#78d0e8',
+        '代码': '#9eaff7',
+        'female': '#f2a5c5',
+        'male': '#90c2f2'
       };
-      return SUB_MUTED_MAP[emblemKey] || '#cbc2ed';
+      return SUB_MUTED_MAP[emblemKey] || '#b9a7f5';
     }
-    return MUTED_MAP[emblemKey] || '#b2a4e6';
+    return MUTED_MAP[emblemKey] || '#9f89ef';
   }
 
   function sidebarSemanticSvg(emblemKey, c, sz, depth) {
     var s = sz || 18;
     var mc = muteSidebarColor(emblemKey, c, depth);
-    // 透亮磨砂玻璃质感：通透粉彩玻璃体 + 细腻亮白顶缘高光 + 清晰磨砂浮雕内图标
-    var rim = 'rgba(255,255,255,0.62)';
-    var fg = 'var(--sb-glass-glyph, rgba(255, 255, 255, 0.94))';
+    // 晶透磨砂玻璃质感：68% 清透柔彩玻璃体 + 顶部白霜高光边 + 纯白清晰磨砂浮雕内图标
+    var rim = 'rgba(255,255,255,0.82)';
+    var fg = 'var(--sb-glass-glyph, #ffffff)';
+    var fo = '0.68';
+    var so = '0.92';
     var body = '';
     if (emblemKey === '应用程序') {
       body =
-        '<rect x="2.8" y="3.2" width="18.4" height="17.6" rx="4.8" fill="' + mc + '" fill-opacity="0.4" stroke="' + mc + '" stroke-width="1.35" stroke-opacity="0.82"/>' +
-        '<path d="M6.2 4.2H17.8" stroke="' + rim + '" stroke-width="1.15" stroke-linecap="round"/>' +
+        '<rect x="2.8" y="3.2" width="18.4" height="17.6" rx="4.8" fill="' + mc + '" fill-opacity="' + fo + '" stroke="' + mc + '" stroke-width="1.25" stroke-opacity="' + so + '"/>' +
+        '<path d="M6.2 4.3H17.8" stroke="' + rim + '" stroke-width="1.2" stroke-linecap="round"/>' +
         '<rect x="7.1" y="7.5" width="3.9" height="3.9" rx="1.1" fill="' + fg + '"/>' +
-        '<rect x="13" y="7.5" width="3.9" height="3.9" rx="1.1" fill="' + fg + '" opacity="0.8"/>' +
-        '<rect x="7.1" y="13.2" width="3.9" height="3.9" rx="1.1" fill="' + fg + '" opacity="0.8"/>' +
+        '<rect x="13" y="7.5" width="3.9" height="3.9" rx="1.1" fill="' + fg + '" opacity="0.84"/>' +
+        '<rect x="7.1" y="13.2" width="3.9" height="3.9" rx="1.1" fill="' + fg + '" opacity="0.84"/>' +
         '<rect x="13" y="13.2" width="3.9" height="3.9" rx="1.1" fill="' + fg + '"/>';
     } else if (emblemKey === '视频') {
       body =
-        '<rect x="2.4" y="4.2" width="19.2" height="15.6" rx="4.6" fill="' + mc + '" fill-opacity="0.4" stroke="' + mc + '" stroke-width="1.35" stroke-opacity="0.82"/>' +
-        '<path d="M5.6 5.2H18.4" stroke="' + rim + '" stroke-width="1.15" stroke-linecap="round"/>' +
+        '<rect x="2.4" y="4.2" width="19.2" height="15.6" rx="4.6" fill="' + mc + '" fill-opacity="' + fo + '" stroke="' + mc + '" stroke-width="1.25" stroke-opacity="' + so + '"/>' +
+        '<path d="M5.6 5.3H18.4" stroke="' + rim + '" stroke-width="1.2" stroke-linecap="round"/>' +
         '<path d="M10.1 8.8L15.4 12L10.1 15.2V8.8Z" fill="' + fg + '"/>';
     } else if (emblemKey === '图片') {
       body =
-        '<rect x="2.6" y="3.4" width="18.8" height="17.2" rx="4.8" fill="' + mc + '" fill-opacity="0.4" stroke="' + mc + '" stroke-width="1.35" stroke-opacity="0.82"/>' +
-        '<path d="M6 4.4H18" stroke="' + rim + '" stroke-width="1.15" stroke-linecap="round"/>' +
+        '<rect x="2.6" y="3.4" width="18.8" height="17.2" rx="4.8" fill="' + mc + '" fill-opacity="' + fo + '" stroke="' + mc + '" stroke-width="1.25" stroke-opacity="' + so + '"/>' +
+        '<path d="M6 4.5H18" stroke="' + rim + '" stroke-width="1.2" stroke-linecap="round"/>' +
         '<circle cx="8.8" cy="8.6" r="1.55" fill="' + fg + '"/>' +
-        '<path d="M4.8 17.1L9.2 12.6C9.75 12.05 10.65 12.08 11.2 12.64L13.1 14.6L15.2 12.6C15.75 12.05 16.65 12.08 17.2 12.64L19.4 15" stroke="' + fg + '" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/>';
+        '<path d="M4.8 17.1L9.2 12.6C9.75 12.05 10.65 12.08 11.2 12.64L13.1 14.6L15.2 12.6C15.75 12.05 16.65 12.08 17.2 12.64L19.4 15" stroke="' + fg + '" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>';
     } else if (emblemKey === '文档') {
       body =
-        '<path d="M6.4 2.8H13.5L19.2 8.5V17.6C19.2 19.6 17.7 21.2 15.6 21.2H6.4C4.4 21.2 3.2 19.6 3.2 17.6V6.4C3.2 4.4 4.4 2.8 6.4 2.8Z" fill="' + mc + '" fill-opacity="0.4" stroke="' + mc + '" stroke-width="1.35" stroke-opacity="0.82" stroke-linejoin="round"/>' +
-        '<path d="M6.2 3.8H12.8" stroke="' + rim + '" stroke-width="1.15" stroke-linecap="round"/>' +
-        '<path d="M13.5 3.1V7.2C13.5 8 14.1 8.6 14.9 8.6H18.9" stroke="' + mc + '" stroke-width="1.35" stroke-opacity="0.86" stroke-linecap="round" stroke-linejoin="round"/>' +
-        '<path d="M7.8 12.5H14.8M7.8 16H12.3" stroke="' + fg + '" stroke-width="1.7" stroke-linecap="round"/>';
+        '<path d="M6.4 2.8H13.5L19.2 8.5V17.6C19.2 19.6 17.7 21.2 15.6 21.2H6.4C4.4 21.2 3.2 19.6 3.2 17.6V6.4C3.2 4.4 4.4 2.8 6.4 2.8Z" fill="' + mc + '" fill-opacity="' + fo + '" stroke="' + mc + '" stroke-width="1.25" stroke-opacity="' + so + '" stroke-linejoin="round"/>' +
+        '<path d="M6.2 3.9H12.8" stroke="' + rim + '" stroke-width="1.2" stroke-linecap="round"/>' +
+        '<path d="M13.5 3.1V7.2C13.5 8 14.1 8.6 14.9 8.6H18.9" stroke="rgba(255,255,255,0.65)" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>' +
+        '<path d="M7.8 12.5H14.8M7.8 16H12.3" stroke="' + fg + '" stroke-width="1.75" stroke-linecap="round"/>';
     } else if (emblemKey === '音频') {
       body =
-        '<rect x="2.6" y="3.4" width="18.8" height="17.2" rx="5.2" fill="' + mc + '" fill-opacity="0.4" stroke="' + mc + '" stroke-width="1.35" stroke-opacity="0.82"/>' +
-        '<path d="M6.2 4.4H17.8" stroke="' + rim + '" stroke-width="1.15" stroke-linecap="round"/>' +
-        '<path d="M7.6 10.5V13.5M10.5 8V16M13.5 9.2V14.8M16.4 10.9V13.1" stroke="' + fg + '" stroke-width="1.8" stroke-linecap="round"/>';
+        '<rect x="2.6" y="3.4" width="18.8" height="17.2" rx="5.2" fill="' + mc + '" fill-opacity="' + fo + '" stroke="' + mc + '" stroke-width="1.25" stroke-opacity="' + so + '"/>' +
+        '<path d="M6.2 4.5H17.8" stroke="' + rim + '" stroke-width="1.2" stroke-linecap="round"/>' +
+        '<path d="M7.6 10.5V13.5M10.5 8V16M13.5 9.2V14.8M16.4 10.9V13.1" stroke="' + fg + '" stroke-width="1.85" stroke-linecap="round"/>';
     } else if (emblemKey === 'server') {
       body =
-        '<rect x="3" y="3.8" width="18" height="7" rx="2.6" fill="' + mc + '" fill-opacity="0.4" stroke="' + mc + '" stroke-width="1.35" stroke-opacity="0.82"/>' +
-        '<rect x="3" y="13.2" width="18" height="7" rx="2.6" fill="' + mc + '" fill-opacity="0.34" stroke="' + mc + '" stroke-width="1.35" stroke-opacity="0.78"/>' +
-        '<path d="M5.4 4.8H18.6" stroke="' + rim + '" stroke-width="1.05" stroke-linecap="round"/>' +
-        '<circle cx="7.2" cy="7.3" r="1.15" fill="' + fg + '"/>' +
-        '<circle cx="7.2" cy="16.7" r="1.15" fill="' + fg + '"/>' +
-        '<path d="M11.3 7.3H16.6M11.3 16.7H16.6" stroke="' + fg + '" stroke-width="1.6" stroke-linecap="round"/>';
+        '<rect x="3" y="3.8" width="18" height="7" rx="2.6" fill="' + mc + '" fill-opacity="' + fo + '" stroke="' + mc + '" stroke-width="1.25" stroke-opacity="' + so + '"/>' +
+        '<rect x="3" y="13.2" width="18" height="7" rx="2.6" fill="' + mc + '" fill-opacity="0.58" stroke="' + mc + '" stroke-width="1.25" stroke-opacity="' + so + '"/>' +
+        '<path d="M5.4 4.8H18.6" stroke="' + rim + '" stroke-width="1.1" stroke-linecap="round"/>' +
+        '<circle cx="7.2" cy="7.3" r="1.2" fill="' + fg + '"/>' +
+        '<circle cx="7.2" cy="16.7" r="1.2" fill="' + fg + '"/>' +
+        '<path d="M11.3 7.3H16.6M11.3 16.7H16.6" stroke="' + fg + '" stroke-width="1.65" stroke-linecap="round"/>';
     } else if (emblemKey === 'lock') {
       body =
-        '<path d="M8.3 10.2V7.7C8.3 5.4 9.85 3.6 12 3.6C14.15 3.6 15.7 5.4 15.7 7.7V10.2" stroke="' + mc + '" stroke-width="1.85" stroke-opacity="0.9" stroke-linecap="round"/>' +
-        '<rect x="4.2" y="9.8" width="15.6" height="11.2" rx="3.8" fill="' + mc + '" fill-opacity="0.42" stroke="' + mc + '" stroke-width="1.35" stroke-opacity="0.84"/>' +
-        '<path d="M6.8 10.9H17.2" stroke="' + rim + '" stroke-width="1.15" stroke-linecap="round"/>' +
-        '<circle cx="12" cy="15.4" r="1.55" fill="' + fg + '"/>';
+        '<path d="M8.3 10.2V7.7C8.3 5.4 9.85 3.6 12 3.6C14.15 3.6 15.7 5.4 15.7 7.7V10.2" stroke="' + mc + '" stroke-width="1.95" stroke-opacity="0.96" stroke-linecap="round"/>' +
+        '<rect x="4.2" y="9.8" width="15.6" height="11.2" rx="3.8" fill="' + mc + '" fill-opacity="' + fo + '" stroke="' + mc + '" stroke-width="1.25" stroke-opacity="' + so + '"/>' +
+        '<path d="M6.8 10.9H17.2" stroke="' + rim + '" stroke-width="1.2" stroke-linecap="round"/>' +
+        '<circle cx="12" cy="15.4" r="1.6" fill="' + fg + '"/>';
     } else if (emblemKey === 'key') {
       body =
-        '<circle cx="8.5" cy="12" r="4.6" fill="' + mc + '" fill-opacity="0.42" stroke="' + mc + '" stroke-width="1.5" stroke-opacity="0.88"/>' +
+        '<circle cx="8.5" cy="12" r="4.7" fill="' + mc + '" fill-opacity="0.74" stroke="' + mc + '" stroke-width="1.5" stroke-opacity="0.96"/>' +
         '<circle cx="8.5" cy="12" r="1.5" fill="' + fg + '"/>' +
-        '<path d="M13.1 12H20.6M17.2 12V15.2M20 12V14.4" stroke="' + fg + '" stroke-width="1.8" stroke-linecap="round"/>';
+        '<path d="M13.1 12H20.6M17.2 12V15.2M20 12V14.4" stroke="' + mc + '" stroke-width="2" stroke-linecap="round"/>';
     } else if (emblemKey === '表格') {
       body =
-        '<rect x="2.8" y="3.8" width="18.4" height="16.4" rx="4.2" fill="' + mc + '" fill-opacity="0.4" stroke="' + mc + '" stroke-width="1.35" stroke-opacity="0.82"/>' +
-        '<path d="M5.8 4.8H18.2" stroke="' + rim + '" stroke-width="1.15" stroke-linecap="round"/>' +
-        '<path d="M3.5 9.8H20.5M9.6 9.8V19.6" stroke="' + fg + '" stroke-width="1.55" stroke-linecap="round" stroke-opacity="0.88"/>';
+        '<rect x="2.8" y="3.8" width="18.4" height="16.4" rx="4.2" fill="' + mc + '" fill-opacity="' + fo + '" stroke="' + mc + '" stroke-width="1.25" stroke-opacity="' + so + '"/>' +
+        '<path d="M5.8 4.9H18.2" stroke="' + rim + '" stroke-width="1.2" stroke-linecap="round"/>' +
+        '<path d="M3.5 9.8H20.5M9.6 9.8V19.6" stroke="' + fg + '" stroke-width="1.6" stroke-linecap="round" stroke-opacity="0.9"/>';
     } else if (emblemKey === '演示') {
       body =
-        '<rect x="2.8" y="3.8" width="18.4" height="12.8" rx="3.6" fill="' + mc + '" fill-opacity="0.4" stroke="' + mc + '" stroke-width="1.35" stroke-opacity="0.82"/>' +
-        '<path d="M5.8 4.8H18.2" stroke="' + rim + '" stroke-width="1.15" stroke-linecap="round"/>' +
+        '<rect x="2.8" y="3.8" width="18.4" height="12.8" rx="3.6" fill="' + mc + '" fill-opacity="' + fo + '" stroke="' + mc + '" stroke-width="1.25" stroke-opacity="' + so + '"/>' +
+        '<path d="M5.8 4.9H18.2" stroke="' + rim + '" stroke-width="1.2" stroke-linecap="round"/>' +
         '<path d="M10.2 8L14.8 10.2L10.2 12.4V8Z" fill="' + fg + '"/>' +
-        '<path d="M12 16.8V20M8.8 20H15.2" stroke="' + mc + '" stroke-width="1.7" stroke-opacity="0.86" stroke-linecap="round"/>';
+        '<path d="M12 16.8V20M8.8 20H15.2" stroke="' + mc + '" stroke-width="1.8" stroke-opacity="0.94" stroke-linecap="round"/>';
     } else if (emblemKey === 'PDF') {
       body =
-        '<path d="M6.4 2.8H13.5L19.2 8.5V17.6C19.2 19.6 17.7 21.2 15.6 21.2H6.4C4.4 21.2 3.2 19.6 3.2 17.6V6.4C3.2 4.4 4.4 2.8 6.4 2.8Z" fill="' + mc + '" fill-opacity="0.4" stroke="' + mc + '" stroke-width="1.35" stroke-opacity="0.82" stroke-linejoin="round"/>' +
-        '<path d="M6.2 3.8H12.8" stroke="' + rim + '" stroke-width="1.15" stroke-linecap="round"/>' +
-        '<path d="M8.3 15.4C10.3 11.2 12.1 10.2 14.8 14.9M8 14.6H15.2" stroke="' + fg + '" stroke-width="1.6" stroke-linecap="round"/>';
+        '<path d="M6.4 2.8H13.5L19.2 8.5V17.6C19.2 19.6 17.7 21.2 15.6 21.2H6.4C4.4 21.2 3.2 19.6 3.2 17.6V6.4C3.2 4.4 4.4 2.8 6.4 2.8Z" fill="' + mc + '" fill-opacity="' + fo + '" stroke="' + mc + '" stroke-width="1.25" stroke-opacity="' + so + '" stroke-linejoin="round"/>' +
+        '<path d="M6.2 3.9H12.8" stroke="' + rim + '" stroke-width="1.2" stroke-linecap="round"/>' +
+        '<path d="M8.3 15.4C10.3 11.2 12.1 10.2 14.8 14.9M8 14.6H15.2" stroke="' + fg + '" stroke-width="1.65" stroke-linecap="round"/>';
     } else if (emblemKey === '压缩包') {
       body =
-        '<rect x="3.8" y="3" width="16.4" height="18" rx="4.2" fill="' + mc + '" fill-opacity="0.4" stroke="' + mc + '" stroke-width="1.35" stroke-opacity="0.82"/>' +
-        '<path d="M6.5 4H17.5" stroke="' + rim + '" stroke-width="1.15" stroke-linecap="round"/>' +
-        '<path d="M12 4.4V13.8M10.4 7H12M12 9.4H13.6M10.4 11.8H12" stroke="' + fg + '" stroke-width="1.55" stroke-linecap="round"/>' +
+        '<rect x="3.8" y="3" width="16.4" height="18" rx="4.2" fill="' + mc + '" fill-opacity="' + fo + '" stroke="' + mc + '" stroke-width="1.25" stroke-opacity="' + so + '"/>' +
+        '<path d="M6.5 4.1H17.5" stroke="' + rim + '" stroke-width="1.2" stroke-linecap="round"/>' +
+        '<path d="M12 4.4V13.8M10.4 7H12M12 9.4H13.6M10.4 11.8H12" stroke="' + fg + '" stroke-width="1.6" stroke-linecap="round"/>' +
         '<rect x="10" y="14.2" width="4" height="3.2" rx="1" fill="' + fg + '"/>';
     } else if (emblemKey === '代码') {
       body =
-        '<rect x="2.6" y="3.8" width="18.8" height="16.4" rx="4.4" fill="' + mc + '" fill-opacity="0.4" stroke="' + mc + '" stroke-width="1.35" stroke-opacity="0.82"/>' +
-        '<path d="M5.8 4.8H18.2" stroke="' + rim + '" stroke-width="1.15" stroke-linecap="round"/>' +
-        '<path d="M9.6 9.2L6.8 12L9.6 14.8M14.4 9.2L17.2 12L14.4 14.8" stroke="' + fg + '" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>';
+        '<rect x="2.6" y="3.8" width="18.8" height="16.4" rx="4.4" fill="' + mc + '" fill-opacity="' + fo + '" stroke="' + mc + '" stroke-width="1.25" stroke-opacity="' + so + '"/>' +
+        '<path d="M5.8 4.9H18.2" stroke="' + rim + '" stroke-width="1.2" stroke-linecap="round"/>' +
+        '<path d="M9.6 9.2L6.8 12L9.6 14.8M14.4 9.2L17.2 12L14.4 14.8" stroke="' + fg + '" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>';
     } else if (emblemKey === '字体') {
       body =
-        '<rect x="2.8" y="3.4" width="18.4" height="17.2" rx="4.6" fill="' + mc + '" fill-opacity="0.4" stroke="' + mc + '" stroke-width="1.35" stroke-opacity="0.82"/>' +
-        '<path d="M5.8 4.4H18.2" stroke="' + rim + '" stroke-width="1.15" stroke-linecap="round"/>' +
-        '<path d="M8.3 16.4L12 7.6L15.7 16.4M9.6 13.8H14.4" stroke="' + fg + '" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>';
+        '<rect x="2.8" y="3.4" width="18.4" height="17.2" rx="4.6" fill="' + mc + '" fill-opacity="' + fo + '" stroke="' + mc + '" stroke-width="1.25" stroke-opacity="' + so + '"/>' +
+        '<path d="M5.8 4.5H18.2" stroke="' + rim + '" stroke-width="1.2" stroke-linecap="round"/>' +
+        '<path d="M8.3 16.4L12 7.6L15.7 16.4M9.6 13.8H14.4" stroke="' + fg + '" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>';
     } else if (emblemKey === '测试计划') {
       body =
-        '<rect x="3.2" y="4.6" width="17.6" height="16.2" rx="4.4" fill="' + mc + '" fill-opacity="0.4" stroke="' + mc + '" stroke-width="1.35" stroke-opacity="0.82"/>' +
-        '<path d="M8.2 3V5.8M15.8 3V5.8" stroke="' + mc + '" stroke-width="1.75" stroke-opacity="0.9" stroke-linecap="round"/>' +
-        '<path d="M6.2 5.6H17.8" stroke="' + rim + '" stroke-width="1.15" stroke-linecap="round"/>' +
-        '<path d="M7.9 11.4H16.1M7.9 15.2H12.9" stroke="' + fg + '" stroke-width="1.7" stroke-linecap="round"/>';
+        '<rect x="3.2" y="4.6" width="17.6" height="16.2" rx="4.4" fill="' + mc + '" fill-opacity="' + fo + '" stroke="' + mc + '" stroke-width="1.25" stroke-opacity="' + so + '"/>' +
+        '<path d="M8.2 3V5.8M15.8 3V5.8" stroke="' + mc + '" stroke-width="1.85" stroke-opacity="0.96" stroke-linecap="round"/>' +
+        '<path d="M6.2 5.7H17.8" stroke="' + rim + '" stroke-width="1.2" stroke-linecap="round"/>' +
+        '<path d="M7.9 11.4H16.1M7.9 15.2H12.9" stroke="' + fg + '" stroke-width="1.75" stroke-linecap="round"/>';
     } else if (emblemKey === '测试点') {
       body =
-        '<circle cx="12" cy="12" r="8.6" fill="' + mc + '" fill-opacity="0.4" stroke="' + mc + '" stroke-width="1.35" stroke-opacity="0.82"/>' +
-        '<circle cx="12" cy="12" r="3.6" stroke="' + fg + '" stroke-width="1.6"/>' +
-        '<circle cx="12" cy="12" r="1.35" fill="' + fg + '"/>';
+        '<circle cx="12" cy="12" r="8.6" fill="' + mc + '" fill-opacity="' + fo + '" stroke="' + mc + '" stroke-width="1.25" stroke-opacity="' + so + '"/>' +
+        '<circle cx="12" cy="12" r="3.6" stroke="' + fg + '" stroke-width="1.65"/>' +
+        '<circle cx="12" cy="12" r="1.4" fill="' + fg + '"/>';
     } else if (emblemKey === '测试用例') {
       body =
-        '<rect x="3.2" y="3.2" width="17.6" height="17.6" rx="4.8" fill="' + mc + '" fill-opacity="0.4" stroke="' + mc + '" stroke-width="1.35" stroke-opacity="0.82"/>' +
-        '<path d="M6.4 4.2H17.6" stroke="' + rim + '" stroke-width="1.15" stroke-linecap="round"/>' +
-        '<path d="M8.2 12.2L10.8 14.8L16 9.4" stroke="' + fg + '" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>';
+        '<rect x="3.2" y="3.2" width="17.6" height="17.6" rx="4.8" fill="' + mc + '" fill-opacity="' + fo + '" stroke="' + mc + '" stroke-width="1.25" stroke-opacity="' + so + '"/>' +
+        '<path d="M6.4 4.3H17.6" stroke="' + rim + '" stroke-width="1.2" stroke-linecap="round"/>' +
+        '<path d="M8.2 12.2L10.8 14.8L16 9.4" stroke="' + fg + '" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"/>';
     } else if (emblemKey === '测试报告') {
       body =
-        '<rect x="3.2" y="3.2" width="17.6" height="17.6" rx="4.6" fill="' + mc + '" fill-opacity="0.4" stroke="' + mc + '" stroke-width="1.35" stroke-opacity="0.82"/>' +
-        '<path d="M6.4 4.2H17.6" stroke="' + rim + '" stroke-width="1.15" stroke-linecap="round"/>' +
-        '<path d="M8.4 16V13.2M12 16V9.7M15.6 16V7.9" stroke="' + fg + '" stroke-width="1.9" stroke-linecap="round"/>';
+        '<rect x="3.2" y="3.2" width="17.6" height="17.6" rx="4.6" fill="' + mc + '" fill-opacity="' + fo + '" stroke="' + mc + '" stroke-width="1.25" stroke-opacity="' + so + '"/>' +
+        '<path d="M6.4 4.3H17.6" stroke="' + rim + '" stroke-width="1.2" stroke-linecap="round"/>' +
+        '<path d="M8.4 16V13.2M12 16V9.7M15.6 16V7.9" stroke="' + fg + '" stroke-width="1.95" stroke-linecap="round"/>';
     } else if (emblemKey === 'female') {
       body =
-        '<circle cx="12" cy="9.2" r="5" fill="' + mc + '" fill-opacity="0.42" stroke="' + mc + '" stroke-width="1.5" stroke-opacity="0.86"/>' +
-        '<path d="M12 14.4V20.4M9.2 17.8H14.8" stroke="' + fg + '" stroke-width="1.8" stroke-linecap="round"/>';
+        '<circle cx="12" cy="9.2" r="5" fill="' + mc + '" fill-opacity="0.72" stroke="' + mc + '" stroke-width="1.5" stroke-opacity="0.96"/>' +
+        '<path d="M12 14.4V20.4M9.2 17.8H14.8" stroke="' + mc + '" stroke-width="1.95" stroke-linecap="round"/>';
     } else if (emblemKey === 'male') {
       body =
-        '<circle cx="9.8" cy="14.2" r="5" fill="' + mc + '" fill-opacity="0.42" stroke="' + mc + '" stroke-width="1.5" stroke-opacity="0.86"/>' +
-        '<path d="M13.6 10.4L19 5M14.6 5H19V9.4" stroke="' + fg + '" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>';
+        '<circle cx="9.8" cy="14.2" r="5" fill="' + mc + '" fill-opacity="0.72" stroke="' + mc + '" stroke-width="1.5" stroke-opacity="0.96"/>' +
+        '<path d="M13.6 10.4L19 5M14.6 5H19V9.4" stroke="' + mc + '" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"/>';
     } else {
       body =
-        '<path d="M3 7.2A2.6 2.6 0 015.6 4.6h3.4c.74 0 1.44.34 1.9.92l.9 1.08h6.6A2.6 2.6 0 0121 9.2v8a2.8 2.8 0 01-2.8 2.8H5.8A2.8 2.8 0 013 17.2V7.2z" fill="' + mc + '" fill-opacity="0.38" stroke="' + mc + '" stroke-width="1.35" stroke-opacity="0.8" stroke-linejoin="round"/>' +
-        '<path d="M3.2 10.6h5.8c.9 0 1.55-.95 2.45-.95h9.35v7.55a2.6 2.6 0 01-2.6 2.6H5.8a2.6 2.6 0 01-2.6-2.6v-6.6z" fill="' + mc + '" fill-opacity="0.28"/>' +
-        '<path d="M3.8 10.6h5.1c.85 0 1.5-.9 2.35-.9h8.95" stroke="' + rim + '" stroke-width="1.2" stroke-linecap="round"/>';
+        '<path d="M3 7.2A2.6 2.6 0 015.6 4.6h3.4c.74 0 1.44.34 1.9.92l.9 1.08h6.6A2.6 2.6 0 0121 9.2v8a2.8 2.8 0 01-2.8 2.8H5.8A2.8 2.8 0 013 17.2V7.2z" fill="' + mc + '" fill-opacity="' + fo + '" stroke="' + mc + '" stroke-width="1.25" stroke-opacity="' + so + '" stroke-linejoin="round"/>' +
+        '<path d="M3.2 10.6h5.8c.9 0 1.55-.95 2.45-.95h9.35v7.55a2.6 2.6 0 01-2.6 2.6H5.8a2.6 2.6 0 01-2.6-2.6v-6.6z" fill="#ffffff" fill-opacity="0.18"/>' +
+        '<path d="M3.8 10.6h5.1c.85 0 1.5-.9 2.35-.9h8.95" stroke="' + rim + '" stroke-width="1.25" stroke-linecap="round"/>';
     }
     return '<svg class="sb-matte-icon sb-glass-icon" width="' + s + '" height="' + s + '" viewBox="0 0 24 24" fill="none">' + body + '</svg>';
   }
