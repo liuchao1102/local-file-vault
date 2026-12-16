@@ -8,6 +8,14 @@
 
   var CATEGORIES = [
     {
+      name: '应用程序', color: '#6366f1', rgb: '99, 102, 241', style: 'indigo', tag: 'APP', sub: 'macOS 应用程序',
+      glow: 'rgba(99, 102, 241, 0.28)',
+      back: 'linear-gradient(155deg, #3730a3 0%, #1e1b4b 100%)',
+      tab: 'linear-gradient(180deg, #4f46e5 0%, #3730a3 100%)',
+      front: 'linear-gradient(158deg, rgba(165,180,252,0.4) 0%, rgba(99,102,241,0.32) 52%, rgba(30,27,75,0.56) 100%)',
+      cardA: 'linear-gradient(180deg, #eef2ff, #c7d2fe)', cardB: 'linear-gradient(180deg, #bae6fd, #60a5fa)'
+    },
+    {
       name: '文档', color: '#818cf8', rgb: '129, 140, 248', style: 'glass', tag: 'DOC', sub: '文档与笔记',
       glow: 'rgba(129, 140, 248, 0.26)',
       back: 'linear-gradient(155deg, #4b6164 0%, #232f32 100%)',
@@ -170,7 +178,12 @@
     ttf: 1, otf: 1, woff: 1, woff2: 1
   };
 
+  function isAppItem(item) {
+    return !!(item && (item.isApp || item.kind === 'app' || (item.ext || '').toLowerCase() === 'app'));
+  }
+
   function supportsRealThumb(item) {
+    if (isAppItem(item)) return true;
     var ext = (item.ext || '').toLowerCase();
     return !!(IMAGE_EXTS[ext] || VIDEO_EXTS[ext] || AUDIO_EXTS[ext] || DOC_THUMB_EXTS[ext] || item.editable);
   }
@@ -473,6 +486,9 @@
     btnClosePreview: document.getElementById('btn-close-preview'),
     // 桌面导入弹窗
     desktopModal: document.getElementById('desktop-modal'),
+    desktopModalTitle: document.getElementById('desktop-modal-title'),
+    desktopModalSub: document.getElementById('desktop-modal-sub'),
+    desktopModeTabs: document.getElementById('desktop-mode-tabs'),
     desktopFilterInput: document.getElementById('desktop-filter-input'),
     btnDesktopSelectAll: document.getElementById('btn-desktop-select-all'),
     btnDesktopRefresh: document.getElementById('btn-desktop-refresh'),
@@ -707,6 +723,14 @@
         '<path d="M7.2 18.8l3.2-3.2 2.1 1.8 1.9-2.2 2.5 3.6" stroke="' + st + '" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/>'
       );
     }
+    if (name === '应用程序') {
+      return (
+        '<rect x="7.4" y="11.4" width="3.8" height="3.8" rx="1.1" fill="' + fl + '"/>' +
+        '<rect x="12.8" y="11.4" width="3.8" height="3.8" rx="1.1" fill="' + fl + '" opacity="0.82"/>' +
+        '<rect x="7.4" y="16.2" width="3.8" height="3.8" rx="1.1" fill="' + fl + '" opacity="0.82"/>' +
+        '<rect x="12.8" y="16.2" width="3.8" height="3.8" rx="1.1" fill="' + fl + '"/>'
+      );
+    }
     if (name === '视频') {
       return (
         '<path d="M10.2 12.4l5.2 3.1-5.2 3.1v-6.2z" fill="' + fl + '"/>'
@@ -768,6 +792,7 @@
   function muteSidebarColor(emblemKey, fallbackHex, depth) {
     // 透亮低饱和磨砂玻璃粉彩色系（明度柔和通透，不发暗、不刺眼）
     var MUTED_MAP = {
+      '应用程序': '#9ea8ee',
       '视频': '#e091a0',
       '图片': '#b2a4e6',
       '文档': '#84cca9',
@@ -811,7 +836,15 @@
     var rim = 'rgba(255,255,255,0.62)';
     var fg = 'var(--sb-glass-glyph, rgba(255, 255, 255, 0.94))';
     var body = '';
-    if (emblemKey === '视频') {
+    if (emblemKey === '应用程序') {
+      body =
+        '<rect x="2.8" y="3.2" width="18.4" height="17.6" rx="4.8" fill="' + mc + '" fill-opacity="0.4" stroke="' + mc + '" stroke-width="1.35" stroke-opacity="0.82"/>' +
+        '<path d="M6.2 4.2H17.8" stroke="' + rim + '" stroke-width="1.15" stroke-linecap="round"/>' +
+        '<rect x="7.1" y="7.5" width="3.9" height="3.9" rx="1.1" fill="' + fg + '"/>' +
+        '<rect x="13" y="7.5" width="3.9" height="3.9" rx="1.1" fill="' + fg + '" opacity="0.8"/>' +
+        '<rect x="7.1" y="13.2" width="3.9" height="3.9" rx="1.1" fill="' + fg + '" opacity="0.8"/>' +
+        '<rect x="13" y="13.2" width="3.9" height="3.9" rx="1.1" fill="' + fg + '"/>';
+    } else if (emblemKey === '视频') {
       body =
         '<rect x="2.4" y="4.2" width="19.2" height="15.6" rx="4.6" fill="' + mc + '" fill-opacity="0.4" stroke="' + mc + '" stroke-width="1.35" stroke-opacity="0.82"/>' +
         '<path d="M5.6 5.2H18.4" stroke="' + rim + '" stroke-width="1.15" stroke-linecap="round"/>' +
@@ -1255,7 +1288,8 @@
     rar:      { color: '#14b8a6', sub: 'RAR 压缩归档', emblemKey: '压缩包' },
     '7z':     { color: '#14b8a6', sub: '7Z 压缩归档', emblemKey: '压缩包' },
     tar:      { color: '#2dd4bf', sub: 'TAR 归档包', emblemKey: '压缩包' },
-    gz:       { color: '#2dd4bf', sub: 'GZ 压缩归档', emblemKey: '压缩包' }
+    gz:       { color: '#2dd4bf', sub: 'GZ 压缩归档', emblemKey: '压缩包' },
+    app:      { color: '#6366f1', sub: 'macOS 应用程序', emblemKey: '应用程序' }
   };
 
   function getFileExtKey(item) {
@@ -2498,10 +2532,11 @@
         '<div class="art-pocket-front"></div>' +
       '</div>';
 
+    var isApp = isAppItem(item);
     var frameInner = hasThumb
-      ? '<img class="ring-card-thumb' + cropCls + '" loading="lazy" src="' + thumbUrl + '" alt="" data-fallback-cat="' + escapeHtml(item.category) + '" data-fallback-ext="' + escapeHtml(extUpper) + '" />' +
-        '<span class="ring-ext-pill">' + escapeHtml(extUpper) + '</span>' +
-        (isVid ? '<span class="card-3d-play-badge">▶</span>' : zoomBadge)
+      ? '<img class="ring-card-thumb' + (isApp ? ' thumb-app' : cropCls) + '" loading="lazy" src="' + thumbUrl + '" alt="" data-fallback-cat="' + escapeHtml(item.category) + '" data-fallback-ext="' + escapeHtml(extUpper) + '" />' +
+        '<span class="ring-ext-pill">' + escapeHtml(isApp ? 'APP' : extUpper) + '</span>' +
+        (isApp ? '<span class="app-launch-badge">▶ 点击启动</span>' : (isVid ? '<span class="card-3d-play-badge">▶</span>' : zoomBadge))
       : fallbackPocket +
         '<span class="ring-ext-pill">' + escapeHtml(extUpper) + '</span>' +
         zoomBadge;
@@ -2513,9 +2548,10 @@
 
     var shortName = middleEllipsis(item.name, 22);
     var titleHtml = kw ? highlightText(shortName, kw) : escapeHtml(shortName);
-    var metaLine =
-      formatSize(item.size) + ' · ' + formatRelativeTime(item.updatedAt || item.createdAt) +
-      (verCount > 1 ? (' · v' + verCount) : (item.from === 'desktop' ? ' · 桌面' : ''));
+    var metaLine = isApp
+      ? ('应用程序' + (item.appVersion ? (' · v' + item.appVersion) : '') + ' · 点击启动')
+      : (formatSize(item.size) + ' · ' + formatRelativeTime(item.updatedAt || item.createdAt) +
+        (verCount > 1 ? (' · v' + verCount) : (item.from === 'desktop' ? ' · 桌面' : '')));
     var rightChip = item.starred
       ? '<span class="art-row-chip accent" title="已收藏">★</span>'
       : (verCount > 1
@@ -2523,9 +2559,9 @@
         : '<span class="art-row-chip">' + arrowSvg + '</span>');
 
     return (
-      '<div class="art-card is-media">' +
+      '<div class="art-card is-media' + (isApp ? ' is-app-card' : '') + '">' +
         bgLayers +
-        '<div class="art-media-frame' + (isImg || isVid ? ' is-photo' : '') + '">' +
+        '<div class="art-media-frame' + (isApp ? ' is-app' : (isImg || isVid ? ' is-photo' : '')) + '">' +
           frameInner +
         '</div>' +
         '<div class="art-media-footer">' +
@@ -2583,14 +2619,17 @@
     ringLastDockId = item.id;
     state.ringFocusId = item.id;
 
+    var isAppDock = isAppItem(item);
+    var dockSubText = isAppDock
+      ? ('macOS 应用程序' + (item.appVersion ? (' · v' + item.appVersion) : '') + ' · 点击启动')
+      : (formatSize(item.size) + ' · ' + formatTime(item.updatedAt || item.createdAt) + ((item.versions || 1) > 1 ? (' · v' + item.versions) : ''));
+
     if (changed && els.ringFocusMeta) {
       els.ringFocusMeta.classList.add('is-swapping');
       requestAnimationFrame(function () {
         els.ringFocusTitle.textContent = middleEllipsis(item.name, 34);
         els.ringFocusTitle.title = item.name;
-        var verStr = (item.versions || 1) > 1 ? (' · v' + item.versions) : '';
-        els.ringFocusSub.textContent =
-          formatSize(item.size) + ' · ' + formatTime(item.updatedAt || item.createdAt) + verStr;
+        els.ringFocusSub.textContent = dockSubText;
         requestAnimationFrame(function () {
           if (els.ringFocusMeta) els.ringFocusMeta.classList.remove('is-swapping');
         });
@@ -2598,11 +2637,16 @@
     } else {
       els.ringFocusTitle.textContent = middleEllipsis(item.name, 34);
       els.ringFocusTitle.title = item.name;
-      var verStr2 = (item.versions || 1) > 1 ? (' · v' + item.versions) : '';
-      els.ringFocusSub.textContent =
-        formatSize(item.size) + ' · ' + formatTime(item.updatedAt || item.createdAt) + verStr2;
+      els.ringFocusSub.textContent = dockSubText;
     }
 
+    if (els.btnRingOpen) {
+      var openSpan = els.btnRingOpen.querySelector('span');
+      if (openSpan) openSpan.textContent = isAppDock ? '启动应用' : '打开预览';
+    }
+    if (els.btnRingSync) {
+      els.btnRingSync.classList.toggle('hidden', isAppDock);
+    }
     if (els.btnRingStar) els.btnRingStar.classList.toggle('is-starred', !!item.starred);
     if (els.ringStarText) els.ringStarText.textContent = item.starred ? '已收藏' : '收藏';
     els.ringCounter.textContent = (activeIdx + 1) + ' / ' + total;
@@ -3580,6 +3624,7 @@
         var starChar = item.starred ? '★' : '☆';
         var verHtml = (item.versions || 1) > 1 ? '<span class="badge version-badge">v' + item.versions + '</span>' : '';
 
+        var isAppTile = isAppItem(item);
         var footerActions = isTrashView
           ? '<div style="display:flex;gap:4px">' +
               '<button class="row-action-btn success" data-row-action="restore" data-id="' + escapeHtml(item.id) + '" type="button">恢复</button>' +
@@ -3587,7 +3632,9 @@
             '</div>'
           : '<div style="display:flex;align-items:center;gap:4px">' +
               verHtml +
-              '<button class="row-action-btn" data-row-action="sync" data-id="' + escapeHtml(item.id) + '" type="button">同步</button>' +
+              (isAppTile
+                ? '<button class="row-action-btn" data-row-action="open" data-id="' + escapeHtml(item.id) + '" type="button">启动</button>'
+                : '<button class="row-action-btn" data-row-action="sync" data-id="' + escapeHtml(item.id) + '" type="button">同步</button>') +
               '<button class="row-action-btn danger" data-row-action="trash" data-id="' + escapeHtml(item.id) + '" type="button">删除</button>' +
             '</div>';
 
@@ -3601,7 +3648,7 @@
               buildObsidianArtifactCardHtml(item, idx, kw) +
             '</div>' +
             '<div class="card-3d-footer">' +
-              '<span style="font-size:11px;color:#787c8a">' + (item.from === 'desktop' ? '桌面副本' : '本地导入') + '</span>' +
+              '<span style="font-size:11px;color:#787c8a">' + (isAppTile ? 'macOS 应用' : (item.from === 'desktop' ? '桌面副本' : '本地导入')) + '</span>' +
               footerActions +
             '</div>' +
           '</div>'
@@ -3803,16 +3850,63 @@
     });
   }
 
-  // ==================== 文件导入（钴蓝玻璃上传动效 + 真实字节进度 + 完整保留多级文件夹嵌套结构） ====================
+  // ==================== 文件导入（支持文件 / 嵌套文件夹 / macOS .app 应用程序拖入） ====================
   function uploadFileList(entriesOrFiles, explicitBaseFolderId) {
     if (!entriesOrFiles || entriesOrFiles.length === 0) return;
-    var entries = entriesOrFiles.map(function (x) {
-      if (x && x.file) return x;
-      return { file: x, relDir: '' };
-    });
     var baseFolderId = explicitBaseFolderId !== undefined
       ? explicitBaseFolderId
       : (state.folderPage && state.folderPage.kind === 'custom' ? state.folderPage.id : '');
+
+    var droppedAppNames = [];
+    var entries = [];
+    entriesOrFiles.forEach(function (x) {
+      if (x && x.isAppDrop && x.appName) {
+        droppedAppNames.push(x.appName);
+      } else if (x && x.file) {
+        if (x.file.name && /\.app$/i.test(x.file.name)) droppedAppNames.push(x.file.name);
+        else entries.push(x);
+      } else if (x) {
+        if (x.name && /\.app$/i.test(x.name)) droppedAppNames.push(x.name);
+        else entries.push({ file: x, relDir: '' });
+      }
+    });
+
+    if (droppedAppNames.length > 0 && entries.length === 0) {
+      apiJson('/api/import-apps', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ appNames: droppedAppNames, folderId: baseFolderId || null })
+      }).then(function (data) {
+        var imp = (data.imported || []).length;
+        var skip = (data.skipped || []).length;
+        var errs = (data.errors || []).length;
+        if (imp > 0) {
+          var names = data.imported.map(function (a) { return '「' + a.name + '」'; }).slice(0, 3).join('、');
+          toast('已导入应用程序 ' + names + '，点击即可直接启动', 'success');
+        } else if (skip > 0) {
+          toast('该应用程序已在库中（已跳过重复）', 'info');
+        } else if (errs > 0) {
+          toast('导入应用失败：' + (data.errors[0].error || '未找到该应用'), 'error');
+        }
+        return loadData();
+      }).catch(function (err) {
+        toast('导入应用失败：' + err.message, 'error');
+      });
+      return;
+    }
+
+    if (droppedAppNames.length > 0) {
+      apiJson('/api/import-apps', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ appNames: droppedAppNames, folderId: baseFolderId || null })
+      }).then(function (data) {
+        var imp = (data.imported || []).length;
+        if (imp > 0) toast('同时已导入 ' + imp + ' 个应用程序，点击即可启动', 'success');
+      }).catch(function () {});
+    }
+
+    if (entries.length === 0) return;
 
     var total = entries.length;
     var totalBytes = 0;
@@ -3962,6 +4056,10 @@
         }, function () { resolve([]); });
       } else if (entry.isDirectory) {
         if (entry.name.indexOf('.') === 0) return resolve([]);
+        // macOS .app 应用程序包：禁止递归内部 Contents/，直接作为应用程序快捷方式导入
+        if (/\.app$/i.test(entry.name)) {
+          return resolve([{ isAppDrop: true, appName: entry.name }]);
+        }
         var nextDir = prefix ? (prefix + '/' + entry.name) : entry.name;
         var reader = entry.createReader();
         readAllDirectoryEntries(reader).then(function (children) {
@@ -4197,16 +4295,54 @@
     });
   }
 
-  // ==================== 从桌面导入弹窗 ====================
-  function openDesktopModal() {
+  // ==================== 从桌面 / 本机应用程序导入弹窗 ====================
+  state.desktopModalTab = 'desktop';
+  state.macApps = [];
+  state.macAppsSelected = {};
+
+  function setDesktopModalTab(tab) {
+    state.desktopModalTab = tab === 'apps' ? 'apps' : 'desktop';
+    if (els.desktopModeTabs) {
+      els.desktopModeTabs.querySelectorAll('[data-desktop-tab]').forEach(function (btn) {
+        btn.classList.toggle('active', btn.getAttribute('data-desktop-tab') === state.desktopModalTab);
+      });
+    }
+    if (els.desktopModalTitle) {
+      els.desktopModalTitle.textContent = state.desktopModalTab === 'apps'
+        ? '导入本机应用程序（点击启动 & 收藏）'
+        : '从桌面导入（文件只读复制 · 应用轻量关联）';
+    }
+    if (els.desktopModalSub) {
+      els.desktopModalSub.textContent = state.desktopModalTab === 'apps'
+        ? '扫描桌面、/Applications 与系统应用，仅创建快捷启动项并自动提取真实图标，不占用磁盘空间。'
+        : '支持桌面文件与 macOS 应用程序（.app 仅建立轻量启动快捷方式，绝不复制或改动原应用）。';
+    }
+    if (els.desktopFilterInput) {
+      els.desktopFilterInput.placeholder = state.desktopModalTab === 'apps'
+        ? '搜索本机应用名（如 微信、Chrome、钉钉、Cursor…）'
+        : '按文件名、应用名或路径过滤桌面项…';
+    }
+    if (state.desktopModalTab === 'apps') {
+      if (state.macApps.length === 0) fetchMacAppsList();
+      else renderDesktopList();
+    } else {
+      renderDesktopList();
+    }
+  }
+
+  function openDesktopModal(initialTab) {
     els.desktopModal.classList.remove('hidden');
     syncModalBodyState();
     state.desktopSelected = {};
+    state.macAppsSelected = {};
     state.desktopFilter = '';
     els.desktopFilterInput.value = '';
-    els.desktopList.innerHTML = '<div class="loading-state-inline"><span class="spinner-sm"></span><span>正在只读扫描 ~/Desktop …</span></div>';
-    updateDesktopFooter();
-    fetchDesktopList();
+    setDesktopModalTab(initialTab || 'desktop');
+    if (state.desktopModalTab === 'apps') {
+      fetchMacAppsList();
+    } else {
+      fetchDesktopList();
+    }
   }
 
   function closeDesktopModal() {
@@ -4215,24 +4351,65 @@
   }
 
   function fetchDesktopList() {
-    els.desktopList.innerHTML = '<div class="loading-state-inline"><span class="spinner-sm"></span><span>正在读取 ~/Desktop 文件列表…</span></div>';
+    els.desktopList.innerHTML = '<div class="loading-state-inline"><span class="spinner-sm"></span><span>正在读取 ~/Desktop 文件与应用…</span></div>';
     apiJson('/api/desktop').then(function (data) {
       state.desktopFiles = data.files || [];
-      renderDesktopList();
+      if (state.desktopModalTab === 'desktop') renderDesktopList();
     }).catch(function (err) {
       els.desktopList.innerHTML = '<div class="confirm-message">读取桌面失败：' + escapeHtml(err.message) + '</div>';
     });
   }
 
+  function fetchMacAppsList() {
+    els.desktopList.innerHTML = '<div class="loading-state-inline"><span class="spinner-sm"></span><span>正在扫描本机 macOS 应用程序…</span></div>';
+    apiJson('/api/apps').then(function (data) {
+      state.macApps = data.apps || [];
+      if (state.desktopModalTab === 'apps') renderDesktopList();
+    }).catch(function (err) {
+      els.desktopList.innerHTML = '<div class="confirm-message">扫描本机应用失败：' + escapeHtml(err.message) + '</div>';
+    });
+  }
+
   function renderDesktopList() {
     var kw = state.desktopFilter.trim().toLowerCase();
+
+    if (state.desktopModalTab === 'apps') {
+      var apps = state.macApps.filter(function (a) {
+        if (!kw) return true;
+        return a.name.toLowerCase().indexOf(kw) !== -1 || a.sourceLabel.toLowerCase().indexOf(kw) !== -1 || a.appPath.toLowerCase().indexOf(kw) !== -1;
+      });
+      if (apps.length === 0) {
+        els.desktopList.innerHTML = '<div class="confirm-message">未找到匹配的本机应用程序</div>';
+        updateDesktopFooter();
+        return;
+      }
+      els.desktopList.innerHTML = apps.map(function (a) {
+        var checked = state.macAppsSelected[a.appPath] ? ' checked' : '';
+        var disabled = a.imported ? ' disabled' : '';
+        var cls = a.imported ? 'desktop-row imported' : 'desktop-row';
+        return (
+          '<label class="' + cls + '">' +
+            '<input type="checkbox" data-app-path="' + escapeHtml(a.appPath) + '"' + checked + disabled + ' />' +
+            '<div class="desktop-row-info">' +
+              '<div class="desktop-row-name">' + escapeHtml(a.name) + '</div>' +
+              '<div class="desktop-row-meta">' + escapeHtml(a.sourceLabel) + ' · ' + escapeHtml(a.appPath) + '</div>' +
+            '</div>' +
+            '<span class="desktop-app-pill">应用</span>' +
+            (a.imported ? '<span class="imported-tag">已导入</span>' : '') +
+          '</label>'
+        );
+      }).join('');
+      updateDesktopFooter();
+      return;
+    }
+
     var rows = state.desktopFiles.filter(function (f) {
       if (!kw) return true;
       return f.rel.toLowerCase().indexOf(kw) !== -1 || f.category.toLowerCase().indexOf(kw) !== -1;
     });
 
     if (rows.length === 0) {
-      els.desktopList.innerHTML = '<div class="confirm-message">未找到匹配的桌面文件</div>';
+      els.desktopList.innerHTML = '<div class="confirm-message">未找到匹配的桌面文件或应用</div>';
       updateDesktopFooter();
       return;
     }
@@ -4241,13 +4418,18 @@
       var checked = state.desktopSelected[f.rel] ? ' checked' : '';
       var disabled = f.imported ? ' disabled' : '';
       var cls = f.imported ? 'desktop-row imported' : 'desktop-row';
+      var isApp = f.kind === 'app' || f.ext === 'app';
+      var meta = isApp
+        ? ('应用程序 · 轻量关联（不复制体积）')
+        : (escapeHtml(f.category) + ' · ' + formatSize(f.size) + ' · ' + formatTime(f.mtime));
       return (
         '<label class="' + cls + '">' +
           '<input type="checkbox" data-rel="' + escapeHtml(f.rel) + '"' + checked + disabled + ' />' +
           '<div class="desktop-row-info">' +
             '<div class="desktop-row-name">' + escapeHtml(f.rel) + '</div>' +
-            '<div class="desktop-row-meta">' + escapeHtml(f.category) + ' · ' + formatSize(f.size) + ' · ' + formatTime(f.mtime) + '</div>' +
+            '<div class="desktop-row-meta">' + meta + '</div>' +
           '</div>' +
+          (isApp ? '<span class="desktop-app-pill">应用</span>' : '') +
           (f.imported ? '<span class="imported-tag">已导入</span>' : '') +
         '</label>'
       );
@@ -4256,29 +4438,70 @@
   }
 
   function updateDesktopFooter() {
+    if (state.desktopModalTab === 'apps') {
+      var paths = Object.keys(state.macAppsSelected).filter(function (k) { return state.macAppsSelected[k]; });
+      els.desktopSelectedInfo.textContent = '已勾选 ' + paths.length + ' 个应用程序';
+      els.btnConfirmDesktop.textContent = '导入选中应用';
+      els.btnConfirmDesktop.disabled = paths.length === 0;
+      return;
+    }
     var rels = Object.keys(state.desktopSelected).filter(function (k) { return state.desktopSelected[k]; });
-    els.desktopSelectedInfo.textContent = '已勾选 ' + rels.length + ' 个文件';
+    els.desktopSelectedInfo.textContent = '已勾选 ' + rels.length + ' 项';
+    els.btnConfirmDesktop.textContent = '导入选中项';
     els.btnConfirmDesktop.disabled = rels.length === 0;
   }
 
   function confirmDesktopImport() {
+    if (state.desktopModalTab === 'apps') {
+      var appPaths = Object.keys(state.macAppsSelected).filter(function (k) { return state.macAppsSelected[k]; });
+      if (appPaths.length === 0) return;
+      els.btnConfirmDesktop.disabled = true;
+      els.btnConfirmDesktop.textContent = '正在导入应用…';
+      apiJson('/api/import-apps', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          appPaths: appPaths,
+          folderId: (state.folderPage && state.folderPage.kind === 'custom') ? state.folderPage.id : null
+        })
+      }).then(function (data) {
+        var imp = (data.imported || []).length;
+        var skip = (data.skipped || []).length;
+        var errs = (data.errors || []).length;
+        var msg = '应用导入完成：成功 ' + imp + ' 个（点击即可启动）';
+        if (skip > 0) msg += '，跳过重复 ' + skip + ' 个';
+        if (errs > 0) msg += '，失败 ' + errs + ' 个';
+        toast(msg, errs > 0 ? 'error' : 'success');
+        closeDesktopModal();
+        return loadData();
+      }).catch(function (err) {
+        toast('导入应用失败：' + err.message, 'error');
+      }).finally(function () {
+        updateDesktopFooter();
+      });
+      return;
+    }
+
     var rels = Object.keys(state.desktopSelected).filter(function (k) { return state.desktopSelected[k]; });
     if (rels.length === 0) return;
     els.btnConfirmDesktop.disabled = true;
-    els.btnConfirmDesktop.textContent = '正在复制副本…';
-    showProgress('正在从桌面复制 ' + rels.length + ' 个文件副本…', 0, rels.length);
+    els.btnConfirmDesktop.textContent = '正在导入…';
+    showProgress('正在从桌面导入 ' + rels.length + ' 项…', 0, rels.length);
 
     apiJson('/api/import-desktop', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ rels: rels })
+      body: JSON.stringify({
+        rels: rels,
+        folderId: (state.folderPage && state.folderPage.kind === 'custom') ? state.folderPage.id : null
+      })
     }).then(function (data) {
       var imp = (data.imported || []).length;
       var skip = (data.skipped || []).length;
       var errs = (data.errors || []).length;
-      var msg = '桌面导入完成：成功 ' + imp + ' 个';
-      if (skip > 0) msg += '，跳过重复 ' + skip + ' 个';
-      if (errs > 0) msg += '，失败 ' + errs + ' 个';
+      var msg = '桌面导入完成：成功 ' + imp + ' 项';
+      if (skip > 0) msg += '，跳过重复 ' + skip + ' 项';
+      if (errs > 0) msg += '，失败 ' + errs + ' 项';
       toast(msg, errs > 0 ? 'error' : 'success');
       closeDesktopModal();
       return loadData();
@@ -4286,7 +4509,6 @@
       toast('从桌面导入失败：' + err.message, 'error');
     }).finally(function () {
       hideProgress();
-      els.btnConfirmDesktop.textContent = '导入选中文件';
       updateDesktopFooter();
     });
   }
@@ -4400,6 +4622,12 @@
     var doOpen = function () {
       var item = findItemById(id);
       if (!item) return;
+
+      // macOS 应用程序点击直接启动
+      if (isAppItem(item)) {
+        openWithSystem(item.id);
+        return;
+      }
 
       state.previewId = id;
       state.editMode = false;
@@ -5782,14 +6010,16 @@
   }
 
   function openWithSystem(id) {
+    var item = findItemById(id);
+    var isApp = isAppItem(item);
     apiJson('/api/open', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id: id })
     }).then(function () {
-      toast('已调用系统应用打开', 'success');
+      toast(isApp ? ('正在启动「' + (item ? item.name : '应用程序') + '」…') : '已调用系统应用打开', 'success');
     }).catch(function (err) {
-      toast('打开失败：' + err.message, 'error');
+      toast((isApp ? '启动应用失败：' : '打开失败：') + err.message, 'error');
     });
   }
 
@@ -7133,13 +7363,29 @@
     els.emptyBtnDesktop.addEventListener('click', openDesktopModal);
     els.btnCloseDesktop.addEventListener('click', closeDesktopModal);
     els.btnCancelDesktop.addEventListener('click', closeDesktopModal);
-    els.btnDesktopRefresh.addEventListener('click', fetchDesktopList);
+    els.btnDesktopRefresh.addEventListener('click', function () {
+      if (state.desktopModalTab === 'apps') fetchMacAppsList();
+      else fetchDesktopList();
+    });
+    if (els.desktopModeTabs) {
+      els.desktopModeTabs.addEventListener('click', function (e) {
+        var btn = e.target.closest('[data-desktop-tab]');
+        if (!btn) return;
+        setDesktopModalTab(btn.getAttribute('data-desktop-tab'));
+      });
+    }
     els.desktopFilterInput.addEventListener('input', function () {
       state.desktopFilter = els.desktopFilterInput.value;
       renderDesktopList();
     });
     els.desktopList.addEventListener('change', function (e) {
       if (e.target && e.target.type === 'checkbox') {
+        var appPath = e.target.getAttribute('data-app-path');
+        if (appPath) {
+          state.macAppsSelected[appPath] = e.target.checked;
+          updateDesktopFooter();
+          return;
+        }
         var rel = e.target.getAttribute('data-rel');
         if (rel) {
           state.desktopSelected[rel] = e.target.checked;
@@ -7149,6 +7395,15 @@
     });
     els.btnDesktopSelectAll.addEventListener('click', function () {
       var kw = state.desktopFilter.trim().toLowerCase();
+      if (state.desktopModalTab === 'apps') {
+        state.macApps.forEach(function (a) {
+          if (a.imported) return;
+          if (kw && a.name.toLowerCase().indexOf(kw) === -1 && a.sourceLabel.toLowerCase().indexOf(kw) === -1) return;
+          state.macAppsSelected[a.appPath] = true;
+        });
+        renderDesktopList();
+        return;
+      }
       state.desktopFiles.forEach(function (f) {
         if (f.imported) return;
         if (kw && f.rel.toLowerCase().indexOf(kw) === -1 && f.category.toLowerCase().indexOf(kw) === -1) return;
@@ -7613,33 +7868,46 @@
           return;
         }
 
-        var extUpper = (item.ext || '').replace(/^\./, '').toUpperCase() || 'FILE';
-        var fileSub = extUpper + ' · ' + formatSize(item.size || 0) + (item.starred ? ' · ★ 已收藏' : '');
+        var isAppCtx = isAppItem(item);
+        var extUpper = isAppCtx ? 'APP' : ((item.ext || '').replace(/^\./, '').toUpperCase() || 'FILE');
+        var fileSub = isAppCtx
+          ? ('macOS 应用程序' + (item.appVersion ? (' · v' + item.appVersion) : '') + (item.starred ? ' · ★ 已收藏' : ''))
+          : (extUpper + ' · ' + formatSize(item.size || 0) + (item.starred ? ' · ★ 已收藏' : ''));
         openContextMenu(e.clientX, e.clientY, {
           kind: 'file',
           payload: { id: item.id, isTrash: isTrash },
-          headerIcon: ctxIconSvg(item.starred ? 'star-fill' : 'eye'),
+          headerIcon: ctxIconSvg(item.starred ? 'star-fill' : (isAppCtx ? 'external' : 'eye')),
           title: item.name,
-          sub: isTrash ? ('回收站 · ' + formatSize(item.size || 0)) : fileSub,
+          sub: isTrash ? ('回收站 · ' + (isAppCtx ? '应用程序' : formatSize(item.size || 0))) : fileSub,
           items: isTrash
             ? [
-                { action: 'file-preview', icon: 'eye', label: '打开预览', hint: 'Enter' },
-                { action: 'file-restore', icon: 'restore', label: '恢复文件', cls: 'success' },
+                { action: 'file-restore', icon: 'restore', label: isAppCtx ? '恢复应用' : '恢复文件', cls: 'success' },
                 { sep: true },
-                { action: 'file-purge', icon: 'trash', label: '彻底删除', cls: 'danger' }
+                { action: 'file-purge', icon: 'trash', label: '彻底移除', cls: 'danger' }
               ]
-            : [
-                { action: 'file-preview', icon: 'eye', label: '打开预览', hint: 'Enter' },
-                { action: 'file-star', icon: item.starred ? 'star-fill' : 'star', label: item.starred ? '取消收藏' : '收藏文件', cls: item.starred ? 'is-starred' : '' },
-                { action: 'file-rename', icon: 'rename', label: '重命名' },
-                { action: 'file-move', icon: 'move', label: '移动到文件夹…' },
-                { sep: true },
-                { action: 'file-open-sys', icon: 'external', label: '系统默认打开' },
-                { action: 'file-reveal', icon: 'finder', label: '在访达中显示' },
-                { action: 'file-sync', icon: 'sync', label: '同步到桌面' },
-                { sep: true },
-                { action: 'file-trash', icon: 'trash', label: '移入回收站', cls: 'danger', hint: 'Del' }
-              ]
+            : (isAppCtx
+              ? [
+                  { action: 'file-open-sys', icon: 'external', label: '启动应用', hint: 'Enter' },
+                  { action: 'file-star', icon: item.starred ? 'star-fill' : 'star', label: item.starred ? '取消收藏' : '收藏应用', cls: item.starred ? 'is-starred' : '' },
+                  { action: 'file-rename', icon: 'rename', label: '重命名' },
+                  { action: 'file-move', icon: 'move', label: '移动到文件夹…' },
+                  { sep: true },
+                  { action: 'file-reveal', icon: 'finder', label: '在访达中显示' },
+                  { sep: true },
+                  { action: 'file-trash', icon: 'trash', label: '移入回收站', cls: 'danger', hint: 'Del' }
+                ]
+              : [
+                  { action: 'file-preview', icon: 'eye', label: '打开预览', hint: 'Enter' },
+                  { action: 'file-star', icon: item.starred ? 'star-fill' : 'star', label: item.starred ? '取消收藏' : '收藏文件', cls: item.starred ? 'is-starred' : '' },
+                  { action: 'file-rename', icon: 'rename', label: '重命名' },
+                  { action: 'file-move', icon: 'move', label: '移动到文件夹…' },
+                  { sep: true },
+                  { action: 'file-open-sys', icon: 'external', label: '系统默认打开' },
+                  { action: 'file-reveal', icon: 'finder', label: '在访达中显示' },
+                  { action: 'file-sync', icon: 'sync', label: '同步到桌面' },
+                  { sep: true },
+                  { action: 'file-trash', icon: 'trash', label: '移入回收站', cls: 'danger', hint: 'Del' }
+                ])
         }, fileEl);
         return;
       }

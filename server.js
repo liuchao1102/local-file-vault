@@ -27,10 +27,11 @@ const INDEX_DEBOUNCE_MS = 100;
 
 // ==================== 扩展名、分类、可编辑与智能标签 ====================
 const CATEGORIES = [
-  '文档', '表格', '演示', 'PDF', '图片', '视频', '音频', '压缩包', '代码', '字体', '其他'
+  '应用程序', '文档', '表格', '演示', 'PDF', '图片', '视频', '音频', '压缩包', '代码', '字体', '其他'
 ];
 
 const CATEGORY_EXT_MAP = {
+  '应用程序': new Set(['app']),
   '文档': new Set(['doc', 'docx', 'rtf', 'odt', 'pages', 'txt', 'md', 'markdown', 'tex', 'epub', 'mobi', 'log', 'rst']),
   '表格': new Set(['xls', 'xlsx', 'xlsm', 'csv', 'tsv', 'ods', 'numbers']),
   '演示': new Set(['ppt', 'pptx', 'key', 'odp']),
@@ -916,19 +917,24 @@ function isXlsxEditable(ext) {
 const MAX_XLSX_EDIT_BYTES = 20 * 1024 * 1024;
 
 function enrichItem(item) {
-  const ext = item.ext || getExt(item.name);
-  const linked = resolveLinkedDesktopPath(item);
+  const isApp = item.kind === 'app';
+  const ext = isApp ? 'app' : (item.ext || getExt(item.name));
+  const linked = isApp ? null : resolveLinkedDesktopPath(item);
   return {
     ...item,
     ext,
-    category: getCategory(ext),
-    testStage: detectTestStage(item),
+    isApp,
+    appPath: item.appPath || '',
+    appVersion: item.appVersion || '',
+    bundleId: item.bundleId || '',
+    category: isApp ? '应用程序' : getCategory(ext),
+    testStage: isApp ? '' : detectTestStage(item),
     suiteKey: item.suiteKey || '',
     links: Array.isArray(item.links) ? item.links : [],
-    localLinked: Boolean(linked),
-    localDisplayPath: linked ? linked.displayPath : '',
-    editable: isEditableExt(ext),
-    xlsxEditable: isXlsxEditable(ext)
+    localLinked: isApp ? Boolean(item.appPath && fs.existsSync(item.appPath)) : Boolean(linked),
+    localDisplayPath: isApp ? (item.appPath || '') : (linked ? linked.displayPath : ''),
+    editable: isApp ? false : isEditableExt(ext),
+    xlsxEditable: isApp ? false : isXlsxEditable(ext)
   };
 }
 
@@ -2502,7 +2508,251 @@ const RICH_TEXT_SVG_EXTS = new Set([
   'sh', 'bash', 'zsh', 'java', 'c', 'cpp', 'h', 'go', 'rs', 'rb', 'php', 'swift', 'kt', 'vue', 'svelte'
 ]);
 
+// ==================== macOS 应用程序扫描、真实图标提取与一键启动 ====================
+const APP_SCAN_ROOTS = [
+  { dir: DESKTOP_DIR, sourceLabel: '桌面应用', priority: 0 },
+  { dir: '/Applications', sourceLabel: '应用程序', priority: 1 },
+  { dir: path.join(os.homedir(), 'Applications'), sourceLabel: '用户应用', priority: 2 },
+  { dir: '/System/Applications', sourceLabel: '系统应用', priority: 3 },
+  { dir: '/System/Applications/Utilities', sourceLabel: '实用工具', priority: 4 }
+];
+
+function resolveAppBundleFromEntry(fullPath) {
+  try {
+    const real = fs.realpathSync(fullPath);
+    if (!real.toLowerCase().endsWith('.app')) return null;
+    const st = fs.statSync(real);
+    if (!st.isDirectory()) return null;
+    return real;
+  } catch (_) {
+    return null;
+  }
+}
+
+function findMacAppByName(appName) {
+  const clean = path.basename(String(appName || '').trim());
+  if (!clean) return null;
+  const withExt = clean.toLowerCase().endsWith('.app') ? clean : `${clean}.app`;
+  const lowerTarget = withExt.toLowerCase();
+
+  for (const root of APP_SCAN_ROOTS) {
+    if (!fs.existsSync(root.dir)) continue;
+    const direct = path.join(root.dir, withExt);
+    const resolved = resolveAppBundleFromEntry(direct);
+    if (resolved) return { appPath: resolved, sourceLabel: root.sourceLabel };
+    try {
+      const ents = fs.readdirSync(root.dir);
+      for (const name of ents) {
+        if (name.toLowerCase() === lowerTarget) {
+          const r = resolveAppBundleFromEntry(path.join(root.dir, name));
+          if (r) return { appPath: r, sourceLabel: root.sourceLabel };
+        }
+      }
+    } catch (_) {}
+  }
+  return null;
+}
+
+async function readAppBundleInfo(appPath) {
+  const fallbackName = path.basename(appPath).replace(/\.app$/i, '');
+  const info = {
+    displayName: fallbackName,
+    bundleId: '',
+    appVersion: '',
+    iconFile: ''
+  };
+  const plistPath = path.join(appPath, 'Contents', 'Info.plist');
+  if (!fs.existsSync(plistPath)) return info;
+  try {
+    const { stdout } = await execFileAsync('/usr/bin/plutil', ['-convert', 'json', '-o', '-', plistPath]);
+    const data = JSON.parse(stdout || '{}');
+    info.bundleId = String(data.CFBundleIdentifier || '');
+    info.appVersion = String(data.CFBundleShortVersionString || data.CFBundleVersion || '');
+    info.iconFile = String(data.CFBundleIconFile || data.CFBundleIconName || '');
+    // 优先使用文件展示名（更贴合 macOS 中文系统显示，如「微信」「钉钉」「Vault 文件库」）
+    if (fallbackName) {
+      info.displayName = fallbackName;
+    } else if (data.CFBundleDisplayName || data.CFBundleName) {
+      info.displayName = String(data.CFBundleDisplayName || data.CFBundleName);
+    }
+  } catch (_) {}
+  return info;
+}
+
+async function generateAppIconThumb(item) {
+  const appPath = item.appPath || '';
+  const pngName = `v3_app_${item.id}.png`;
+  const pngPath = resolveInside(THUMBS_DIR, pngName);
+  if (fs.existsSync(pngPath)) {
+    return { path: pngPath, mime: 'image/png' };
+  }
+  if (!appPath || !fs.existsSync(appPath)) {
+    return null;
+  }
+  if (thumbJobs.has(pngName)) return thumbJobs.get(pngName);
+
+  const job = runThumbTask(async () => {
+    try {
+      fs.mkdirSync(THUMBS_DIR, { recursive: true });
+      const resDir = path.join(appPath, 'Contents', 'Resources');
+      let icnsPath = '';
+      const info = await readAppBundleInfo(appPath);
+      if (info.iconFile && fs.existsSync(resDir)) {
+        const candidates = [
+          info.iconFile,
+          info.iconFile.toLowerCase().endsWith('.icns') ? info.iconFile : `${info.iconFile}.icns`
+        ];
+        for (const cand of candidates) {
+          const p = path.join(resDir, cand);
+          if (fs.existsSync(p) && fs.statSync(p).isFile()) {
+            icnsPath = p;
+            break;
+          }
+        }
+      }
+      if (!icnsPath && fs.existsSync(resDir)) {
+        try {
+          const icnsFiles = fs.readdirSync(resDir).filter((f) => f.toLowerCase().endsWith('.icns'));
+          if (icnsFiles.length > 0) {
+            // 优先选 AppIcon.icns 或文件名包含 icon 的
+            icnsFiles.sort((a, b) => {
+              const sa = /appicon/i.test(a) ? 0 : /icon/i.test(a) ? 1 : 2;
+              const sb = /appicon/i.test(b) ? 0 : /icon/i.test(b) ? 1 : 2;
+              return sa - sb;
+            });
+            icnsPath = path.join(resDir, icnsFiles[0]);
+          }
+        } catch (_) {}
+      }
+
+      if (icnsPath) {
+        const tmpOut = resolveInside(THUMBS_DIR, `${pngName}.tmp.${process.pid}.${Date.now()}.png`);
+        await execFileAsync('/usr/bin/sips', ['-s', 'format', 'png', '-z', '256', '256', icnsPath, '--out', tmpOut]);
+        if (fs.existsSync(tmpOut)) {
+          fs.renameSync(tmpOut, pngPath);
+          return { path: pngPath, mime: 'image/png' };
+        }
+      }
+
+      // 兜底：使用 macOS QuickLook 提取系统内置应用图标（如 Assets.car 中的图标）
+      const tmpDir = path.join(os.tmpdir(), `vault-app-icon-${item.id}-${Date.now()}`);
+      fs.mkdirSync(tmpDir, { recursive: true });
+      try {
+        await execFileAsync('/usr/bin/qlmanage', ['-t', '-s', '256', '-o', tmpDir, appPath]);
+        const gen = fs.readdirSync(tmpDir).find((f) => f.toLowerCase().endsWith('.png'));
+        if (gen) {
+          fs.copyFileSync(path.join(tmpDir, gen), pngPath);
+          return { path: pngPath, mime: 'image/png' };
+        }
+      } catch (_) {
+      } finally {
+        try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (_) {}
+      }
+      return null;
+    } catch (_) {
+      return null;
+    } finally {
+      thumbJobs.delete(pngName);
+    }
+  });
+  thumbJobs.set(pngName, job);
+  return job;
+}
+
+function scanMacApps() {
+  const activeByAppPath = new Set();
+  for (const it of libraryItems) {
+    if (!it.trashed && it.kind === 'app' && it.appPath) {
+      activeByAppPath.add(it.appPath);
+    }
+  }
+  const seenReal = new Set();
+  const list = [];
+
+  for (const root of APP_SCAN_ROOTS) {
+    if (!fs.existsSync(root.dir)) continue;
+    let ents;
+    try {
+      ents = fs.readdirSync(root.dir, { withFileTypes: true });
+    } catch (_) {
+      continue;
+    }
+    for (const ent of ents) {
+      if (ent.name.startsWith('.')) continue;
+      if (!ent.name.toLowerCase().endsWith('.app')) continue;
+      const fullPath = path.join(root.dir, ent.name);
+      const real = resolveAppBundleFromEntry(fullPath);
+      if (!real || seenReal.has(real)) continue;
+      seenReal.add(real);
+      let mtime = 0;
+      try { mtime = fs.statSync(real).mtimeMs; } catch (_) {}
+      list.push({
+        name: ent.name.replace(/\.app$/i, ''),
+        fileName: ent.name,
+        appPath: real,
+        sourceLabel: root.sourceLabel,
+        priority: root.priority,
+        mtime,
+        imported: activeByAppPath.has(real)
+      });
+    }
+  }
+
+  list.sort((a, b) => {
+    if (a.priority !== b.priority) return a.priority - b.priority;
+    return a.name.localeCompare(b.name, 'zh-CN');
+  });
+  return list;
+}
+
+async function importMacAppByPath(rawAppPath, opts = {}) {
+  const resolved = resolveAppBundleFromEntry(rawAppPath);
+  if (!resolved) {
+    throw new Error('无效的 macOS 应用程序包（.app）');
+  }
+  const existing = libraryItems.find((it) => !it.trashed && it.kind === 'app' && it.appPath === resolved);
+  if (existing) {
+    return { skipped: true, existing };
+  }
+  const info = await readAppBundleInfo(resolved);
+  const now = Date.now();
+  const id = generateId();
+  const folderId = opts.folderId && findFolderById(opts.folderId) ? opts.folderId : null;
+  const item = {
+    id,
+    kind: 'app',
+    name: info.displayName,
+    ext: 'app',
+    appPath: resolved,
+    bundleId: info.bundleId,
+    appVersion: info.appVersion,
+    size: 0,
+    hash: hashBuffer(Buffer.from(resolved)),
+    createdAt: now,
+    updatedAt: now,
+    starred: false,
+    trashed: false,
+    trashedAt: null,
+    from: opts.from || 'app',
+    srcPath: resolved,
+    folderId,
+    note: info.appVersion ? `版本 ${info.appVersion} · ${resolved}` : resolved,
+    tags: ['应用程序'],
+    versions: 1,
+    history: [],
+    syncedAt: null,
+    syncedTo: ''
+  };
+  libraryItems.unshift(item);
+  // 预提取真实应用图标 PNG（异步不阻塞）
+  generateAppIconThumb(item).catch(() => {});
+  return { skipped: false, item };
+}
+
 async function getOrCreateThumb(item) {
+  if (item.kind === 'app') {
+    return generateAppIconThumb(item);
+  }
   const ext = (item.ext || getExt(item.name)).toLowerCase();
   const srcPath = getItemFilePath(item);
   if (!fs.existsSync(srcPath)) {
@@ -2643,8 +2893,29 @@ function scanDesktopFiles() {
       const fullPath = path.join(currentDir, ent.name);
       const rel = relPrefix ? `${relPrefix}/${ent.name}` : ent.name;
 
-      // 跳过符号链接，防止逃逸出 Desktop 或循环引用
-      if (ent.isSymbolicLink()) continue;
+      // 支持桌面上的 .app 应用程序快捷方式 / 符号链接
+      if (ent.isSymbolicLink()) {
+        if (ent.name.toLowerCase().endsWith('.app')) {
+          const realApp = resolveAppBundleFromEntry(fullPath);
+          if (realApp) {
+            const imported = libraryItems.some((it) => !it.trashed && it.kind === 'app' && it.appPath === realApp);
+            let mtime = 0;
+            try { mtime = fs.statSync(realApp).mtimeMs; } catch (_) {}
+            results.push({
+              rel,
+              name: ent.name,
+              ext: 'app',
+              kind: 'app',
+              appPath: realApp,
+              size: 0,
+              mtime,
+              category: '应用程序',
+              imported
+            });
+          }
+        }
+        continue;
+      }
 
       let resolved;
       try {
@@ -2655,8 +2926,29 @@ function scanDesktopFiles() {
       }
 
       if (ent.isDirectory()) {
-        // macOS 的 .app / .pages / .key 等包目录跳过递归或忽略
-        if (/\.(app|bundle|framework|xcodeproj|xcworkspace)$/i.test(ent.name)) continue;
+        // 桌面上的 .app 应用程序直接作为可导入应用项展示，不递归其内部 Contents/
+        if (/\.app$/i.test(ent.name)) {
+          const realApp = resolveAppBundleFromEntry(fullPath);
+          if (realApp) {
+            const imported = libraryItems.some((it) => !it.trashed && it.kind === 'app' && it.appPath === realApp);
+            let mtime = 0;
+            try { mtime = fs.statSync(realApp).mtimeMs; } catch (_) {}
+            results.push({
+              rel,
+              name: ent.name,
+              ext: 'app',
+              kind: 'app',
+              appPath: realApp,
+              size: 0,
+              mtime,
+              category: '应用程序',
+              imported
+            });
+          }
+          continue;
+        }
+        // macOS 的 .bundle / .framework / .xcodeproj 等包目录跳过递归
+        if (/\.(bundle|framework|xcodeproj|xcworkspace)$/i.test(ent.name)) continue;
         walk(fullPath, rel);
       } else if (ent.isFile()) {
         try {
@@ -3049,8 +3341,26 @@ async function handleImportDesktop(req, res) {
     }
 
     const lstat = fs.lstatSync(srcPath);
+    // 桌面上的 .app 应用程序（目录或指向 .app 的符号链接）按应用快捷方式轻量导入
+    if (srcPath.toLowerCase().endsWith('.app') && (lstat.isDirectory() || lstat.isSymbolicLink())) {
+      try {
+        const resApp = await importMacAppByPath(srcPath, {
+          from: 'desktop',
+          folderId: body.folderId || null
+        });
+        if (resApp.skipped) {
+          skipped.push({ rel, name: resApp.existing.name, size: 0, reason: 'duplicate', existingId: resApp.existing.id });
+        } else {
+          imported.push(enrichItem(resApp.item));
+        }
+      } catch (err) {
+        errors.push({ rel, error: err.message || '导入应用失败' });
+      }
+      continue;
+    }
+
     if (lstat.isSymbolicLink() || !lstat.isFile()) {
-      errors.push({ rel, error: '仅支持导入普通文件' });
+      errors.push({ rel, error: '仅支持导入普通文件或 .app 应用程序' });
       continue;
     }
     if (lstat.size > MAX_UPLOAD_BYTES) {
@@ -3141,6 +3451,65 @@ function handleDesktopList(req, res) {
     count: files.length,
     files
   });
+}
+
+// 5-b. GET /api/apps（扫描桌面 + /Applications + 系统应用）
+function handleAppsList(req, res) {
+  const apps = scanMacApps();
+  sendJson(res, 200, {
+    ok: true,
+    count: apps.length,
+    apps
+  });
+}
+
+// 5-c. POST /api/import-apps（支持按路径或拖拽的应用名导入 macOS 应用程序）
+async function handleImportApps(req, res) {
+  const body = await readJsonBody(req);
+  const appPaths = Array.isArray(body.appPaths) ? body.appPaths : [];
+  const appNames = Array.isArray(body.appNames) ? body.appNames : [];
+  const folderId = body.folderId && findFolderById(body.folderId) ? body.folderId : null;
+
+  ensureStoreDirs();
+  const imported = [];
+  const skipped = [];
+  const errors = [];
+
+  for (const rawPath of appPaths) {
+    if (typeof rawPath !== 'string' || !rawPath.trim()) continue;
+    try {
+      const r = await importMacAppByPath(rawPath.trim(), { from: 'app', folderId });
+      if (r.skipped) skipped.push({ name: r.existing.name, reason: 'duplicate', existingId: r.existing.id });
+      else imported.push(enrichItem(r.item));
+    } catch (err) {
+      errors.push({ name: path.basename(rawPath), error: err.message || '导入失败' });
+    }
+  }
+
+  for (const rawName of appNames) {
+    if (typeof rawName !== 'string' || !rawName.trim()) continue;
+    const found = findMacAppByName(rawName.trim());
+    if (!found) {
+      errors.push({ name: rawName, error: '未在桌面或应用程序目录中找到该应用' });
+      continue;
+    }
+    try {
+      const r = await importMacAppByPath(found.appPath, {
+        from: found.sourceLabel === '桌面应用' ? 'desktop' : 'app',
+        folderId
+      });
+      if (r.skipped) skipped.push({ name: r.existing.name, reason: 'duplicate', existingId: r.existing.id });
+      else imported.push(enrichItem(r.item));
+    } catch (err) {
+      errors.push({ name: rawName, error: err.message || '导入失败' });
+    }
+  }
+
+  if (imported.length > 0) {
+    scheduleSaveIndex();
+  }
+
+  sendJson(res, 200, { ok: true, imported, skipped, errors });
 }
 
 // 6. GET /api/content?id=
@@ -3530,6 +3899,21 @@ async function handleRename(req, res, urlObj) {
     throw new HttpError(400, '新文件名不能为空');
   }
 
+  // 应用程序仅重命名 Vault 中的显示名称，绝不改名真实系统 .app 包
+  if (item.kind === 'app') {
+    const cleanAppName = inputName.replace(/\.app$/i, '').trim();
+    if (!cleanAppName) throw new HttpError(400, '应用名称不能为空');
+    if (cleanAppName === item.name) {
+      sendJson(res, 200, { ok: true, unchanged: true, item: enrichItem(item) });
+      return;
+    }
+    item.name = cleanAppName;
+    item.updatedAt = Date.now();
+    scheduleSaveIndex();
+    sendJson(res, 200, { ok: true, syncedDesktop: false, syncedPath: '', item: enrichItem(item) });
+    return;
+  }
+
   // 保留原扩展名
   const origExt = item.ext || getExt(item.name);
   let newName = inputName;
@@ -3814,6 +4198,14 @@ async function handleOpen(req, res, urlObj) {
   const body = await readJsonBody(req);
   const id = body.id || urlObj.searchParams.get('id') || '';
   const item = findItemOrThrow(id);
+  if (item.kind === 'app') {
+    if (!item.appPath || !fs.existsSync(item.appPath)) {
+      throw new HttpError(404, '应用程序已移动或不存在：' + (item.appPath || item.name));
+    }
+    await execFileAsync('open', [item.appPath]);
+    sendJson(res, 200, { ok: true, id: item.id, launched: true, appName: item.name });
+    return;
+  }
   const filePath = getItemFilePath(item);
   if (!fs.existsSync(filePath)) {
     throw new HttpError(404, '文件不存在');
@@ -3827,6 +4219,14 @@ async function handleReveal(req, res, urlObj) {
   const body = await readJsonBody(req);
   const id = body.id || urlObj.searchParams.get('id') || '';
   const item = findItemOrThrow(id);
+  if (item.kind === 'app') {
+    if (!item.appPath || !fs.existsSync(item.appPath)) {
+      throw new HttpError(404, '应用程序不存在');
+    }
+    await execFileAsync('open', ['-R', item.appPath]);
+    sendJson(res, 200, { ok: true, id: item.id });
+    return;
+  }
   const filePath = getItemFilePath(item);
   if (!fs.existsSync(filePath)) {
     throw new HttpError(404, '文件不存在');
@@ -4352,6 +4752,8 @@ async function requestHandler(req, res) {
     if (method === 'POST' && pathname === '/api/import') return await handleImport(req, res);
     if (method === 'POST' && pathname === '/api/import-desktop') return await handleImportDesktop(req, res);
     if (method === 'GET' && pathname === '/api/desktop') return handleDesktopList(req, res);
+    if (method === 'GET' && pathname === '/api/apps') return handleAppsList(req, res);
+    if (method === 'POST' && pathname === '/api/import-apps') return await handleImportApps(req, res);
     if (method === 'GET' && pathname === '/api/content') return handleContent(req, res, urlObj);
     if (method === 'GET' && pathname === '/api/office-preview') return await handleOfficePreview(req, res, urlObj);
     if (method === 'GET' && pathname.startsWith('/api/ql-preview/')) return await handleQlPreview(req, res, pathname);

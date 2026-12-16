@@ -957,19 +957,24 @@
     </div>
   </div>
 
-  <!-- 从桌面导入弹窗 -->
+  <!-- 从桌面导入 / 本机应用程序导入弹窗 -->
   <div id="desktop-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div class="modal-window modal-desktop">
       <div class="modal-header">
         <div>
-          <h3 class="modal-title">从桌面导入（只读复制）</h3>
-          <p class="modal-subtitle">仅复制所选文件副本到应用库中，绝不移动或删除 ~/Desktop 下的原文件。</p>
+          <h3 id="desktop-modal-title" class="modal-title">从桌面导入（只读复制）</h3>
+          <p id="desktop-modal-sub" class="modal-subtitle">支持桌面文件与 macOS 应用程序（.app 仅建立轻量启动快捷方式，绝不复制或改动原应用）。</p>
         </div>
         <button id="btn-close-desktop" class="icon-btn" type="button" title="关闭">✕</button>
       </div>
 
+      <div id="desktop-mode-tabs" class="desktop-mode-tabs" role="tablist">
+        <button class="desktop-mode-tab active" type="button" role="tab" data-desktop-tab="desktop">桌面文件 &amp; 应用</button>
+        <button class="desktop-mode-tab" type="button" role="tab" data-desktop-tab="apps">本机应用程序（/Applications）</button>
+      </div>
+
       <div class="desktop-toolbar">
-        <input id="desktop-filter-input" type="text" class="text-input" placeholder="按文件名或路径过滤桌面文件…" />
+        <input id="desktop-filter-input" type="text" class="text-input" placeholder="按文件名、应用名或路径过滤…" />
         <button id="btn-desktop-select-all" class="btn btn-ghost" type="button">全选未导入</button>
         <button id="btn-desktop-refresh" class="btn btn-ghost" type="button">刷新列表</button>
       </div>
@@ -977,10 +982,10 @@
       <div id="desktop-list" class="desktop-list"></div>
 
       <div class="modal-footer">
-        <span id="desktop-selected-info" class="modal-footer-info">已勾选 0 个文件</span>
+        <span id="desktop-selected-info" class="modal-footer-info">已勾选 0 项</span>
         <div class="modal-footer-actions">
           <button id="btn-cancel-desktop" class="btn btn-secondary" type="button">取消</button>
-          <button id="btn-confirm-desktop" class="btn btn-primary" type="button" disabled>导入选中文件</button>
+          <button id="btn-confirm-desktop" class="btn btn-primary" type="button" disabled>导入选中项</button>
         </div>
       </div>
     </div>
