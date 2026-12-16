@@ -1,0 +1,24 @@
+{
+  "name": "local-file-vault",
+  "version": "2.0.0",
+  "description": "Zero-dependency 3D spatial local file vault with frosted-glass folders, 3D ring carousel, real-time two-way local sync, inline document/spreadsheet editing, and native macOS app wrapper.",
+  "license": "MIT",
+  "main": "server.js",
+  "engines": {
+    "node": ">=16.0.0"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "build:mac": "bash macos-app/build-app.sh"
+  },
+  "keywords": [
+    "file-manager",
+    "3d-ui",
+    "local-first",
+    "zero-dependency",
+    "macos",
+    "nodejs",
+    "vault"
+  ],
+  "dependencies": {}
+}

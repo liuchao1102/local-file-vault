@@ -1,0 +1,1179 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Vault · 本地文件库</title>
+  <script>
+    try {
+      if (localStorage.getItem('vault_theme') === 'light') {
+        document.documentElement.setAttribute('data-theme', 'light');
+      }
+    } catch (_) {}
+  </script>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!-- Apple 发布会大片级开屏动画（光刃破幕 → 3D 玻璃空间画廊展开 → 磁吸聚拢成镜面文件夹 → Keynote 落版 → 镜头推进） -->
+  <div id="vault-splash" class="vault-splash hidden" aria-hidden="true">
+    <canvas id="vsp-cinema-canvas" class="vsp-cinema-canvas" aria-hidden="true"></canvas>
+    <div class="vsp-light-blade" aria-hidden="true"></div>
+    <div class="vsp-studio-spot" aria-hidden="true"></div>
+
+    <div class="vsp-cinema-stage">
+      <!-- 3D 玻璃空间纵深舞台 -->
+      <div class="vsp-spatial-theater">
+        <div class="vsp-floor-reflection" aria-hidden="true"></div>
+        <div class="vsp-pulse-ring" aria-hidden="true"></div>
+
+        <!-- 6 片透明光学玻璃文件卡片：如 Apple Vision Pro / 宣传片般从景深扇面展开，再磁吸聚拢进中央文件夹 -->
+        <div class="vsp-glass-fan" aria-hidden="true">
+          <div class="vsp-pane p1" style="--p-tint: 244, 63, 94;">
+            <span class="vsp-pane-tag">VIDEO</span>
+            <span class="vsp-pane-bar"></span>
+          </div>
+          <div class="vsp-pane p2" style="--p-tint: 168, 85, 247;">
+            <span class="vsp-pane-tag">IMAGE</span>
+            <span class="vsp-pane-bar"></span>
+          </div>
+          <div class="vsp-pane p3" style="--p-tint: 6, 182, 212;">
+            <span class="vsp-pane-tag">AUDIO</span>
+            <span class="vsp-pane-bar"></span>
+          </div>
+          <div class="vsp-pane p4" style="--p-tint: 99, 102, 241;">
+            <span class="vsp-pane-tag">DOCS</span>
+            <span class="vsp-pane-bar"></span>
+          </div>
+          <div class="vsp-pane p5" style="--p-tint: 16, 185, 129;">
+            <span class="vsp-pane-tag">SHEET</span>
+            <span class="vsp-pane-bar"></span>
+          </div>
+          <div class="vsp-pane p6" style="--p-tint: 245, 158, 11;">
+            <span class="vsp-pane-tag">TEST</span>
+            <span class="vsp-pane-bar"></span>
+          </div>
+        </div>
+
+        <!-- 中央钛金属与光学磨砂玻璃 3D 雕塑文件夹（大片级镜面高光与阶梯棱线） -->
+        <div class="vsp-monolith">
+          <div class="vsp-mono-shadow"></div>
+          <div class="vsp-mono-back"></div>
+          <div class="vsp-mono-core-sheets">
+            <div class="vsp-core-sheet cs-1"></div>
+            <div class="vsp-core-sheet cs-2"></div>
+            <div class="vsp-core-sheet cs-3"></div>
+          </div>
+          <div class="vsp-mono-front">
+            <svg class="vsp-mono-rim" viewBox="0 0 228 128" fill="none" preserveAspectRatio="none">
+              <defs>
+                <linearGradient id="vspRimMetal" x1="0" y1="0" x2="228" y2="128" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stop-color="rgba(255,255,255,0.82)"/>
+                  <stop offset="35%" stop-color="rgba(199,210,254,0.52)"/>
+                  <stop offset="72%" stop-color="rgba(255,255,255,0.22)"/>
+                  <stop offset="100%" stop-color="rgba(147,197,253,0.48)"/>
+                </linearGradient>
+              </defs>
+              <path d="M 22 16 L 70 16 C 84 16 90 1 105 1 L 206 1 A 21 21 0 0 1 227 22 L 227 106 A 21 21 0 0 1 206 127 L 22 127 A 21 21 0 0 1 1 106 L 1 37 A 21 21 0 0 1 22 16 Z" stroke="url(#vspRimMetal)" stroke-width="1.5"/>
+            </svg>
+            <div class="vsp-mono-caustic"></div>
+            <div class="vsp-mono-glint"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Apple Keynote 电影级字标落版 -->
+      <div class="vsp-keynote-copy">
+        <div class="vsp-keynote-title">Vault</div>
+        <div class="vsp-keynote-sub">万物归序，触手可及。</div>
+        <div id="splash-status-text" class="vsp-keynote-meta">本地 3D 空间文件库 · 实时双向同步</div>
+      </div>
+    </div>
+  </div>
+  <script>
+    (function () {
+      try {
+        var qs = location.search || '';
+        var force = /[?&](app|splash)=1\b/.test(qs);
+        var seen = sessionStorage.getItem('vault_splash_shown') === '1';
+        if (force || !seen) {
+          var el = document.getElementById('vault-splash');
+          if (el) {
+            el.classList.remove('hidden');
+            el.setAttribute('aria-hidden', 'false');
+            document.documentElement.classList.add('splash-active');
+          }
+        }
+      } catch (_) {}
+    })();
+  </script>
+
+  <!-- 极简空间暗黑环境光场与透视网格（不干扰文字可读性） -->
+  <div class="spatial-bg" aria-hidden="true">
+    <div class="spatial-orb spatial-orb-1"></div>
+    <div class="spatial-orb spatial-orb-2"></div>
+    <div class="spatial-grid"></div>
+  </div>
+
+  <div id="app" class="app-shell">
+    <!-- 移动端抽屉遮罩 -->
+    <div id="sidebar-backdrop" class="sidebar-backdrop hidden"></div>
+
+    <!-- 左侧栏（eevo 级哑光黑曜石质感 + 72px 图标收缩导轨） -->
+    <aside id="sidebar" class="sidebar">
+      <div class="sidebar-header">
+        <div class="brand-badge" title="点击重播启动开屏动画">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M4.5 6.5L10.8 18.2C11.3 19.1 12.7 19.1 13.2 18.2L19.5 6.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="12" cy="7.2" r="2.1" fill="#60a5fa"/>
+          </svg>
+        </div>
+        <div class="brand-info">
+          <div class="brand-title">Vault 文件库</div>
+          <div id="sidebar-file-count" class="brand-subtitle">0 个文件</div>
+        </div>
+        <button id="btn-collapse-sidebar" class="sidebar-collapse-btn desktop-only" type="button" title="收起/展开侧边栏 (⌘\)" aria-label="收起或展开侧边栏">
+          <svg class="collapse-chevrons" width="18" height="18" viewBox="0 0 20 20" fill="none">
+            <path d="M10.4 5.4L5.8 10l4.6 4.6" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" opacity="0.92"/>
+            <path d="M15.2 5.4L10.6 10l4.6 4.6" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" opacity="0.34"/>
+          </svg>
+        </button>
+        <button id="btn-close-sidebar" class="icon-btn mobile-only" title="关闭侧栏" aria-label="关闭侧栏">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+
+      <!-- 侧栏搜索入口 -->
+      <div class="sidebar-search-wrap">
+        <button id="sidebar-search-trigger" class="sidebar-search-btn" type="button" data-rail-tip="全局搜索 ⌘K">
+          <svg class="search-svg" width="17" height="17" viewBox="0 0 24 24" fill="none">
+            <circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="1.85" opacity="0.9"/>
+            <path d="M19.5 19.5L16.3 16.3" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="0.38"/>
+          </svg>
+          <span class="search-placeholder">Search</span>
+          <kbd class="kbd-hint">⌘K</kbd>
+        </button>
+      </div>
+
+      <!-- 主菜单导航（1:1 复刻 Iconsax Two-Tone 双色层级线性质感 + 激活态粗体实心白图标） -->
+      <div class="sidebar-menu-group">
+        <div class="section-heading section-heading-menu"><span>MENU</span></div>
+        <nav class="sidebar-nav" aria-label="视图导航">
+          <button class="nav-item active" data-view="all" data-rail-tip="全部文件" type="button">
+            <span class="nav-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+                <g class="ic-outline">
+                  <path d="M4.6 11.4V17.4C4.6 19.6 6.2 21.2 8.4 21.2H15.6C17.8 21.2 19.4 19.6 19.4 17.4V11.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" opacity="0.38"/>
+                  <path d="M3 10.6L10.35 4.25C11.3 3.43 12.7 3.43 13.65 4.25L21 10.6" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" opacity="0.92"/>
+                  <path d="M9.6 17.3H14.4" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" opacity="0.88"/>
+                </g>
+                <g class="ic-solid">
+                  <path d="M2.8 10.4L10.35 3.9C11.3 3.08 12.7 3.08 13.65 3.9L21.2 10.4" stroke="currentColor" stroke-width="2.15" stroke-linecap="round" stroke-linejoin="round" opacity="0.5"/>
+                  <path fill-rule="evenodd" clip-rule="evenodd" d="M12 6.8L18.8 12.4V17.6C18.8 19.7 17.2 21.2 15.1 21.2H8.9C6.8 21.2 5.2 19.7 5.2 17.6V12.4L12 6.8ZM9.6 16.5H14.4C14.87 16.5 15.25 16.88 15.25 17.35C15.25 17.82 14.87 18.2 14.4 18.2H9.6C9.13 18.2 8.75 17.82 8.75 17.35C8.75 16.88 9.13 16.5 9.6 16.5Z" fill="currentColor"/>
+                </g>
+              </svg>
+            </span>
+            <span class="nav-label">全部文件</span>
+            <span id="count-all" class="nav-badge">0</span>
+          </button>
+          <button class="nav-item" data-view="recent" data-rail-tip="最近添加" type="button">
+            <span class="nav-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+                <g class="ic-outline">
+                  <circle cx="12" cy="12" r="9.2" stroke="currentColor" stroke-width="1.8" opacity="0.38"/>
+                  <path d="M12 7.3V12.1L15.4 14.2" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" opacity="0.92"/>
+                </g>
+                <g class="ic-solid">
+                  <circle cx="12" cy="12" r="9.4" fill="currentColor" opacity="0.46"/>
+                  <path d="M12 7.2V12.1L15.6 14.2" stroke="currentColor" stroke-width="2.15" stroke-linecap="round" stroke-linejoin="round"/>
+                  <circle cx="12" cy="12.1" r="1.25" fill="currentColor"/>
+                </g>
+              </svg>
+            </span>
+            <span class="nav-label">最近添加</span>
+            <span id="count-recent" class="nav-badge">0</span>
+          </button>
+          <button class="nav-item" data-view="starred" data-rail-tip="收藏" type="button">
+            <span class="nav-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+                <g class="ic-outline">
+                  <path d="M21.15 11.89L18.67 14.37C18.25 14.79 18.02 15.6 18.15 16.18L18.86 19.25C19.42 21.68 18.13 22.62 15.98 21.35L12.99 19.58C12.45 19.26 11.56 19.26 11.01 19.58L8.02 21.35C5.88 22.62 4.58 21.67 5.14 19.25L5.85 16.18C5.98 15.6 5.75 14.79 5.33 14.37L2.85 11.89" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" opacity="0.38"/>
+                  <path d="M2.85 11.89C1.39 10.43 1.86 8.95 3.9 8.61L7.09 8.08C7.62 7.99 8.26 7.52 8.5 7.03L10.26 3.51C11.22 1.6 12.78 1.6 13.73 3.51L15.49 7.03C15.73 7.52 16.37 7.99 16.91 8.08L20.1 8.61C22.14 8.95 22.62 10.43 21.15 11.89" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" opacity="0.92"/>
+                </g>
+                <g class="ic-solid">
+                  <path d="M18.9 2.6L19.6 4.4L21.4 5.1L19.6 5.8L18.9 7.6L18.2 5.8L16.4 5.1L18.2 4.4L18.9 2.6Z" fill="currentColor" opacity="0.52"/>
+                  <circle cx="4.4" cy="5.5" r="1.2" fill="currentColor" opacity="0.46"/>
+                  <path d="M12.95 4.45L14.5 7.56C14.72 7.99 15.28 8.4 15.76 8.48L18.58 8.95C20.38 9.25 20.8 10.56 19.5 11.85L17.31 14.04C16.94 14.41 16.74 15.13 16.85 15.64L17.48 18.35C17.98 20.5 16.84 21.33 14.94 20.2L12.3 18.64C11.82 18.36 11.03 18.36 10.55 18.64L7.91 20.2C6.02 21.33 4.87 20.49 5.36 18.35L5.99 15.64C6.1 15.13 5.9 14.41 5.53 14.04L3.34 11.85C2.05 10.56 2.47 9.25 4.27 8.95L7.09 8.48C7.56 8.4 8.12 7.99 8.33 7.56L9.89 4.45C10.74 2.76 12.11 2.76 12.95 4.45Z" fill="currentColor"/>
+                </g>
+              </svg>
+            </span>
+            <span class="nav-label">收藏</span>
+            <span id="count-starred" class="nav-badge">0</span>
+          </button>
+          <button class="nav-item" data-view="edited" data-rail-tip="已编辑" type="button">
+            <span class="nav-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+                <g class="ic-outline">
+                  <path d="M15.8 4.4C18.9 4.6 20.5 5.9 20.5 10.2V16.1C20.5 19.9 19.3 21.6 14.8 21.6H9.2C4.7 21.6 3.5 19.9 3.5 16.1V10.2C3.5 5.9 5.1 4.6 8.2 4.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" opacity="0.38"/>
+                  <rect x="8.3" y="2.5" width="7.4" height="3.8" rx="1.9" stroke="currentColor" stroke-width="1.85" opacity="0.92"/>
+                  <path d="M8.8 12.2H15.2M8.8 16H12.6" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" opacity="0.88"/>
+                </g>
+                <g class="ic-solid">
+                  <rect x="8.2" y="2.2" width="7.6" height="4" rx="2" fill="currentColor" opacity="0.52"/>
+                  <path d="M16.5 4.35C16.22 6.02 15.17 7.25 13.75 7.25H10.25C8.83 7.25 7.78 6.02 7.5 4.35C4.52 4.6 3.3 5.95 3.3 10.2V16.1C3.3 19.9 4.5 21.7 9.2 21.7H14.8C19.5 21.7 20.7 19.9 20.7 16.1V10.2C20.7 5.95 19.48 4.6 16.5 4.35ZM15.2 13.15H8.8C8.32 13.15 7.92 12.75 7.92 12.27C7.92 11.79 8.32 11.4 8.8 11.4H15.2C15.68 11.4 16.08 11.79 16.08 12.27C16.08 12.75 15.68 13.15 15.2 13.15ZM12.6 16.95H8.8C8.32 16.95 7.92 16.55 7.92 16.07C7.92 15.59 8.32 15.2 8.8 15.2H12.6C13.08 15.2 13.48 15.59 13.48 16.07C13.48 16.55 13.08 16.95 12.6 16.95Z" fill="currentColor"/>
+                </g>
+              </svg>
+            </span>
+            <span class="nav-label">已编辑</span>
+            <span id="count-edited" class="nav-badge nav-badge-accent">0</span>
+          </button>
+          <button class="nav-item" data-view="trash" data-rail-tip="回收站" type="button">
+            <span class="nav-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+                <g class="ic-outline">
+                  <path d="M18.4 9.2L17.8 18.8C17.68 20.4 17.2 21.6 14.8 21.6H9.2C6.8 21.6 6.32 20.4 6.2 18.8L5.6 9.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" opacity="0.38"/>
+                  <path d="M3.6 6.1H20.4" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" opacity="0.92"/>
+                  <path d="M8.8 6.1L9.2 4.1C9.4 3.25 9.9 2.7 11 2.7H13C14.1 2.7 14.6 3.25 14.8 4.1L15.2 6.1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" opacity="0.58"/>
+                  <path d="M10.2 12.4V17.1M13.8 12.4V17.1" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" opacity="0.88"/>
+                </g>
+                <g class="ic-solid">
+                  <path d="M21.07 5.23C19.46 5.07 17.85 4.95 16.23 4.86V4.85L16.01 3.55C15.86 2.63 15.64 1.25 13.3 1.25H10.68C8.35 1.25 8.13 2.57 7.97 3.54L7.76 4.82C6.83 4.88 5.9 4.94 4.97 5.03L2.93 5.23C2.51 5.27 2.21 5.64 2.25 6.05C2.29 6.46 2.65 6.76 3.07 6.72L5.11 6.52C10.35 6 15.63 6.2 20.93 6.73C20.96 6.73 20.98 6.73 21.01 6.73C21.39 6.73 21.72 6.44 21.76 6.05C21.79 5.64 21.49 5.27 21.07 5.23Z" fill="currentColor" opacity="0.52"/>
+                  <path d="M19.23 8.14C18.99 7.89 18.66 7.75 18.32 7.75H5.68C5.34 7.75 5 7.89 4.77 8.14C4.54 8.39 4.41 8.73 4.43 9.08L5.05 19.34C5.16 20.86 5.3 22.76 8.79 22.76H15.21C18.7 22.76 18.84 20.87 18.95 19.34L19.57 9.09C19.59 8.73 19.46 8.39 19.23 8.14ZM11.05 17.2C11.05 17.65 10.68 18.02 10.22 18.02C9.76 18.02 9.4 17.65 9.4 17.2V12.4C9.4 11.95 9.76 11.58 10.22 11.58C10.68 11.58 11.05 11.95 11.05 12.4V17.2ZM14.6 17.2C14.6 17.65 14.24 18.02 13.78 18.02C13.32 18.02 12.95 17.65 12.95 17.2V12.4C12.95 11.95 13.32 11.58 13.78 11.58C14.24 11.58 14.6 11.95 14.6 12.4V17.2Z" fill="currentColor"/>
+                </g>
+              </svg>
+            </span>
+            <span class="nav-label">回收站</span>
+            <span id="count-trash" class="nav-badge">0</span>
+          </button>
+        </nav>
+      </div>
+
+      <!-- 统一目录区（嵌套文件夹 + 文件类型分类 + 测试专题分类 融合为一个整体） -->
+      <div class="sidebar-section sidebar-section-tree">
+        <div class="section-heading">
+          <span>目录分类</span>
+          <div class="section-heading-actions">
+            <button id="btn-reset-custom-folder" class="section-action hidden" type="button">返回根</button>
+            <button id="btn-reset-category" class="section-action hidden" type="button">重置</button>
+            <button id="btn-reset-ext" class="section-action hidden" type="button">重置</button>
+            <button id="btn-reset-test-cat" class="section-action hidden" type="button">重置</button>
+            <button id="btn-toggle-expand-folders" class="section-toggle-btn" type="button" title="一键展开全部文件夹">
+              <svg class="toggle-expand-icon" width="11" height="11" viewBox="0 0 16 16" fill="none"><path d="M4.5 6L8 2.8 11.5 6M4.5 10L8 13.2 11.5 10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span id="btn-toggle-expand-label">展开</span>
+            </button>
+            <button id="btn-new-root-folder" class="section-plus-btn" type="button" title="新建文件夹" aria-label="新建文件夹">
+              <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+            </button>
+            <button id="btn-sidebar-quick-import" class="section-plus-btn hidden" type="button" title="导入文件 (⌘I)" aria-label="导入文件">
+              <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="unified-tree-stack">
+          <div class="tree-group-item">
+            <div class="tree-root-header collapsed" id="tree-root-custom" data-rail-tip="嵌套文件夹" title="点击查看全部嵌套文件夹">
+              <span class="tree-caret-hit" data-toggle-tree="custom" title="展开/收起">
+                <svg class="tree-caret" width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="M3 4.5l3 3 3-3" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </span>
+              <svg class="tree-root-folder" width="18" height="18" viewBox="0 0 24 24" fill="none">
+                <path d="M3 7.2A2.6 2.6 0 015.6 4.6h3.5c.8 0 1.55.38 2.04 1.02l.92 1.18h6.34A2.6 2.6 0 0121 9.4v7.8A2.8 2.8 0 0118.2 20H5.8A2.8 2.8 0 013 17.2V7.2z" fill="#818cf8" fill-opacity="0.22" stroke="#818cf8" stroke-width="1.65" stroke-opacity="0.52" stroke-linejoin="round"/>
+                <path d="M3.4 10.6h6.4c.9 0 1.55-.95 2.45-.95h8.35" stroke="#a5b4fc" stroke-width="1.7" stroke-linecap="round"/>
+              </svg>
+              <span class="tree-root-label">嵌套文件夹</span>
+              <span id="tree-root-custom-count" class="tree-root-count">0</span>
+            </div>
+            <div id="custom-folder-tree" class="nested-folder-tree collapsed"></div>
+          </div>
+
+          <div class="tree-group-item">
+            <div class="tree-root-header collapsed" id="tree-root-all" data-rail-tip="文件类型分类" title="点击按文件类型查看文件夹">
+              <span class="tree-caret-hit" data-toggle-tree="filetype" title="展开/收起">
+                <svg class="tree-caret" width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="M3 4.5l3 3 3-3" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </span>
+              <svg class="tree-root-folder" width="18" height="18" viewBox="0 0 24 24" fill="none">
+                <path d="M3 7.2A2.6 2.6 0 015.6 4.6h3.5c.8 0 1.55.38 2.04 1.02l.92 1.18h6.34A2.6 2.6 0 0121 9.4v7.8A2.8 2.8 0 0118.2 20H5.8A2.8 2.8 0 013 17.2V7.2z" fill="#38bdf8" fill-opacity="0.22" stroke="#38bdf8" stroke-width="1.65" stroke-opacity="0.52" stroke-linejoin="round"/>
+                <path d="M3.4 10.6h6.4c.9 0 1.55-.95 2.45-.95h8.35" stroke="#7dd3fc" stroke-width="1.7" stroke-linecap="round"/>
+              </svg>
+              <span class="tree-root-label">文件类型分类</span>
+              <span id="tree-root-filetype-count" class="tree-root-count">0</span>
+            </div>
+            <div id="category-list" class="category-tree collapsed"></div>
+          </div>
+
+          <div class="tree-group-item">
+            <div class="tree-root-header collapsed" id="tree-root-ext" data-rail-tip="按后缀名分类" title="点击按文件后缀名自动归类查看">
+              <span class="tree-caret-hit" data-toggle-tree="ext" title="展开/收起">
+                <svg class="tree-caret" width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="M3 4.5l3 3 3-3" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </span>
+              <svg class="tree-root-folder" width="18" height="18" viewBox="0 0 24 24" fill="none">
+                <path d="M3 7.2A2.6 2.6 0 015.6 4.6h3.5c.8 0 1.55.38 2.04 1.02l.92 1.18h6.34A2.6 2.6 0 0121 9.4v7.8A2.8 2.8 0 0118.2 20H5.8A2.8 2.8 0 013 17.2V7.2z" fill="#10b981" fill-opacity="0.22" stroke="#10b981" stroke-width="1.65" stroke-opacity="0.52" stroke-linejoin="round"/>
+                <path d="M3.4 10.6h6.4c.9 0 1.55-.95 2.45-.95h8.35" stroke="#6ee7b7" stroke-width="1.7" stroke-linecap="round"/>
+              </svg>
+              <span class="tree-root-label">按后缀名分类</span>
+              <span id="tree-root-ext-count" class="tree-root-count">0</span>
+            </div>
+            <div id="ext-list" class="category-tree collapsed"></div>
+          </div>
+
+          <div class="tree-group-item">
+            <div class="tree-root-header collapsed" id="tree-root-test" data-rail-tip="测试专题分类" title="点击按测试专题查看文件夹">
+              <span class="tree-caret-hit" data-toggle-tree="test" title="展开/收起">
+                <svg class="tree-caret" width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="M3 4.5l3 3 3-3" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </span>
+              <svg class="tree-root-folder" width="18" height="18" viewBox="0 0 24 24" fill="none">
+                <path d="M3 7.2A2.6 2.6 0 015.6 4.6h3.5c.8 0 1.55.38 2.04 1.02l.92 1.18h6.34A2.6 2.6 0 0121 9.4v7.8A2.8 2.8 0 0118.2 20H5.8A2.8 2.8 0 013 17.2V7.2z" fill="#f59e0b" fill-opacity="0.22" stroke="#f59e0b" stroke-width="1.65" stroke-opacity="0.52" stroke-linejoin="round"/>
+                <path d="M3.4 10.6h6.4c.9 0 1.55-.95 2.45-.95h8.35" stroke="#fcd34d" stroke-width="1.7" stroke-linecap="round"/>
+              </svg>
+              <span class="tree-root-label">测试专题分类</span>
+              <span id="tree-root-test-count" class="tree-root-count">0</span>
+            </div>
+            <div id="test-cat-list" class="category-tree collapsed"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 标签云 -->
+      <div class="sidebar-section sidebar-section-tags">
+        <div class="section-heading">
+          <span>TAGS</span>
+          <button id="btn-reset-tag" class="section-action hidden" type="button">清除</button>
+        </div>
+        <div id="tag-cloud" class="tag-cloud"></div>
+      </div>
+
+      <!-- 侧栏底部（统一磨砂卡片 + 极简两段式操作栏；收缩导轨自动切换为 5 枚精致双色图标） -->
+      <div class="sidebar-footer">
+        <div class="storage-card">
+          <div id="storage-info-tile" class="storage-info" data-rail-tip="存储空间">
+            <span class="storage-label">
+              <svg class="storage-ic" width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <ellipse cx="12" cy="6.2" rx="7.5" ry="3.2" stroke="currentColor" stroke-width="1.8" opacity="0.9"/>
+                <path d="M4.5 6.2V17.8C4.5 19.57 7.86 21 12 21C16.14 21 19.5 19.57 19.5 17.8V6.2" stroke="currentColor" stroke-width="1.8" opacity="0.38"/>
+                <path d="M4.5 12C4.5 13.77 7.86 15.2 12 15.2C16.14 15.2 19.5 13.77 19.5 12" stroke="currentColor" stroke-width="1.6" opacity="0.58"/>
+              </svg>
+              <span>存储空间</span>
+            </span>
+            <div class="storage-right">
+              <span id="storage-size" class="storage-value">0 B</span>
+              <button id="btn-clean-thumbs" class="link-btn" type="button" title="清理缩略图缓存">清缓存</button>
+            </div>
+          </div>
+          <div class="storage-bar-track" aria-hidden="true">
+            <div id="storage-bar-fill" class="storage-bar-fill" style="width: 24%"></div>
+          </div>
+          <div class="twoway-sync-row">
+            <button id="btn-twoway-sync" class="twoway-sync-pill active" type="button" data-rail-tip="实时同步" title="已关联的电脑原文件改内容或重命名自动双向实时同步">
+              <svg class="twoway-rail-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M20 11A8 8 0 006.34 5.34L4 7.7M4 4v3.7h3.7" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" opacity="0.92"/>
+                <path d="M4 13a8 8 0 0013.66 5.66L20 16.3M20 20v-3.7h-3.7" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" opacity="0.38"/>
+              </svg>
+              <span class="twoway-dot" aria-hidden="true"></span>
+              <span id="twoway-sync-label">实时同步</span>
+            </button>
+            <button id="btn-relink-local" class="twoway-relink-btn" type="button" title="扫描匹配库内未关联的电脑原文件（按名称+体积+SHA-256校验）">
+              <svg width="11.5" height="11.5" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M20 11A8 8 0 006.34 5.34L4 7.7M4 4v3.7h3.7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>
+                <path d="M4 13a8 8 0 0013.66 5.66L20 16.3M20 20v-3.7h-3.7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity="0.45"/>
+              </svg>
+              <span>重检</span>
+            </button>
+          </div>
+        </div>
+        <div class="sidebar-actions">
+          <button id="btn-desktop-import" class="footer-btn primary-subtle" type="button" data-rail-tip="从桌面导入">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M4.2 15.2V17.4C4.2 19.3 5.7 20.8 7.6 20.8H16.4C18.3 20.8 19.8 19.3 19.8 17.4V15.2" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" opacity="0.42"/>
+              <path d="M12 3.6V15.2M12 15.2L8.2 11.4M12 15.2L15.8 11.4" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" opacity="0.95"/>
+            </svg>
+            <span>从桌面导入</span>
+          </button>
+          <div class="sidebar-actions-row">
+            <button id="btn-export-csv" class="footer-btn" type="button" data-rail-tip="导出清单">
+              <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M14.5 3.5H8.2C5.6 3.5 4.2 4.9 4.2 7.5V16.5C4.2 19.1 5.6 20.5 8.2 20.5H15.8C18.4 20.5 19.8 19.1 19.8 16.5V10.5" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" opacity="0.42"/>
+                <path d="M13 11L20 4M20 4H15.5M20 4V8.5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" opacity="0.92"/>
+              </svg>
+              <span>导出清单</span>
+            </button>
+            <button id="btn-clear-vault" class="footer-btn danger-subtle" type="button" data-rail-tip="清空库">
+              <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M18.2 9.2L17.6 18.6C17.48 20.2 17 21.3 14.7 21.3H9.3C7 21.3 6.52 20.2 6.4 18.6L5.8 9.2" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" opacity="0.42"/>
+                <path d="M4 6.2H20M9.4 6.2L9.8 4.2C10 3.4 10.5 3 11.4 3H12.6C13.5 3 14 3.4 14.2 4.2L14.6 6.2M10.4 12.6V16.8M13.6 12.6V16.8" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" opacity="0.9"/>
+              </svg>
+              <span>清空库</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- 主内容区 -->
+    <main class="main-area">
+      <!-- 顶部栏 -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="btn-open-sidebar" class="icon-btn mobile-only" title="打开菜单" aria-label="打开菜单">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M2.5 4.2h11M2.5 8h11M2.5 11.8h11" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"/></svg>
+          </button>
+          <button id="btn-expand-sidebar" class="icon-btn expand-sidebar-btn desktop-only hidden" type="button" title="展开侧边栏 (⌘\)" aria-label="展开侧边栏">
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+              <rect x="2" y="2.5" width="12" height="11" rx="2.4" stroke="currentColor" stroke-width="1.3"/>
+              <path d="M6 2.7v10.6" stroke="currentColor" stroke-width="1.3"/>
+              <path d="M9 6.2L10.8 8 9 9.8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </button>
+          <div id="breadcrumb" class="breadcrumb">
+            <span class="crumb-root">Vault 文件库</span>
+            <span class="crumb-sep">›</span>
+            <span id="breadcrumb-current" class="crumb-current">全部文件</span>
+          </div>
+        </div>
+
+        <div class="topbar-right">
+          <div class="search-box">
+            <svg class="search-box-icon" width="13.5" height="13.5" viewBox="0 0 16 16" fill="none">
+              <circle cx="7.2" cy="7.2" r="4.6" stroke="currentColor" stroke-width="1.4"/>
+              <path d="M10.8 10.8l2.9 2.9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+            </svg>
+            <input
+              id="main-search"
+              type="text"
+              placeholder="搜索文件名、标签、备注…"
+              autocomplete="off"
+            />
+            <button id="btn-clear-search" class="search-clear hidden" type="button" title="清空搜索">✕</button>
+          </div>
+
+          <button id="btn-theme-toggle" class="theme-toggle-btn" type="button" title="切换浅色 / 深色模式" aria-label="切换浅色或深色模式">
+            <svg class="theme-icon-sun" width="14" height="14" viewBox="0 0 16 16" fill="none">
+              <circle cx="8" cy="8" r="2.9" stroke="currentColor" stroke-width="1.35"/>
+              <path d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/>
+            </svg>
+            <svg class="theme-icon-moon" width="14" height="14" viewBox="0 0 16 16" fill="none">
+              <path d="M13.2 9.9A5.4 5.4 0 016.1 2.8a5.6 5.6 0 107.1 7.1z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/>
+            </svg>
+            <span id="theme-toggle-label">浅色</span>
+          </button>
+
+          <div id="sort-dropdown" class="custom-select" data-value="newest">
+            <button id="sort-select-btn" class="custom-select-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="排序方式">
+              <span id="sort-select-label" class="custom-select-label">最新添加</span>
+              <svg class="custom-select-caret" width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M4.5 6.5L8 10l3.5-3.5" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <div id="sort-select-menu" class="custom-select-menu hidden" role="listbox" aria-label="排序选项">
+              <button class="custom-select-option active" type="button" role="option" data-value="newest" aria-selected="true">
+                <span>最新添加</span>
+                <svg class="opt-check" width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3.5 8.2L6.6 11.2 12.6 5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+              <button class="custom-select-option" type="button" role="option" data-value="oldest" aria-selected="false">
+                <span>最早添加</span>
+                <svg class="opt-check" width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3.5 8.2L6.6 11.2 12.6 5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+              <button class="custom-select-option" type="button" role="option" data-value="name" aria-selected="false">
+                <span>按名称</span>
+                <svg class="opt-check" width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3.5 8.2L6.6 11.2 12.6 5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+              <button class="custom-select-option" type="button" role="option" data-value="size" aria-selected="false">
+                <span>按体积</span>
+                <svg class="opt-check" width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3.5 8.2L6.6 11.2 12.6 5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+              <button class="custom-select-option" type="button" role="option" data-value="type" aria-selected="false">
+                <span>按类型</span>
+                <svg class="opt-check" width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3.5 8.2L6.6 11.2 12.6 5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+              <button class="custom-select-option" type="button" role="option" data-value="modified" aria-selected="false">
+                <span>最近修改</span>
+                <svg class="opt-check" width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3.5 8.2L6.6 11.2 12.6 5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <button id="btn-import-files" class="btn btn-primary" type="button" title="导入文件 (⌘I)">
+            <svg width="12.5" height="12.5" viewBox="0 0 16 16" fill="none"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+            <span>导入文件</span>
+          </button>
+          <input id="file-picker-input" type="file" multiple class="hidden" />
+          <input id="folder-picker-input" type="file" webkitdirectory directory multiple class="hidden" />
+        </div>
+      </header>
+
+      <!-- 上传/异步任务进度条 -->
+      <div id="progress-banner" class="progress-banner hidden" role="status" aria-live="polite">
+        <div class="progress-info">
+          <span class="spinner-sm" aria-hidden="true"></span>
+          <span id="progress-text" class="progress-text">正在导入文件…</span>
+          <span id="progress-ratio" class="progress-ratio">0 / 0</span>
+        </div>
+        <div class="progress-track">
+          <div id="progress-fill" class="progress-fill" style="width: 0%"></div>
+        </div>
+      </div>
+
+      <!-- 内容滚动容器 -->
+      <div class="content-scroll">
+        <!-- 回收站提示栏 -->
+        <div id="trash-banner" class="trash-banner hidden">
+          <div class="trash-banner-text">
+            回收站中的文件可随时恢复；彻底删除仅清理应用库内副本，您的桌面原文件不受影响。
+          </div>
+          <button id="btn-empty-trash" class="btn btn-danger btn-sm" type="button">清空回收站</button>
+        </div>
+
+        <!-- 批量操作条 -->
+        <div id="batch-bar" class="batch-bar hidden">
+          <div class="batch-left">
+            <span id="batch-count" class="batch-count">已选 0 项</span>
+            <button id="btn-batch-select-all" class="btn btn-ghost" type="button">全选当前列表</button>
+            <button id="btn-batch-clear" class="btn btn-ghost" type="button">取消选择</button>
+          </div>
+          <div id="batch-actions" class="batch-actions"></div>
+        </div>
+
+        <!-- 分类文件夹卡片区（首页视图，支持 全部 / 嵌套文件夹 / 文件类型 / 测试专题 4 视角切换与分组独立样式） -->
+        <section id="folders-section" class="folders-section">
+          <div class="block-header folders-header-row">
+            <div class="folders-header-left">
+              <h2 class="block-title">Folders</h2>
+              <div id="folder-scope-tabs" class="folder-scope-tabs" role="tablist" aria-label="文件夹分类视角">
+                <button class="folder-scope-btn active" type="button" role="tab" data-folder-scope="all">
+                  <span>全部</span>
+                  <span id="scope-count-all" class="folder-scope-count">0</span>
+                </button>
+                <button class="folder-scope-btn" type="button" role="tab" data-folder-scope="custom">
+                  <span class="scope-dot" style="background:#818cf8"></span>
+                  <span>嵌套文件夹</span>
+                  <span id="scope-count-custom" class="folder-scope-count">0</span>
+                </button>
+                <button class="folder-scope-btn" type="button" role="tab" data-folder-scope="filetype">
+                  <span class="scope-dot" style="background:#38bdf8"></span>
+                  <span>文件类型</span>
+                  <span id="scope-count-filetype" class="folder-scope-count">0</span>
+                </button>
+                <button class="folder-scope-btn" type="button" role="tab" data-folder-scope="ext">
+                  <span class="scope-dot" style="background:#10b981"></span>
+                  <span>按后缀名</span>
+                  <span id="scope-count-ext" class="folder-scope-count">0</span>
+                </button>
+                <button class="folder-scope-btn" type="button" role="tab" data-folder-scope="test">
+                  <span class="scope-dot" style="background:#f59e0b"></span>
+                  <span>测试专题</span>
+                  <span id="scope-count-test" class="folder-scope-count">0</span>
+                </button>
+              </div>
+            </div>
+            <div class="folders-header-right">
+              <span id="folders-subtitle" class="block-subtitle">点击任意文件夹进入 3D 专属空间</span>
+              <button id="btn-folders-new-custom" class="btn btn-secondary btn-xs" type="button" title="新建嵌套文件夹">
+                <svg width="11" height="11" viewBox="0 0 16 16" fill="none"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+                <span>新建文件夹</span>
+              </button>
+            </div>
+          </div>
+          <div id="folder-cards" class="folder-cards"></div>
+        </section>
+
+        <!-- 专属文件夹详情页顶栏 + 3D 环形轮播舞台（点击任意文件夹后进入） -->
+        <section id="folder-page-hero" class="folder-page-hero hidden">
+          <div class="folder-hero-top">
+            <div class="folder-hero-left">
+              <button id="btn-folder-back" class="btn-back-pill" type="button" title="返回全部文件夹 (Esc)">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M10 3.5L5.5 8 10 12.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <span>返回文件夹</span>
+              </button>
+              <div id="folder-hero-badge" class="folder-hero-badge"></div>
+              <div class="folder-hero-titles">
+                <h1 id="folder-hero-name" class="folder-hero-name">文件夹</h1>
+                <div id="folder-hero-stats" class="folder-hero-stats">0 个文件 · 0 B</div>
+              </div>
+            </div>
+
+            <div class="folder-hero-controls">
+              <button id="btn-hero-upload-files" class="btn btn-primary btn-sm hidden" type="button" title="上传文件到当前文件夹">
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M8 11.5V3.5m0 0L4.8 6.7M8 3.5l3.2 3.2M3 13h10" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <span>上传文件</span>
+              </button>
+              <button id="btn-hero-upload-folder" class="btn btn-secondary btn-sm hidden" type="button" title="选择本地文件夹上传到当前目录（保留多级子目录结构）">
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M2 4.8A1.3 1.3 0 013.3 3.5h2.7l1.3 1.3h5.4A1.3 1.3 0 0114 6.1v5.6a1.3 1.3 0 01-1.3 1.3H3.3A1.3 1.3 0 012 11.7V4.8z" stroke="currentColor" stroke-width="1.35"/><path d="M8 10.7V7m0 0L6.3 8.7M8 7l1.7 1.7" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <span>上传文件夹</span>
+              </button>
+              <button id="btn-hero-new-subfolder" class="btn btn-secondary btn-sm hidden" type="button" title="在当前目录新建子文件夹">
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+                <span>新建子文件夹</span>
+              </button>
+              <div class="view-mode-switch view-mode-switch-lg" role="group" aria-label="文件夹展示样式">
+                <button id="btn-folder-mode-ring" class="mode-btn active" type="button" title="3D 环形轮播展示">
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><ellipse cx="8" cy="8" rx="6.2" ry="3.2" stroke="currentColor" stroke-width="1.35"/><circle cx="8" cy="11.2" r="1.5" fill="currentColor"/></svg>
+                  <span>3D 环形轮播</span>
+                </button>
+                <button id="btn-folder-mode-spread" class="mode-btn" type="button" title="全部铺开 3D 卡片墙">
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><rect x="2" y="2.5" width="5" height="4.5" rx="1.2" stroke="currentColor" stroke-width="1.3"/><rect x="9" y="2.5" width="5" height="4.5" rx="1.2" stroke="currentColor" stroke-width="1.3"/><rect x="2" y="9" width="5" height="4.5" rx="1.2" stroke="currentColor" stroke-width="1.3"/><rect x="9" y="9" width="5" height="4.5" rx="1.2" stroke="currentColor" stroke-width="1.3"/></svg>
+                  <span>全部铺开</span>
+                </button>
+                <button id="btn-folder-mode-list" class="mode-btn" type="button" title="列表视图">
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M2.5 4h11M2.5 8h11M2.5 12h11" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"/></svg>
+                  <span>列表</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 当前嵌套目录的子文件夹区（存在子文件夹时自动显现，支持逐层点击钻取） -->
+          <div id="folder-subfolders-wrap" class="folder-subfolders-wrap hidden">
+            <div class="subfolders-bar-head">
+              <span id="subfolders-bar-title" class="subfolders-bar-title">子文件夹</span>
+              <span class="subfolders-bar-hint">点击进入下一级目录 · 拖拽本地文件夹可直接保留原目录嵌套导入</span>
+            </div>
+            <div id="folder-subfolders-grid" class="subfolders-grid"></div>
+          </div>
+
+          <!-- 3D 环形轮播舞台（聚焦中心卡片、纯净画面、动态环境光、单行统一 Dock 检视台） -->
+          <div id="ring-stage-wrap" class="ring-stage-wrap hidden">
+            <div class="ring-stage-topline" aria-hidden="true"></div>
+            <div id="ring-dynamic-glow" class="ring-dynamic-glow" aria-hidden="true"></div>
+            <div class="ring-ambient-floor" aria-hidden="true">
+              <span class="ring-orbit-dot dot-l"></span>
+              <span class="ring-orbit-dot dot-c"></span>
+              <span class="ring-orbit-dot dot-r"></span>
+            </div>
+
+            <!-- 首次轻量交互手势提示 -->
+            <div id="ring-gesture-hint" class="ring-gesture-hint" aria-hidden="true">
+              <span>← → 切换</span>
+              <span class="hint-sep">·</span>
+              <span>拖拽或滚轮旋转 3D 环</span>
+              <span class="hint-sep">·</span>
+              <span>点击中心卡片预览</span>
+            </div>
+
+            <div class="ring-stage-canvas">
+              <button id="btn-ring-prev" class="ring-nav-btn ring-nav-prev" type="button" title="上一个 (←)" aria-label="上一个">
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M10 3.2L5.2 8l4.8 4.8" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+
+              <div id="ring-viewport" class="ring-viewport">
+                <div id="ring-track" class="ring-track"></div>
+              </div>
+
+              <button id="btn-ring-next" class="ring-nav-btn ring-nav-next" type="button" title="下一个 (→)" aria-label="下一个">
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M6 3.2L10.8 8 6 12.8" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+            </div>
+
+            <!-- 单行合并悬浮玻璃 Dock：左侧文件信息 · 中间轮播与速度控制 · 右侧主次操作 -->
+            <div class="ring-dock-unified">
+              <div id="ring-focus-meta" class="ring-focus-meta">
+                <div id="ring-focus-title" class="ring-focus-title" title="">文件名</div>
+                <div id="ring-focus-sub" class="ring-focus-sub">0 B · 刚刚</div>
+              </div>
+
+              <div class="ring-center-controls">
+                <div class="ring-stepper" role="group" aria-label="文件步进">
+                  <button id="btn-dock-prev" class="ring-step-btn" type="button" title="上一个 (←)" aria-label="上一个">
+                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M9.8 3.5L5.3 8l4.5 4.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  </button>
+                  <span id="ring-counter" class="ring-counter">1 / 1</span>
+                  <button id="btn-dock-next" class="ring-step-btn" type="button" title="下一个 (→)" aria-label="下一个">
+                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M6.2 3.5L10.7 8l-4.5 4.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  </button>
+                </div>
+
+                <span class="dock-divider" aria-hidden="true"></span>
+
+                <button id="btn-ring-orbit" class="dock-orbit-btn" type="button" title="自动环形巡航">
+                  <span class="orbit-dot" aria-hidden="true"></span>
+                  <span id="ring-orbit-label">自动旋转</span>
+                </button>
+
+                <div class="custom-slider-group" title="拖动调节自动旋转速度">
+                  <span class="custom-slider-label">旋转速度</span>
+                  <div id="ring-speed-slider" class="custom-slider" role="slider" tabindex="0" aria-label="旋转速度" aria-valuemin="0.5" aria-valuemax="3" aria-valuenow="1">
+                    <div class="custom-slider-track">
+                      <div id="ring-speed-fill" class="custom-slider-fill" style="width: 20%"></div>
+                    </div>
+                    <div id="ring-speed-thumb" class="custom-slider-thumb" style="left: 20%"></div>
+                  </div>
+                  <span id="ring-speed-value" class="custom-slider-val">1.0x</span>
+                </div>
+              </div>
+
+              <div class="ring-focus-actions">
+                <button id="btn-ring-open" class="btn btn-primary btn-sm" type="button">
+                  <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><circle cx="7.2" cy="7.2" r="4.3" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 10.5l3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+                  <span>打开预览</span>
+                </button>
+                <button id="btn-ring-star" class="btn btn-ghost" type="button" title="收藏">
+                  <svg class="dock-star-svg" width="13.5" height="13.5" viewBox="0 0 16 16" fill="none"><path d="M8 2.2l1.75 3.55 3.92.57-2.83 2.76.67 3.9L8 11.12 4.5 12.98l.67-3.9L2.33 6.32l3.92-.57L8 2.2z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
+                  <span id="ring-star-text">收藏</span>
+                </button>
+                <button id="btn-ring-sync" class="btn btn-ghost" type="button" title="同步到桌面">
+                  <svg width="13.5" height="13.5" viewBox="0 0 16 16" fill="none"><path d="M8 2.6v7.2m0 0L5.3 7.1M8 9.8l2.7-2.7M2.6 11.4v1a1 1 0 001 1h8.8a1 1 0 001-1v-1" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  <span>同步到桌面</span>
+                </button>
+                <button id="btn-ring-trash" class="dock-trash-btn" type="button" title="移入回收站" aria-label="移入回收站">
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M3 4.5h10M6 4.5V3.3a.8.8 0 01.8-.8h2.4a.8.8 0 01.8.8v1.2M4.5 4.5l.6 8.3a1 1 0 001 .9h3.8a1 1 0 001-.9l.6-8.3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 文件列表区（支持列表视图与 3D 空间画廊切换） -->
+        <section class="files-section">
+          <div class="block-header">
+            <h2 id="files-section-title" class="block-title">Files</h2>
+            <div class="block-header-right">
+              <span class="shortcut-tip">⌘ 多选 · ⌘A 全选 · Delete 删除</span>
+              <span id="files-result-meta" class="block-subtitle">共 0 个文件</span>
+              <div class="view-mode-switch" role="group" aria-label="视图切换">
+                <button id="btn-mode-list" class="mode-btn active" type="button" title="列表视图">
+                  <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M2.5 4h11M2.5 8h11M2.5 12h11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+                  <span>列表</span>
+                </button>
+                <button id="btn-mode-3d" class="mode-btn" type="button" title="3D 空间卡片视图">
+                  <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M8 2L14 5.2v5.6L8 14l-6-3.2V5.2L8 2z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/><path d="M8 8.2L14 5.2M8 8.2L2 5.2M8 8.2V14" stroke="currentColor" stroke-width="1.25"/></svg>
+                  <span>3D 视图</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 初始加载骨架屏 -->
+          <div id="loading-skeleton" class="skeleton-wrap">
+            <div class="skeleton-row"></div>
+            <div class="skeleton-row"></div>
+            <div class="skeleton-row"></div>
+            <div class="skeleton-row"></div>
+          </div>
+
+          <!-- 列表表头与容器 -->
+          <div id="file-table-wrap" class="file-table-wrap hidden">
+            <div class="file-table-head">
+              <div class="col-check">
+                <input id="check-all-box" type="checkbox" title="全选当前列表 (⌘A)" />
+              </div>
+              <div class="col-name">名称</div>
+              <div class="col-size">体积</div>
+              <div class="col-time">修改时间</div>
+              <div class="col-source">来源</div>
+              <div class="col-meta">状态</div>
+            </div>
+            <div id="file-list" class="file-list"></div>
+          </div>
+
+          <!-- 3D 空间卡片画廊容器 -->
+          <div id="file-grid-3d" class="file-grid-3d hidden"></div>
+
+          <!-- 增量加载更多 -->
+          <div id="load-more-wrap" class="load-more-wrap hidden">
+            <button id="btn-load-more" class="btn btn-secondary" type="button">加载更多</button>
+          </div>
+
+          <!-- 空状态 -->
+          <div id="empty-state" class="empty-state hidden">
+            <div id="empty-icon" class="empty-icon"></div>
+            <h3 id="empty-title" class="empty-title">文件库还是空的</h3>
+            <p id="empty-desc" class="empty-desc">拖拽任意文件或文件夹到这里，或点击下方按钮导入独立副本（不会改动您的桌面原文件）。</p>
+            <div id="empty-actions" class="empty-actions">
+              <button id="empty-btn-import" class="btn btn-primary" type="button">选择文件导入</button>
+              <button id="empty-btn-desktop" class="btn btn-secondary" type="button">从桌面导入</button>
+            </div>
+            <div id="empty-filter-actions" class="empty-actions hidden">
+              <button id="empty-btn-reset-filters" class="btn btn-secondary" type="button">清除全部筛选条件</button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- 全屏拖拽上传提示层 -->
+  <div id="drop-overlay" class="drop-overlay hidden">
+    <div class="drop-overlay-card">
+      <div class="drop-overlay-ring">
+        <svg width="32" height="32" viewBox="0 0 24 24" fill="none"><path d="M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M4 17v1.5A1.5 1.5 0 005.5 20h13a1.5 1.5 0 001.5-1.5V17" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </div>
+      <div id="drop-overlay-title" class="drop-overlay-title">释放以导入到 Vault 文件库</div>
+      <div id="drop-overlay-sub" class="drop-overlay-sub">支持任意文件与多级文件夹（自动保留原始嵌套目录结构），同名同体积自动跳过，桌面原文件不受影响</div>
+    </div>
+  </div>
+
+  <!-- 预览 / 编辑 / 版本历史 弹窗 -->
+  <div id="preview-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-window modal-preview">
+      <div class="modal-header">
+        <div class="preview-header-left">
+          <span id="preview-position" class="preview-pos">1 / 1</span>
+          <h3 id="preview-title" class="modal-title">文件名</h3>
+          <span id="editor-dirty-badge" class="dirty-badge hidden">● 未保存</span>
+        </div>
+        <div class="preview-header-actions">
+          <button id="btn-prev-file" class="btn btn-ghost" type="button" title="上一个 (←)">←</button>
+          <button id="btn-next-file" class="btn btn-ghost" type="button" title="下一个 (→)">→</button>
+          <button id="btn-preview-edit" class="btn btn-primary btn-sm hidden" type="button">编辑</button>
+          <button id="btn-preview-save" class="btn btn-success btn-sm hidden" type="button" title="保存 (⌘S)">保存 ⌘S</button>
+          <button id="btn-preview-cancel-edit" class="btn btn-ghost hidden" type="button">退出编辑</button>
+          <button id="btn-preview-versions" class="btn btn-ghost hidden" type="button">版本 1</button>
+          <button id="btn-preview-meta-toggle" class="btn btn-ghost" type="button">标签/备注</button>
+          <button id="btn-preview-links" class="btn btn-ghost" type="button" title="管理同批次测试文档映射关联">关联链路</button>
+          <button id="btn-preview-rename" class="btn btn-ghost" type="button">重命名</button>
+          <button id="btn-preview-move" class="btn btn-ghost" type="button">移动到</button>
+          <button id="btn-preview-sync" class="btn btn-ghost" type="button">同步到桌面</button>
+          <button id="btn-preview-star" class="btn btn-ghost" type="button" title="收藏">☆</button>
+          <button id="btn-preview-open" class="btn btn-ghost" type="button">系统打开</button>
+          <button id="btn-preview-reveal" class="btn btn-ghost" type="button">访达</button>
+          <button id="btn-preview-trash" class="btn btn-ghost danger-text" type="button">删除</button>
+          <button id="btn-preview-restore" class="btn btn-ghost success-text hidden" type="button">恢复</button>
+          <button id="btn-preview-purge" class="btn btn-ghost danger-text hidden" type="button">彻底删除</button>
+          <button id="btn-close-preview" class="icon-btn" type="button" title="关闭 (Esc)">✕</button>
+        </div>
+      </div>
+
+      <!-- 元信息栏 -->
+      <div id="preview-meta-bar" class="preview-meta-bar"></div>
+
+      <!-- 测试文档链路映射栏（测试计划 ↔ 测试点 ↔ 测试用例 ↔ 测试报告，一键互跳） -->
+      <div id="preview-relations-bar" class="preview-relations-bar hidden">
+        <div class="relations-bar-left">
+          <span class="relations-badge-title">测试链路</span>
+          <span id="relations-suite-pill" class="relations-suite-pill hidden"></span>
+          <div id="relations-pipeline" class="relations-pipeline"></div>
+        </div>
+        <button id="btn-relations-manage" class="btn btn-ghost btn-xs" type="button">+ 关联 / 批次</button>
+        <div id="relations-popover" class="relations-popover hidden"></div>
+      </div>
+
+      <!-- 标签与备注编辑面板 -->
+      <div id="meta-editor-panel" class="meta-editor-panel hidden">
+        <div class="meta-field">
+          <label for="meta-tags-input">标签（空格或逗号分隔）</label>
+          <input id="meta-tags-input" type="text" class="text-input" placeholder="如：部署, 方案, 重要" />
+        </div>
+        <div class="meta-field">
+          <label for="meta-note-input">备注</label>
+          <input id="meta-note-input" type="text" class="text-input" placeholder="填写文件说明，支持全文搜索…" />
+        </div>
+        <div class="meta-field-actions">
+          <button id="btn-save-meta" class="btn btn-primary btn-sm" type="button">保存属性</button>
+          <button id="btn-close-meta" class="btn btn-ghost" type="button">收起</button>
+        </div>
+      </div>
+
+      <!-- 历史版本只读横幅 -->
+      <div id="version-banner" class="version-banner hidden">
+        <span id="version-banner-text">正在查看历史版本 v1（只读）</span>
+        <div class="version-banner-actions">
+          <button id="btn-version-revert-current" class="btn btn-primary btn-sm" type="button">还原此版本</button>
+          <button id="btn-version-back-latest" class="btn btn-ghost" type="button">返回当前版本</button>
+        </div>
+      </div>
+
+      <!-- 主体分栏 -->
+      <div class="preview-workspace">
+        <div class="preview-main-col">
+          <div id="preview-body" class="preview-body"></div>
+
+          <!-- 编辑器区域 -->
+          <div id="editor-container" class="editor-container hidden">
+            <textarea
+              id="editor-textarea"
+              class="editor-textarea"
+              spellcheck="false"
+              placeholder="在此编辑文件内容（Tab 插入两空格，⌘S 保存）…"
+            ></textarea>
+            <div class="editor-statusbar">
+              <div class="editor-status-left">
+                <span id="editor-char-count">0 字符</span>
+                <span id="editor-line-count">1 行</span>
+                <span id="editor-byte-count">0 B / 4 MB</span>
+              </div>
+              <div class="editor-status-right">
+                <span id="editor-dirty-status" class="status-clean">已同步</span>
+                <span class="editor-hint">Tab = 2空格 · ⌘S 保存</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 版本历史侧栏 -->
+        <aside id="versions-panel" class="versions-panel hidden">
+          <div class="versions-panel-header">
+            <span class="versions-panel-title">版本历史</span>
+            <button id="btn-close-versions" class="icon-btn" type="button" title="关闭历史">✕</button>
+          </div>
+          <div class="versions-panel-tip">每次保存自动快照（最多 30 版）；还原前保留当前版本，不丢失任何历史。</div>
+          <div id="versions-list" class="versions-list"></div>
+        </aside>
+      </div>
+    </div>
+  </div>
+
+  <!-- 从桌面导入弹窗 -->
+  <div id="desktop-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-window modal-desktop">
+      <div class="modal-header">
+        <div>
+          <h3 class="modal-title">从桌面导入（只读复制）</h3>
+          <p class="modal-subtitle">仅复制所选文件副本到应用库中，绝不移动或删除 ~/Desktop 下的原文件。</p>
+        </div>
+        <button id="btn-close-desktop" class="icon-btn" type="button" title="关闭">✕</button>
+      </div>
+
+      <div class="desktop-toolbar">
+        <input id="desktop-filter-input" type="text" class="text-input" placeholder="按文件名或路径过滤桌面文件…" />
+        <button id="btn-desktop-select-all" class="btn btn-ghost" type="button">全选未导入</button>
+        <button id="btn-desktop-refresh" class="btn btn-ghost" type="button">刷新列表</button>
+      </div>
+
+      <div id="desktop-list" class="desktop-list"></div>
+
+      <div class="modal-footer">
+        <span id="desktop-selected-info" class="modal-footer-info">已勾选 0 个文件</span>
+        <div class="modal-footer-actions">
+          <button id="btn-cancel-desktop" class="btn btn-secondary" type="button">取消</button>
+          <button id="btn-confirm-desktop" class="btn btn-primary" type="button" disabled>导入选中文件</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 同步到桌面弹窗 -->
+  <div id="sync-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-window modal-small">
+      <div class="modal-header">
+        <h3 class="modal-title">同步到桌面</h3>
+        <button id="btn-close-sync" class="icon-btn" type="button">✕</button>
+      </div>
+      <div class="modal-form-body">
+        <p id="sync-summary" class="form-desc">将把 1 个文件复制到 ~/Desktop。</p>
+        <div class="form-group">
+          <label for="sync-dir-input">目标子目录（可选，留空则直接放到桌面）</label>
+          <input id="sync-dir-input" type="text" class="text-input" placeholder="例如：Vault导出 或 项目文档/2026" />
+        </div>
+        <p class="form-safe-note">安全保障：同名文件自动追加日期后缀（如 _20261214），绝不覆盖桌面已有文件。</p>
+      </div>
+      <div class="modal-footer">
+        <span class="modal-footer-info"></span>
+        <div class="modal-footer-actions">
+          <button id="btn-cancel-sync" class="btn btn-secondary" type="button">取消</button>
+          <button id="btn-confirm-sync" class="btn btn-primary" type="button">立即同步</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 重命名弹窗 -->
+  <div id="rename-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-window modal-small">
+      <div class="modal-header">
+        <h3 class="modal-title">重命名文件</h3>
+        <button id="btn-close-rename" class="icon-btn" type="button">✕</button>
+      </div>
+      <div class="modal-form-body">
+        <div class="form-group">
+          <label for="rename-input">新文件名（将保留原扩展名）</label>
+          <div class="rename-input-row">
+            <input id="rename-input" type="text" class="text-input" placeholder="输入新的文件主名" />
+            <span id="rename-ext-suffix" class="rename-ext-suffix"></span>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <span class="modal-footer-info"></span>
+        <div class="modal-footer-actions">
+          <button id="btn-cancel-rename" class="btn btn-secondary" type="button">取消</button>
+          <button id="btn-confirm-rename" class="btn btn-primary" type="button">保存名称</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 全屏背景模糊 Command Palette 搜索工作台（⌘K / 点击搜索触发） -->
+  <div id="search-modal" class="modal-backdrop search-backdrop hidden" role="dialog" aria-modal="true" aria-label="搜索文件库">
+    <div class="modal-window modal-spotlight">
+      <div class="spotlight-top">
+        <div class="spotlight-header">
+          <h3 class="spotlight-title">搜索文件库</h3>
+          <button id="btn-close-search" class="icon-btn" type="button" title="关闭 (Esc)" aria-label="关闭搜索">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+          </button>
+        </div>
+        <div class="spotlight-input-wrap">
+          <svg class="spotlight-search-icon" width="17" height="17" viewBox="0 0 16 16" fill="none">
+            <circle cx="7.2" cy="7.2" r="4.8" stroke="currentColor" stroke-width="1.45"/>
+            <path d="M11 11l3 3" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"/>
+          </svg>
+          <input
+            id="spotlight-input"
+            class="spotlight-input"
+            type="text"
+            placeholder="文件名、扩展名、分类、测试专题、标签或备注…"
+            autocomplete="off"
+          />
+          <button id="btn-spotlight-clear" class="spotlight-clear hidden" type="button" title="清空输入">✕</button>
+        </div>
+      </div>
+
+      <div id="spotlight-results" class="spotlight-results"></div>
+
+      <div class="spotlight-footer">
+        <div class="spotlight-hints">
+          <span><kbd>↑</kbd><kbd>↓</kbd> 导航</span>
+          <span><kbd>↵</kbd> 打开 / 跳转</span>
+          <span><kbd>Esc</kbd> 关闭</span>
+        </div>
+        <span id="spotlight-count-meta" class="spotlight-count-meta"></span>
+      </div>
+    </div>
+  </div>
+
+  <!-- 新建 / 编辑嵌套文件夹弹窗 -->
+  <div id="folder-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-window modal-small">
+      <div class="modal-header">
+        <h3 id="folder-modal-title" class="modal-title">新建文件夹</h3>
+        <button id="btn-close-folder-modal" class="icon-btn" type="button">✕</button>
+      </div>
+      <div class="modal-form-body">
+        <div id="folder-parent-pill" class="folder-parent-pill">位置：根目录</div>
+        <div class="form-group">
+          <label for="folder-name-input">文件夹名称（支持用 / 一次创建多级，如 测试音频/MP3/男声）</label>
+          <input id="folder-name-input" type="text" class="text-input" placeholder="输入名称，将自动生成专属图标与文件夹样式…" autocomplete="off" />
+        </div>
+        <div class="form-group">
+          <label>智能识别预览（随名称自动生成图标与风格）</label>
+          <div id="folder-live-preview" class="folder-live-preview"></div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <span class="modal-footer-info"></span>
+        <div class="modal-footer-actions">
+          <button id="btn-cancel-folder-modal" class="btn btn-secondary" type="button">取消</button>
+          <button id="btn-confirm-folder-modal" class="btn btn-primary" type="button">创建</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 移动文件到嵌套文件夹弹窗 -->
+  <div id="move-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-window modal-small">
+      <div class="modal-header">
+        <h3 class="modal-title">移动到文件夹</h3>
+        <button id="btn-close-move-modal" class="icon-btn" type="button">✕</button>
+      </div>
+      <div class="modal-form-body">
+        <p id="move-summary" class="form-desc">选择目标文件夹（支持任意多级嵌套）</p>
+        <div id="move-folder-list" class="move-folder-list"></div>
+      </div>
+      <div class="modal-footer">
+        <button id="btn-move-new-folder" class="btn btn-ghost" type="button">+ 新建文件夹</button>
+        <div class="modal-footer-actions">
+          <button id="btn-cancel-move-modal" class="btn btn-secondary" type="button">取消</button>
+          <button id="btn-confirm-move-modal" class="btn btn-primary" type="button">移动到此处</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 测试文档映射关联与批次设置弹窗 -->
+  <div id="link-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-window modal-desktop">
+      <div class="modal-header">
+        <div>
+          <h3 class="modal-title">测试文档链路映射 &amp; 批次关联</h3>
+          <p id="link-modal-subtitle" class="modal-subtitle">设置同一批次标识或双向关联任意测试计划 / 测试点 / 测试用例 / 测试报告，实现一键互跳。</p>
+        </div>
+        <button id="btn-close-link-modal" class="icon-btn" type="button" title="关闭">✕</button>
+      </div>
+
+      <div class="link-suite-box">
+        <div class="link-suite-row">
+          <label for="link-suite-input" class="link-suite-label">所属批次 / 需求标识</label>
+          <input id="link-suite-input" type="text" class="text-input" placeholder="如：PC客户端升级二期 或 IndexTTS2.5（同批次文件自动互联）" />
+          <button id="btn-save-link-suite" class="btn btn-primary btn-sm" type="button">保存批次</button>
+        </div>
+        <div id="link-suite-suggestions" class="link-suite-suggestions"></div>
+      </div>
+
+      <div class="desktop-toolbar">
+        <input id="link-search-input" type="text" class="text-input" placeholder="搜索文件名、阶段（测试计划/测试点/测试用例/测试报告）以手动关联…" />
+      </div>
+
+      <div id="link-candidates-list" class="desktop-list"></div>
+
+      <div class="modal-footer">
+        <span id="link-modal-summary" class="modal-footer-info">已关联 0 个文件</span>
+        <div class="modal-footer-actions">
+          <button id="btn-done-link-modal" class="btn btn-primary" type="button">完成</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 智能分类建夹弹窗（按格式 MP3/WAV/JPG/PNG/MP4 与男声/女声/男性/女性自动归类） -->
+  <div id="organize-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-window modal-small">
+      <div class="modal-header">
+        <div>
+          <h3 id="organize-modal-title" class="modal-title">智能分类建夹</h3>
+          <p id="organize-modal-sub" class="modal-subtitle">在当前文件夹内按格式与特征自动创建子目录并归类（仅调整虚拟目录，不删改任何文件）。</p>
+        </div>
+        <button id="btn-close-organize-modal" class="icon-btn" type="button">✕</button>
+      </div>
+      <div class="modal-form-body">
+        <div id="organize-mode-list" class="organize-mode-list">
+          <button class="organize-mode-card active" type="button" data-organize-mode="format-attr">
+            <div class="organize-mode-head">
+              <span class="organize-mode-name">格式 + 男声/女声（性别/场景）多级分类</span>
+              <span class="organize-mode-tag">推荐</span>
+            </div>
+            <div class="organize-mode-desc">音频 → MP3/WAV/M4A/FLAC 下细分「男声 / 女声 / 批测音色 / 边界样本」；图片 → JPG/PNG 下细分「男性 / 女性」；视频 → MP4 下细分「男性 / 女性」。</div>
+          </button>
+          <button class="organize-mode-card" type="button" data-organize-mode="format">
+            <div class="organize-mode-head">
+              <span class="organize-mode-name">仅按文件格式建子夹</span>
+            </div>
+            <div class="organize-mode-desc">直接按扩展名创建 MP3、WAV、M4A、FLAC、JPG、PNG、MP4 等格式子文件夹。</div>
+          </button>
+          <button class="organize-mode-card" type="button" data-organize-mode="gender">
+            <div class="organize-mode-head">
+              <span class="organize-mode-name">仅按男声/女声（男性/女性）建子夹</span>
+            </div>
+            <div class="organize-mode-desc">直接按声线与人物性别创建「男声 / 女声」或「男性 / 女性」子文件夹。</div>
+          </button>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <span class="modal-footer-info">主目录仅保留：测试音频 · 测试图片 · 测试视频</span>
+        <div class="modal-footer-actions">
+          <button id="btn-cancel-organize-modal" class="btn btn-secondary" type="button">取消</button>
+          <button id="btn-confirm-organize-modal" class="btn btn-primary" type="button">立即分类</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 通用确认弹窗 -->
+  <div id="confirm-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-window modal-small">
+      <div class="modal-header">
+        <h3 id="confirm-title" class="modal-title">确认操作</h3>
+        <button id="btn-close-confirm" class="icon-btn" type="button">✕</button>
+      </div>
+      <div id="confirm-message" class="confirm-message"></div>
+      <div class="modal-footer">
+        <span class="modal-footer-info"></span>
+        <div class="modal-footer-actions">
+          <button id="btn-cancel-confirm" class="btn btn-secondary" type="button">取消</button>
+          <button id="btn-ok-confirm" class="btn btn-danger" type="button">确认</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast 提示容器 -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
