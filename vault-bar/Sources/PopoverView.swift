@@ -223,34 +223,70 @@ struct PopoverView: View {
         isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.065)
     }
 
+    // Apple macOS 26/27 原生 Liquid Glass 底层容器：
+    // macOS 26+ 直接透出 NSPopover 原生液态玻璃（零遮挡、含顶角箭头一体化折射）；低版本回退 NSVisualEffectView
+    @ViewBuilder
+    private var liquidPopoverBackdrop: some View {
+        if #available(macOS 26.0, *) {
+            ZStack {
+                Color.clear
+                if isDark {
+                    // 极轻光学微调，不破坏液态玻璃的真实折射通透感，同时保证深色文字对比度
+                    LinearGradient(
+                        colors: [Color.white.opacity(0.055), Color.clear, Color.black.opacity(0.10)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                }
+            }
+        } else {
+            ZStack {
+                VisualEffectBackdrop(isDark: isDark)
+                frostedBackdropOverlay
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func wrapLiquidGlassContainer<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        if #available(macOS 26.0, *) {
+            GlassEffectContainer(spacing: 10) {
+                content()
+            }
+        } else {
+            content()
+        }
+    }
+
     var body: some View {
         ZStack(alignment: .bottom) {
-            VisualEffectBackdrop(isDark: isDark)
-            frostedBackdropOverlay
+            liquidPopoverBackdrop
 
-            VStack(spacing: 0) {
-                headerBar
-                tabBar
-                Rectangle().fill(hairline).frame(height: 0.5)
+            wrapLiquidGlassContainer {
+                VStack(spacing: 0) {
+                    headerBar
+                    tabBar
+                    Rectangle().fill(hairline).frame(height: 0.5)
 
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(spacing: 8) {
-                        switch ui.selectedTab {
-                        case .overview:  overviewTab
-                        case .apps:      appsTab
-                        case .clipboard: clipboardTab
-                        case .vault:     vaultTab
-                        case .processes: processesTab
-                        case .tools:     toolsTab
+                    ScrollView(.vertical, showsIndicators: false) {
+                        VStack(spacing: 8) {
+                            switch ui.selectedTab {
+                            case .overview:  overviewTab
+                            case .apps:      appsTab
+                            case .clipboard: clipboardTab
+                            case .vault:     vaultTab
+                            case .processes: processesTab
+                            case .tools:     toolsTab
+                            }
                         }
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 8.5)
                     }
-                    .padding(.horizontal, 13)
-                    .padding(.vertical, 8.5)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                Rectangle().fill(hairline).frame(height: 0.5)
-                footerBar
+                    Rectangle().fill(hairline).frame(height: 0.5)
+                    footerBar
+                }
             }
 
             if let toast = actions.toastMessage {
@@ -260,17 +296,13 @@ struct PopoverView: View {
                         .foregroundColor(Color(red: 0.22, green: 0.85, blue: 0.56))
                     Text(toast)
                         .font(.system(size: 11.5, weight: .medium))
-                        .foregroundColor(isDark ? .white : .primary)
+                        .foregroundColor(.primary)
                         .lineLimit(1)
                 }
-                .padding(.horizontal, 13)
-                .padding(.vertical, 7.5)
-                .background(
-                    Capsule()
-                        .fill(isDark ? Color(red: 0.12, green: 0.13, blue: 0.16).opacity(0.96) : Color.white.opacity(0.96))
-                )
-                .overlay(Capsule().stroke(isDark ? Color.white.opacity(0.16) : Color.black.opacity(0.1), lineWidth: 0.8))
-                .shadow(color: .black.opacity(0.32), radius: 14, y: 6)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .liquidGlassCapsule(tint: nil, interactive: false, isDark: isDark)
+                .shadow(color: .black.opacity(0.26), radius: 14, y: 6)
                 .padding(.bottom, 48)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
@@ -403,20 +435,18 @@ struct PopoverView: View {
                 vault.openVaultApp()
                 onClosePopover()
             } label: {
-                HStack(spacing: 4) {
+                HStack(spacing: 4.5) {
                     Image(systemName: "arrow.up.forward.app.fill")
-                        .font(.system(size: 10.5))
+                        .symbolRenderingMode(.hierarchical)
+                        .font(.system(size: 10.5, weight: .semibold))
                     Text("打开 Vault")
                         .font(.system(size: 11, weight: .semibold))
+                        .tracking(-0.1)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5.5)
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(isDark ? Color.white.opacity(0.92) : Color(red: 0.1, green: 0.11, blue: 0.14))
-                )
-                .foregroundColor(isDark ? Color(red: 0.08, green: 0.09, blue: 0.11) : .white)
-                .shadow(color: .black.opacity(isDark ? 0.25 : 0.12), radius: 4, y: 1.5)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 6)
+                .foregroundColor(.primary)
+                .liquidGlassCapsule(tint: isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.06), interactive: true, isDark: isDark)
             }
             .buttonStyle(TactilePressStyle())
         }
@@ -425,13 +455,13 @@ struct PopoverView: View {
         .padding(.bottom, 8)
     }
 
-    // MARK: - Apple Liquid Glass Segmented Tabs（整块全区域可点击，顶部高光折射）
+    // MARK: - Apple Native Liquid Glass Segmented Tabs（整块全区域可点击，液态玻璃胶囊流光）
     private var tabBar: some View {
         HStack(spacing: 2) {
             ForEach(BarTab.allCases) { tab in
                 let active = ui.selectedTab == tab
                 Button {
-                    withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
                         ui.selectedTab = tab
                     }
                 } label: {
@@ -439,7 +469,7 @@ struct PopoverView: View {
                         Image(systemName: tab.symbol)
                             .symbolRenderingMode(.hierarchical)
                             .font(.system(size: 10.5, weight: active ? .semibold : .medium))
-                            .foregroundColor(active ? (isDark ? .white : .primary) : .secondary.opacity(0.82))
+                            .foregroundColor(active ? .primary : .secondary.opacity(0.85))
                         Text(tab.rawValue)
                             .font(.system(size: 11, weight: active ? .semibold : .medium))
                             .tracking(-0.15)
@@ -447,58 +477,15 @@ struct PopoverView: View {
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6.5)
-                    .background(
-                        ZStack {
-                            if active {
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(
-                                        isDark
-                                        ? LinearGradient(
-                                            colors: [Color.white.opacity(0.28), Color.white.opacity(0.13)],
-                                            startPoint: .top,
-                                            endPoint: .bottom
-                                        )
-                                        : LinearGradient(
-                                            colors: [Color.white, Color.white.opacity(0.94)],
-                                            startPoint: .top,
-                                            endPoint: .bottom
-                                        )
-                                    )
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                            .stroke(
-                                                isDark
-                                                ? LinearGradient(colors: [Color.white.opacity(0.48), Color.white.opacity(0.08)], startPoint: .top, endPoint: .bottom)
-                                                : LinearGradient(colors: [Color.black.opacity(0.04), Color.black.opacity(0.08)], startPoint: .top, endPoint: .bottom),
-                                                lineWidth: 0.7
-                                            )
-                                    )
-                                    .shadow(color: .black.opacity(isDark ? 0.36 : 0.08), radius: 5, y: 1.5)
-                            } else {
-                                Color.white.opacity(0.001)
-                            }
-                        }
-                    )
-                    .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .foregroundColor(active ? (isDark ? .white : .primary) : .secondary)
+                    .liquidGlassTabThumb(active: active, isDark: isDark)
+                    .contentShape(Capsule())
+                    .foregroundColor(active ? .primary : .secondary)
                 }
                 .buttonStyle(TactilePressStyle())
             }
         }
         .padding(3)
-        .background(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .fill(isDark ? Color.black.opacity(0.26) : Color.black.opacity(0.055))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .stroke(
-                    isDark
-                    ? LinearGradient(colors: [Color.black.opacity(0.25), Color.white.opacity(0.16)], startPoint: .top, endPoint: .bottom)
-                    : LinearGradient(colors: [Color.black.opacity(0.07), Color.white.opacity(0.5)], startPoint: .top, endPoint: .bottom),
-                    lineWidth: 0.7
-                )
-        )
+        .liquidGlassCapsule(tint: nil, clear: true, interactive: false, isDark: isDark)
         .padding(.horizontal, 13)
         .padding(.bottom, 9)
     }
@@ -546,17 +533,7 @@ struct PopoverView: View {
             }
             .padding(.vertical, 8.5)
             .padding(.horizontal, 4)
-            .background(
-                ZStack {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(.ultraThinMaterial)
-                        .opacity(isDark ? 0.45 : 0.7)
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(cardBg)
-                }
-            )
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(cardSpecularRim, lineWidth: 0.75))
-            .shadow(color: .black.opacity(isDark ? 0.28 : 0.045), radius: 10, y: 3)
+            .liquidGlassCard(cornerRadius: 16, isDark: isDark)
 
             // 2. 屏幕与效率快手 2x2
             sectionCard(title: "屏幕与效率快手", icon: "sparkles") {
@@ -646,22 +623,15 @@ struct PopoverView: View {
                             }
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 5.5)
-                            .background(
-                                RoundedRectangle(cornerRadius: 7.5, style: .continuous)
-                                    .fill(selected ? (isDark ? Color.white.opacity(0.14) : Color.white.opacity(0.92)) : Color.clear)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 7.5, style: .continuous)
-                                    .stroke(selected ? (isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.08)) : Color.clear, lineWidth: 0.5)
-                            )
+                            .liquidGlassTabThumb(active: selected, isDark: isDark)
                             .foregroundColor(selected ? .primary : .secondary)
-                            .contentShape(Rectangle())
+                            .contentShape(Capsule())
                         }
                         .buttonStyle(TactilePressStyle())
                     }
                 }
                 .padding(3)
-                .background(subCardBg, in: RoundedRectangle(cornerRadius: 9.5, style: .continuous))
+                .liquidGlassCapsule(tint: nil, clear: true, interactive: false, isDark: isDark)
 
                 if ui.wellnessMode == "pomodoro" {
                     if actions.pomoRemainingSec > 0 {
@@ -714,9 +684,8 @@ struct PopoverView: View {
                                             .font(.system(size: 11, weight: .medium))
                                             .frame(maxWidth: .infinity)
                                             .padding(.vertical, 6.5)
-                                            .background(subCardBg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(cardStroke.opacity(0.6), lineWidth: 0.5))
                                             .foregroundColor(.primary)
+                                            .liquidGlassCapsule(tint: nil, interactive: true, isDark: isDark)
                                     }
                                     .buttonStyle(TactilePressStyle())
                                 }
@@ -798,9 +767,8 @@ struct PopoverView: View {
                                             .font(.system(size: 10.5, weight: .medium))
                                             .frame(maxWidth: .infinity)
                                             .padding(.vertical, 5)
-                                            .background(subCardBg, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                                            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(cardStroke.opacity(0.6), lineWidth: 0.5))
                                             .foregroundColor(.primary)
+                                            .liquidGlassCapsule(tint: nil, interactive: true, isDark: isDark)
                                     }
                                     .buttonStyle(TactilePressStyle())
                                 }
@@ -820,17 +788,10 @@ struct PopoverView: View {
                                     Text(actions.waterEnabled ? "下次 \(actions.waterFormatted)" : "已关闭提醒")
                                         .font(.system(size: 11, weight: .semibold, design: .monospaced))
                                 }
-                                .padding(.horizontal, 9)
+                                .padding(.horizontal, 10)
                                 .padding(.vertical, 5)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .fill(actions.waterEnabled ? Color.cyan.opacity(0.2) : subCardBg)
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .stroke(actions.waterEnabled ? Color.cyan.opacity(0.45) : cardStroke.opacity(0.6), lineWidth: 0.6)
-                                )
-                                .foregroundColor(actions.waterEnabled ? Color(red: 0.34, green: 0.86, blue: 0.98) : .secondary)
+                                .foregroundColor(actions.waterEnabled ? Color(red: 0.36, green: 0.88, blue: 0.98) : .secondary)
+                                .liquidGlassCapsule(tint: actions.waterEnabled ? Color.cyan.opacity(0.32) : nil, interactive: true, isDark: isDark)
                             }
                             .buttonStyle(TactilePressStyle())
 
@@ -852,10 +813,10 @@ struct PopoverView: View {
                                     Text("喝一杯")
                                         .font(.system(size: 11, weight: .semibold))
                                 }
-                                .padding(.horizontal, 9)
+                                .padding(.horizontal, 10)
                                 .padding(.vertical, 5)
-                                .background(Color(red: 0.16, green: 0.72, blue: 0.92), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                                 .foregroundColor(.white)
+                                .liquidGlassCapsule(tint: Color(red: 0.14, green: 0.72, blue: 0.96).opacity(0.85), interactive: true, isDark: isDark)
                             }
                             .buttonStyle(TactilePressStyle())
                         }
@@ -873,15 +834,8 @@ struct PopoverView: View {
                                         .font(.system(size: 10.5, weight: active ? .semibold : .medium))
                                         .frame(maxWidth: .infinity)
                                         .padding(.vertical, 4.5)
-                                        .background(
-                                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                                .fill(active ? Color.cyan.opacity(0.22) : subCardBg)
-                                        )
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                                .stroke(active ? Color.cyan.opacity(0.45) : cardStroke.opacity(0.55), lineWidth: 0.5)
-                                        )
-                                        .foregroundColor(active ? Color(red: 0.36, green: 0.88, blue: 0.98) : .secondary)
+                                        .foregroundColor(active ? Color(red: 0.38, green: 0.90, blue: 1.0) : .secondary)
+                                        .liquidGlassCapsule(tint: active ? Color.cyan.opacity(0.34) : nil, interactive: true, isDark: isDark)
                                 }
                                 .buttonStyle(TactilePressStyle())
                             }
@@ -890,17 +844,7 @@ struct PopoverView: View {
                 }
             }
             .padding(9.5)
-            .background(
-                ZStack {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(.ultraThinMaterial)
-                        .opacity(isDark ? 0.45 : 0.7)
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(cardBg)
-                }
-            )
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(cardSpecularRim, lineWidth: 0.75))
-            .shadow(color: .black.opacity(isDark ? 0.28 : 0.045), radius: 10, y: 3)
+            .liquidGlassCard(cornerRadius: 16, isDark: isDark)
 
             if !actions.pickedColors.isEmpty {
                 sectionCard(title: "最近取色记录", icon: "paintpalette.fill") {
@@ -956,10 +900,9 @@ struct PopoverView: View {
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(.horizontal, 10)
+                .padding(.horizontal, 11)
                 .padding(.vertical, 7)
-                .background(cardBg, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(cardStroke, lineWidth: 0.6))
+                .liquidGlassCapsule(tint: nil, interactive: false, isDark: isDark)
 
                 Button {
                     withAnimation(.easeOut(duration: 0.15)) { ui.appGridMode.toggle() }
@@ -968,8 +911,7 @@ struct PopoverView: View {
                         .font(.system(size: 11.5))
                         .foregroundColor(.secondary)
                         .frame(width: 30, height: 30)
-                        .background(cardBg, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(cardStroke, lineWidth: 0.6))
+                        .liquidGlassCapsule(tint: nil, interactive: true, isDark: isDark)
                 }
                 .buttonStyle(TactilePressStyle())
                 .help(ui.appGridMode ? "切换列表视图" : "切换图标网格")
@@ -982,8 +924,7 @@ struct PopoverView: View {
                         .font(.system(size: 11.5))
                         .foregroundColor(.secondary)
                         .frame(width: 30, height: 30)
-                        .background(cardBg, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(cardStroke, lineWidth: 0.6))
+                        .liquidGlassCapsule(tint: nil, interactive: true, isDark: isDark)
                 }
                 .buttonStyle(TactilePressStyle())
                 .help("刷新应用列表")
@@ -1009,16 +950,9 @@ struct PopoverView: View {
                         .font(.system(size: 10.5, weight: active ? .semibold : .medium))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 5.5)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(active ? (isDark ? Color.white.opacity(0.18) : Color.black.opacity(0.85)) : subCardBg)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .stroke(active ? (isDark ? Color.white.opacity(0.18) : Color.clear) : cardStroke.opacity(0.55), lineWidth: 0.5)
-                        )
-                        .foregroundColor(active ? .white : .secondary)
-                        .contentShape(Rectangle())
+                        .foregroundColor(active ? .primary : .secondary)
+                        .liquidGlassCapsule(tint: active ? (isDark ? Color.white.opacity(0.22) : Color.black.opacity(0.10)) : nil, interactive: true, isDark: isDark)
+                        .contentShape(Capsule())
                     }
                     .buttonStyle(TactilePressStyle())
                 }
@@ -1944,9 +1878,9 @@ struct PopoverView: View {
                         .font(.system(size: 11, weight: .medium))
                         .foregroundColor(actions.launchAtLogin ? .primary : .secondary)
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(subCardBg, in: Capsule())
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4.5)
+                .liquidGlassCapsule(tint: actions.launchAtLogin ? Color.green.opacity(0.18) : nil, interactive: true, isDark: isDark)
             }
             .buttonStyle(TactilePressStyle())
 
@@ -1973,9 +1907,9 @@ struct PopoverView: View {
                         .font(.system(size: 10.5, weight: .medium))
                 }
                 .foregroundColor(.secondary)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(subCardBg, in: Capsule())
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4.5)
+                .liquidGlassCapsule(tint: nil, interactive: true, isDark: isDark)
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
@@ -1986,8 +1920,9 @@ struct PopoverView: View {
                 Text("退出")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundColor(.secondary)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 4)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4.5)
+                    .liquidGlassCapsule(tint: nil, interactive: true, isDark: isDark)
             }
             .buttonStyle(TactilePressStyle())
         }
@@ -2063,17 +1998,7 @@ struct PopoverView: View {
             content()
         }
         .padding(9.5)
-        .background(
-            ZStack {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(.ultraThinMaterial)
-                    .opacity(isDark ? 0.45 : 0.7)
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(cardBg)
-            }
-        )
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(cardSpecularRim, lineWidth: 0.75))
-        .shadow(color: .black.opacity(isDark ? 0.28 : 0.045), radius: 10, y: 3)
+        .liquidGlassCard(cornerRadius: 16, isDark: isDark)
     }
 
     private func actionTile(icon: String, title: String, sub: String, tint: Color, action: @escaping () -> Void) -> some View {
@@ -2126,8 +2051,7 @@ struct PopoverView: View {
             }
             .padding(.horizontal, 8.5)
             .padding(.vertical, 6.5)
-            .background(subCardBg, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(tileSpecularRim, lineWidth: 0.55))
+            .liquidGlassInteractiveCard(cornerRadius: 12, tint: nil, isDark: isDark)
         }
         .buttonStyle(TactilePressStyle())
     }
@@ -2136,7 +2060,8 @@ struct PopoverView: View {
         Button(action: action) {
             VStack(spacing: 4) {
                 Image(systemName: icon)
-                    .font(.system(size: 13, weight: .semibold))
+                    .symbolRenderingMode(.hierarchical)
+                    .font(.system(size: 13.5, weight: .semibold))
                     .foregroundColor(tint)
                 Text(title)
                     .font(.system(size: 11, weight: .semibold))
@@ -2149,8 +2074,7 @@ struct PopoverView: View {
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 9)
-            .background(cardBg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(cardSpecularRim, lineWidth: 0.6))
+            .liquidGlassInteractiveCard(cornerRadius: 13, tint: nil, isDark: isDark)
         }
         .buttonStyle(TactilePressStyle())
     }
@@ -2159,7 +2083,8 @@ struct PopoverView: View {
         Button(action: action) {
             VStack(spacing: 5) {
                 Image(systemName: icon)
-                    .font(.system(size: 13, weight: .medium))
+                    .symbolRenderingMode(.hierarchical)
+                    .font(.system(size: 13.5, weight: .medium))
                     .foregroundColor(Color(red: 0.42, green: 0.72, blue: 1.0))
                 Text(title)
                     .font(.system(size: 10.5, weight: .medium))
@@ -2168,8 +2093,7 @@ struct PopoverView: View {
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 8)
-            .background(subCardBg, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(tileSpecularRim, lineWidth: 0.5))
+            .liquidGlassInteractiveCard(cornerRadius: 11, tint: nil, isDark: isDark)
         }
         .buttonStyle(TactilePressStyle())
     }
@@ -2177,7 +2101,7 @@ struct PopoverView: View {
     private func controlCenterTile(icon: String, title: String, active: Bool, tint: Color, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 5) {
-                // Apple Control Center 立体磨砂球形图标
+                // Apple Control Center 立体液态玻璃球形图标
                 ZStack {
                     Circle()
                         .fill(
@@ -2185,14 +2109,14 @@ struct PopoverView: View {
                             ? AnyShapeStyle(LinearGradient(colors: [tint.opacity(1.0), tint.opacity(0.76)], startPoint: .topLeading, endPoint: .bottomTrailing))
                             : AnyShapeStyle(
                                 isDark
-                                ? LinearGradient(colors: [Color.white.opacity(0.16), Color.white.opacity(0.06)], startPoint: .top, endPoint: .bottom)
-                                : LinearGradient(colors: [Color.black.opacity(0.09), Color.black.opacity(0.045)], startPoint: .top, endPoint: .bottom)
+                                ? LinearGradient(colors: [Color.white.opacity(0.18), Color.white.opacity(0.06)], startPoint: .top, endPoint: .bottom)
+                                : LinearGradient(colors: [Color.black.opacity(0.08), Color.black.opacity(0.04)], startPoint: .top, endPoint: .bottom)
                             )
                         )
                     Circle()
                         .fill(
                             LinearGradient(
-                                colors: [Color.white.opacity(active ? 0.34 : (isDark ? 0.14 : 0.45)), Color.clear],
+                                colors: [Color.white.opacity(active ? 0.36 : (isDark ? 0.16 : 0.45)), Color.clear],
                                 startPoint: .top,
                                 endPoint: .center
                             )
@@ -2200,7 +2124,7 @@ struct PopoverView: View {
                     Circle()
                         .stroke(
                             LinearGradient(
-                                colors: [Color.white.opacity(active ? 0.52 : (isDark ? 0.24 : 0.65)), Color.white.opacity(0.04)],
+                                colors: [Color.white.opacity(active ? 0.56 : (isDark ? 0.28 : 0.65)), Color.white.opacity(0.05)],
                                 startPoint: .top,
                                 endPoint: .bottom
                             ),
@@ -2209,7 +2133,7 @@ struct PopoverView: View {
                     Image(systemName: icon)
                         .symbolRenderingMode(.hierarchical)
                         .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundColor(active ? .white : (isDark ? Color.white.opacity(0.88) : .primary.opacity(0.78)))
+                        .foregroundColor(active ? .white : (isDark ? Color.white.opacity(0.90) : .primary.opacity(0.80)))
                         .shadow(color: active ? .black.opacity(0.22) : .clear, radius: 1.5, y: 0.5)
                 }
                 .frame(width: 28, height: 28)
@@ -2223,19 +2147,7 @@ struct PopoverView: View {
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 6.5)
-            .background(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(active ? tint.opacity(isDark ? 0.16 : 0.10) : subCardBg)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .stroke(
-                        active
-                        ? LinearGradient(colors: [tint.opacity(0.50), tint.opacity(0.12)], startPoint: .top, endPoint: .bottom)
-                        : tileSpecularRim,
-                        lineWidth: 0.55
-                    )
-            )
+            .liquidGlassInteractiveCard(cornerRadius: 13, tint: active ? tint.opacity(0.38) : nil, isDark: isDark)
         }
         .buttonStyle(TactilePressStyle())
     }
@@ -2258,6 +2170,108 @@ struct PopoverView: View {
         group.notify(queue: .main) {
             guard !urls.isEmpty else { return }
             vault.importFiles(urls) { msg in actions.showToast(msg) }
+        }
+    }
+}
+
+private extension View {
+    /// Apple 原生 Liquid Glass 浮动玻璃卡片（macOS 26+ 原生 GPU 光学折射，低版本平滑降级为磨砂玻璃）
+    @ViewBuilder
+    func liquidGlassCard(cornerRadius: CGFloat = 16, isDark: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        if #available(macOS 26.0, *) {
+            self
+                .glassEffect(.regular, in: shape)
+        } else {
+            self
+                .background(.ultraThinMaterial, in: shape)
+                .overlay(
+                    shape.stroke(
+                        LinearGradient(
+                            colors: [Color.white.opacity(isDark ? 0.30 : 0.85), Color.white.opacity(0.04)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.7
+                    )
+                )
+        }
+    }
+
+    /// Apple 原生交互式 Liquid Glass 磁贴（悬停与按压自带真实液态流光与光学折射）
+    @ViewBuilder
+    func liquidGlassInteractiveCard(cornerRadius: CGFloat = 12, tint: Color? = nil, isDark: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        if #available(macOS 26.0, *) {
+            if let tint = tint {
+                self.glassEffect(.regular.tint(tint).interactive(), in: shape)
+            } else {
+                self.glassEffect(.regular.interactive(), in: shape)
+            }
+        } else {
+            self
+                .background(
+                    shape.fill(tint ?? (isDark ? Color.white.opacity(0.07) : Color.black.opacity(0.04)))
+                )
+                .overlay(
+                    shape.stroke(
+                        LinearGradient(
+                            colors: [Color.white.opacity(isDark ? 0.18 : 0.75), Color.white.opacity(0.03)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.55
+                    )
+                )
+        }
+    }
+
+    /// Apple 原生 Liquid Glass 胶囊（支持 clear 透明槽 / tint 染色 / interactive 交互光晕）
+    @ViewBuilder
+    func liquidGlassCapsule(tint: Color? = nil, clear: Bool = false, interactive: Bool = true, isDark: Bool) -> some View {
+        if #available(macOS 26.0, *) {
+            if clear {
+                if interactive {
+                    self.glassEffect(.clear.interactive(), in: Capsule())
+                } else {
+                    self.glassEffect(.clear, in: Capsule())
+                }
+            } else if let tint = tint {
+                if interactive {
+                    self.glassEffect(.regular.tint(tint).interactive(), in: Capsule())
+                } else {
+                    self.glassEffect(.regular.tint(tint), in: Capsule())
+                }
+            } else {
+                if interactive {
+                    self.glassEffect(.regular.interactive(), in: Capsule())
+                } else {
+                    self.glassEffect(.regular, in: Capsule())
+                }
+            }
+        } else {
+            self
+                .background(
+                    Capsule().fill(tint ?? (clear ? (isDark ? Color.black.opacity(0.24) : Color.black.opacity(0.055)) : (isDark ? Color.white.opacity(0.09) : Color.white.opacity(0.8))))
+                )
+        }
+    }
+
+    /// Liquid Glass 分段标签选中滑块
+    @ViewBuilder
+    func liquidGlassTabThumb(active: Bool, isDark: Bool) -> some View {
+        if active {
+            if #available(macOS 26.0, *) {
+                self.glassEffect(.regular.interactive(), in: Capsule())
+            } else {
+                self
+                    .background(
+                        Capsule().fill(isDark ? Color.white.opacity(0.22) : Color.white)
+                    )
+                    .shadow(color: .black.opacity(0.18), radius: 4, y: 1)
+            }
+        } else {
+            self.background(Color.white.opacity(0.001))
         }
     }
 }
