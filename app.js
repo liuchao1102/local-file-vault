@@ -2473,20 +2473,108 @@
     );
   }
 
+  var POSTER_ACCENTS = [
+    { color: '#93c5fd', rgb: '147, 197, 253' }, // 冰川天蓝（Space Explorer）
+    { color: '#fde047', rgb: '253, 224, 71' },  // 鎏金琥珀（Dark Adventure）
+    { color: '#fb7185', rgb: '251, 113, 133' }, // 珊瑚粉红（Cooking Game）
+    { color: '#d8b4fe', rgb: '216, 180, 254' }, // 幻彩丁香紫（Nature-Themed）
+    { color: '#a3e635', rgb: '163, 230, 53' },  // 霓虹青柠（Ocean Adventure）
+    { color: '#67e8f9', rgb: '103, 232, 249' }  // 极光青蓝
+  ];
+
+  function getPosterAccent(slotIdx) {
+    var idx = ((slotIdx || 0) % POSTER_ACCENTS.length + POSTER_ACCENTS.length) % POSTER_ACCENTS.length;
+    return POSTER_ACCENTS[idx];
+  }
+
+  function buildPosterCarouselCardHtml(item, slotIdx) {
+    var extLabel = (item.ext || item.category || 'FILE').toUpperCase().slice(0, 6);
+    var extLower = (item.ext || '').toLowerCase();
+    var isImg = !!IMAGE_EXTS[extLower];
+    var isVid = !!VIDEO_EXTS[extLower];
+    var isAudio = !!AUDIO_EXTS[extLower];
+    var hasThumb = supportsRealThumb(item);
+    var thumbUrl = '/api/thumb?id=' + encodeURIComponent(item.id) + '&r=8&v=' + (item.updatedAt || 0);
+
+    var mediaLayer = '';
+    if (hasThumb) {
+      var fitCls = (isImg || isVid) ? 'poster-bg-img is-photo' : 'poster-bg-img is-doc';
+      mediaLayer =
+        '<img class="ring-card-thumb ' + fitCls + '" src="' + thumbUrl + '" alt="" loading="lazy" draggable="false" />' +
+        (isVid ? '<span class="poster-play-badge" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M5.5 3.6l7 4.4-7 4.4V3.6z" fill="#fff"/></svg></span>' : '');
+    } else if (isAudio) {
+      mediaLayer =
+        '<div class="poster-fallback-art is-audio">' +
+          '<div class="poster-wave-bars">' +
+            '<span style="height:26%"></span><span style="height:54%"></span><span style="height:82%"></span><span style="height:46%"></span><span style="height:94%"></span><span style="height:64%"></span><span style="height:38%"></span><span style="height:74%"></span><span style="height:48%"></span><span style="height:30%"></span>' +
+          '</div>' +
+        '</div>';
+    } else {
+      mediaLayer =
+        '<div class="poster-fallback-art">' +
+          fileTypeIconSvg(item.category, 46) +
+        '</div>';
+    }
+
+    var cleanTitle = String(item.name || '').replace(/\.[^.]{1,8}$/, '') || item.name;
+    var tagsArr = Array.isArray(item.tags) ? item.tags.slice(0, 3) : [];
+    var descParts = [];
+    if (item.note) {
+      descParts.push(item.note);
+    } else {
+      descParts.push(item.category + ' · ' + (item.from === 'desktop' ? '桌面双向同步' : '本地文件库归档'));
+      if (tagsArr.length > 0) descParts.push('标签：' + tagsArr.join(' · '));
+      else descParts.push('更新于 ' + formatRelativeTime(item.updatedAt || item.createdAt));
+    }
+    var descText = descParts.join('，');
+    var sizeText = formatSize(item.size);
+    var statRight = item.starred
+      ? '已收藏'
+      : ((item.versions || 1) > 1 ? ('v' + item.versions) : formatRelativeTime(item.updatedAt || item.createdAt).replace('刚刚更新', '刚刚'));
+
+    return (
+      '<div class="poster-card">' +
+        '<div class="poster-media">' + mediaLayer + '</div>' +
+        '<div class="poster-scrim" aria-hidden="true"></div>' +
+        '<div class="poster-top-notch">' + escapeHtml(extLabel) + '</div>' +
+        '<div class="poster-bottom">' +
+          '<div class="poster-copy">' +
+            '<div class="poster-title" title="' + escapeHtml(item.name) + '">' + escapeHtml(cleanTitle) + '</div>' +
+            '<div class="poster-desc">' + escapeHtml(descText) + '</div>' +
+          '</div>' +
+          '<div class="poster-footer">' +
+            '<button class="poster-cta-btn" type="button" data-poster-open="' + escapeHtml(item.id) + '">打开预览</button>' +
+            '<div class="poster-stats">' +
+              '<span class="poster-stat stat-size">' +
+                '<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 4.5A1.5 1.5 0 014.5 3h3l1.3 1.3h2.7A1.5 1.5 0 0113 5.8v5.7a1.5 1.5 0 01-1.5 1.5h-7A1.5 1.5 0 013 11.5v-7z" stroke="currentColor" stroke-width="1.4"/></svg>' +
+                '<span>' + escapeHtml(sizeText) + '</span>' +
+              '</span>' +
+              '<span class="poster-stat stat-meta">' +
+                '<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M8 2.2l1.65 3.35 3.7.54-2.68 2.61.63 3.68L8 10.64l-3.3 1.74.63-3.68-2.68-2.61 3.7-.54L8 2.2z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"' + (item.starred ? ' fill="currentColor"' : '') + '/></svg>' +
+                '<span>' + escapeHtml(statRight) + '</span>' +
+              '</span>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+      '</div>'
+    );
+  }
+
   function createRingCardNode(item, slotIdx) {
-    var theme = getCardTheme(item);
+    var accent = getPosterAccent(slotIdx);
     var card = document.createElement('div');
     card.className = 'ring-card';
     card.setAttribute('data-ring-id', item.id);
-    card.style.setProperty('--card-accent', theme.color);
-    card.style.setProperty('--card-rgb', theme.rgb);
-    card.style.setProperty('--card-glow', theme.glow);
+    card.style.setProperty('--poster-accent', accent.color);
+    card.style.setProperty('--poster-rgb', accent.rgb);
+    card.style.setProperty('--card-accent', accent.color);
+    card.style.setProperty('--card-rgb', accent.rgb);
+    card.style.setProperty('--card-glow', 'rgba(' + accent.rgb + ', 0.28)');
 
     card.innerHTML =
-      '<div class="ring-card-shell">' +
+      '<div class="ring-card-shell poster-shell">' +
         '<div class="ring-card-sweep"></div>' +
-        buildObsidianArtifactCardHtml(item, slotIdx, '') +
-        '<div class="ring-card-vignette"></div>' +
+        buildPosterCarouselCardHtml(item, slotIdx) +
       '</div>';
 
     var img = card.querySelector('img.ring-card-thumb');
@@ -2497,12 +2585,11 @@
         }
       });
       img.addEventListener('error', function () {
-        var frame = img.parentNode;
-        if (!frame) return;
-        frame.innerHTML =
-          '<div class="ring-card-doc">' +
-            fileTypeIconSvg(item.category, 34) +
-            '<span class="card-3d-ext-pill">' + escapeHtml(item.ext || item.category) + '</span>' +
+        var mediaBox = img.parentNode;
+        if (!mediaBox) return;
+        mediaBox.innerHTML =
+          '<div class="poster-fallback-art">' +
+            fileTypeIconSvg(item.category, 46) +
           '</div>';
       });
     }
@@ -2556,15 +2643,15 @@
     }
 
     var vpW = els.ringViewport.clientWidth || 960;
-    var radiusX = Math.min(vpW * 0.39, 420);
-    var radiusZ = Math.min(vpW * 0.31, 330);
+    var firstCard = els.ringTrack.firstElementChild;
+    var cardW = (firstCard && firstCard.offsetWidth) || Math.min(320, Math.max(248, window.innerHeight * 0.32));
 
     var centerFloat = state.ringCurrent;
     var centerInt = Math.round(centerFloat);
     var activeIdx = modIndex(centerInt, n);
 
-    // 虚拟化 3D 环形槽位：最多同屏渲染 9 张卡片，保持视觉清爽聚焦、120fps 顺滑
-    var halfWin = Math.min(4, Math.floor((n - 1) / 2));
+    // 5 张沉浸式对称扇形封面流（-2 / -1 / 0 / +1 / +2），拖动旋转时平滑淡入淡出
+    var halfWin = Math.min(3, Math.floor((n - 1) / 2));
     var visibleMap = {};
     var visibleEntries = [];
 
@@ -2576,7 +2663,7 @@
       var delta = (centerInt + offset) - centerFloat;
       visibleEntries.push({ item: item, idx: idx, delta: delta });
     }
-    if (n > 1 && n <= 8 && visibleEntries.length < n) {
+    if (n > 1 && n <= 6 && visibleEntries.length < n) {
       var backOffset = halfWin + 1;
       var bIdx = modIndex(centerInt + backOffset, n);
       var bItem = list[bIdx];
@@ -2594,9 +2681,9 @@
       }
     });
 
-    // 少量文件采用宽裕的 3D 扇形倾角，多文件舒展环形景深
-    var slotCount = Math.min(n, 9);
-    var stepAngle = n === 1 ? 0 : (n <= 4 ? 0.96 : (Math.PI * 2) / Math.max(slotCount, 6));
+    // 精确复刻参考图 5 卡对称剧场扇形排布：中心居中直视，左右两翼向内优雅折角层叠
+    var stepX1 = Math.min(cardW * 0.68, vpW * 0.205);
+    var stepX2 = Math.min(cardW * 0.56, vpW * 0.165);
 
     visibleEntries.forEach(function (entry) {
       var id = entry.item.id;
@@ -2607,38 +2694,35 @@
         els.ringTrack.appendChild(node);
       }
 
-      var angle = entry.delta * stepAngle;
-      var sinA = Math.sin(angle);
-      var cosA = Math.cos(angle);
-      var x = sinA * radiusX;
-      var z = (cosA - 1) * radiusZ;
-      var y = (1 - cosA) * 18;
-      var rotY = Math.max(-64, Math.min(64, -(angle * 180 / Math.PI) * 0.78));
-      var frontness = (cosA + 1) / 2;
-      var isCenter = Math.abs(entry.delta) < 0.35;
-      // 中心卡片最高精确到 1.000 原生像素比例（杜绝 >1 放大导致的模糊），侧卡平滑缩小拉开景深
-      var focusCurve = Math.pow(frontness, 1.55);
-      var scale = 0.60 + 0.40 * focusCurve;
-      var brightness = (0.46 + 0.54 * focusCurve).toFixed(2);
-      var blurPx = isCenter ? 0 : Math.min(2.2, (1 - focusCurve) * 2.4);
+      var delta = entry.delta;
+      var absD = Math.abs(delta);
+      var sign = delta < 0 ? -1 : (delta > 0 ? 1 : 0);
+      var isCenter = absD < 0.35;
 
-      var edgeFade = n > 9 ? Math.max(0, Math.min(1, 1 - Math.max(0, Math.abs(entry.delta) - 3.2) / 1.1)) : 1;
-      var baseOpacity = frontness > 0.55 ? (0.76 + 0.24 * focusCurve) : Math.max(0.2, frontness * 1.25);
-      var opacity = (isCenter ? 1 : baseOpacity) * edgeFade;
-      var zIndex = Math.round(frontness * 100);
+      var x = absD <= 1
+        ? delta * stepX1
+        : sign * (stepX1 + (absD - 1) * stepX2);
+      var z = -absD * 92;
+      var y = absD * 10 + Math.pow(absD, 1.45) * 4;
+      // 左侧卡向左外扬 (+deg)，右侧卡向右外扬 (-deg)，形成参考图同款凹面剧场透视
+      var rotY = Math.max(-32, Math.min(32, -delta * 16.5));
+      var scale = Math.max(0.56, 1 - absD * 0.14);
+      var brightness = Math.max(0.58, 1 - absD * 0.14).toFixed(2);
+      var opacity = absD <= 2.15
+        ? Math.max(0.78, 1 - absD * 0.085)
+        : Math.max(0, 1 - (absD - 2.15) / 0.65);
+      var zIndex = Math.round(100 - absD * 26);
 
       var tx = Math.abs(x) < 0.4 ? 0 : Math.round(x);
       var ty = Math.abs(y) < 0.4 ? 0 : Math.round(y);
       var tz = Math.abs(z) < 0.4 ? 0 : Math.round(z);
       var ryStr = Math.abs(rotY) < 0.1 ? '0deg' : (rotY.toFixed(2) + 'deg');
 
-      node.style.transform = isCenter && Math.abs(entry.delta) < 0.01
+      node.style.transform = isCenter && absD < 0.01
         ? 'none'
         : ('translate3d(' + tx + 'px, ' + ty + 'px, ' + tz + 'px) rotateY(' + ryStr + ') scale(' + scale.toFixed(3) + ')');
       node.style.opacity = opacity.toFixed(3);
-      node.style.filter = isCenter
-        ? 'none'
-        : ('brightness(' + brightness + ')' + (blurPx > 0.15 ? ' blur(' + blurPx.toFixed(1) + 'px)' : ''));
+      node.style.filter = isCenter ? 'none' : ('brightness(' + brightness + ')');
       node.style.zIndex = String(zIndex);
       node.classList.toggle('is-center', isCenter);
       node.setAttribute('data-ring-idx', String(entry.idx));
@@ -6282,10 +6366,14 @@
         state.ringTarget = Math.round(state.ringTarget);
         ensureRingLoop();
       } else if (!isCancel && clickedCard) {
-        // 未拖动视为点击卡片：中央焦点卡直接打开预览，侧边卡平滑旋至中央
+        // 点击左下角「打开预览」角标按钮直接打开；否则中央卡打开预览，侧卡旋至中央
+        var ctaBtn = e && e.target ? e.target.closest('[data-poster-open]') : null;
         var id = clickedCard.getAttribute('data-ring-id');
         var idx = Number(clickedCard.getAttribute('data-ring-idx'));
-        if (clickedCard.classList.contains('is-center')) {
+        if (ctaBtn) {
+          var openId = ctaBtn.getAttribute('data-poster-open') || id;
+          if (openId) openPreview(openId);
+        } else if (clickedCard.classList.contains('is-center')) {
           if (id) openPreview(id);
         } else if (!Number.isNaN(idx)) {
           spinRingToIndex(idx);
