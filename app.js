@@ -3000,7 +3000,7 @@
           : '实时同步 · 已暂停'
       );
       els.twoWaySyncLabel.innerHTML = syncOn
-        ? ('<span>实时同步</span>' + (linkedCnt > 0 ? ('<span class="twoway-count">' + linkedCnt + '</span>') : ''))
+        ? ('<span>实时同步</span>' + (linkedCnt > 0 ? ('<span class="twoway-count">' + linkedCnt + ' 项</span>') : ''))
         : '<span>同步已暂停</span>';
     }
 
