@@ -545,6 +545,7 @@
     btnCloseConfirm: document.getElementById('btn-close-confirm'),
     btnCancelConfirm: document.getElementById('btn-cancel-confirm'),
     btnOkConfirm: document.getElementById('btn-ok-confirm'),
+    contextMenu: document.getElementById('vault-context-menu'),
     toastContainer: document.getElementById('toast-container')
   };
 
@@ -766,96 +767,100 @@
   // 侧栏与搜索列表专用的 Iconsax Two-Tone Bulk 精致语义图标（16~20px 零杂讯、双层半透玻璃质感）
   function sidebarSemanticSvg(emblemKey, c, sz) {
     var s = sz || 17;
+    var cut = 'var(--sidebar-icon-cut, #151519)';
     var body = '';
     if (emblemKey === '视频') {
       body =
-        '<rect x="2.8" y="4.5" width="18.4" height="15" rx="4.2" fill="' + c + '" fill-opacity="0.18" stroke="' + c + '" stroke-width="1.65" stroke-opacity="0.52"/>' +
-        '<path d="M10.2 9.1L15.4 12L10.2 14.9V9.1Z" fill="' + c + '" stroke="' + c + '" stroke-width="1.1" stroke-linejoin="round"/>';
+        '<rect x="2.4" y="4.2" width="19.2" height="15.6" rx="4.4" fill="' + c + '"/>' +
+        '<path d="M10 8.8L15.6 12L10 15.2V8.8Z" fill="' + cut + '"/>';
     } else if (emblemKey === '图片') {
       body =
-        '<rect x="3" y="3.5" width="18" height="17" rx="4.5" fill="' + c + '" fill-opacity="0.18" stroke="' + c + '" stroke-width="1.65" stroke-opacity="0.52"/>' +
-        '<circle cx="8.8" cy="8.8" r="1.75" fill="' + c + '"/>' +
-        '<path d="M4.2 17.2L9.1 12.6C9.7 12.05 10.65 12.08 11.2 12.66L13.2 14.7L15.4 12.7C16 12.15 16.92 12.18 17.48 12.76L20 15.4" stroke="' + c + '" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>';
+        '<rect x="2.6" y="3.4" width="18.8" height="17.2" rx="4.6" fill="' + c + '"/>' +
+        '<circle cx="8.6" cy="8.6" r="1.75" fill="' + cut + '"/>' +
+        '<path d="M4.2 17.6L9.1 12.6C9.7 12.02 10.65 12.04 11.22 12.64L13.1 14.6L15.3 12.5C15.9 11.94 16.82 11.98 17.38 12.56L20 15.4V17.4C20 18.8 18.8 19.6 17.4 19.6H6.6C5.1 19.6 4.2 18.7 4.2 17.6Z" fill="' + cut + '" opacity="0.88"/>';
     } else if (emblemKey === '文档') {
       body =
-        '<path d="M6.6 3H13.5L19 8.4V17.4C19 19.4 17.5 21 15.4 21H6.6C4.6 21 3.5 19.4 3.5 17.4V6.6C3.5 4.6 4.6 3 6.6 3Z" fill="' + c + '" fill-opacity="0.18" stroke="' + c + '" stroke-width="1.65" stroke-opacity="0.52" stroke-linejoin="round"/>' +
-        '<path d="M8.2 12.2H14.8M8.2 16H12.4" stroke="' + c + '" stroke-width="1.8" stroke-linecap="round"/>' +
-        '<path d="M13.5 3.3V7.2C13.5 8 14.1 8.6 14.9 8.6H18.7" stroke="' + c + '" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/>';
+        '<path d="M6.4 2.8H13.6L19.4 8.6V17.6C19.4 19.6 17.9 21.2 15.8 21.2H6.4C4.4 21.2 3.2 19.6 3.2 17.6V6.4C3.2 4.4 4.4 2.8 6.4 2.8Z" fill="' + c + '"/>' +
+        '<path d="M13.6 2.8V7.2C13.6 8 14.2 8.6 15 8.6H19.4" fill="' + cut + '" opacity="0.34"/>' +
+        '<path d="M7.8 12.4H14.8M7.8 16H12.4" stroke="' + cut + '" stroke-width="1.95" stroke-linecap="round"/>';
     } else if (emblemKey === '音频') {
       body =
-        '<rect x="3" y="3.5" width="18" height="17" rx="5" fill="' + c + '" fill-opacity="0.18" stroke="' + c + '" stroke-width="1.65" stroke-opacity="0.5"/>' +
-        '<path d="M7.6 10.6V13.4M10.5 8.1V15.9M13.5 9.4V14.6M16.4 11V13" stroke="' + c + '" stroke-width="1.9" stroke-linecap="round"/>';
+        '<rect x="2.6" y="3.4" width="18.8" height="17.2" rx="5" fill="' + c + '"/>' +
+        '<path d="M7.6 10.4V13.6M10.5 7.8V16.2M13.5 9.1V14.9M16.4 10.8V13.2" stroke="' + cut + '" stroke-width="2" stroke-linecap="round"/>';
     } else if (emblemKey === 'server') {
       body =
-        '<rect x="3.5" y="4" width="17" height="6.6" rx="2.4" fill="' + c + '" fill-opacity="0.18" stroke="' + c + '" stroke-width="1.65" stroke-opacity="0.52"/>' +
-        '<rect x="3.5" y="13.4" width="17" height="6.6" rx="2.4" fill="' + c + '" fill-opacity="0.18" stroke="' + c + '" stroke-width="1.65" stroke-opacity="0.52"/>' +
-        '<circle cx="7.4" cy="7.3" r="1.15" fill="' + c + '"/>' +
-        '<circle cx="7.4" cy="16.7" r="1.15" fill="' + c + '"/>' +
-        '<path d="M11.6 7.3H16.5M11.6 16.7H16.5" stroke="' + c + '" stroke-width="1.75" stroke-linecap="round"/>';
+        '<rect x="3" y="3.8" width="18" height="7" rx="2.6" fill="' + c + '"/>' +
+        '<rect x="3" y="13.2" width="18" height="7" rx="2.6" fill="' + c + '"/>' +
+        '<circle cx="7.2" cy="7.3" r="1.25" fill="' + cut + '"/>' +
+        '<circle cx="7.2" cy="16.7" r="1.25" fill="' + cut + '"/>' +
+        '<path d="M11.2 7.3H16.6M11.2 16.7H16.6" stroke="' + cut + '" stroke-width="1.85" stroke-linecap="round"/>';
     } else if (emblemKey === 'lock') {
       body =
-        '<rect x="4.5" y="10.2" width="15" height="10.6" rx="3.4" fill="' + c + '" fill-opacity="0.2" stroke="' + c + '" stroke-width="1.65" stroke-opacity="0.55"/>' +
-        '<path d="M8.2 10.2V7.8C8.2 5.4 9.8 3.6 12 3.6C14.2 3.6 15.8 5.4 15.8 7.8V10.2" stroke="' + c + '" stroke-width="1.8" stroke-linecap="round"/>' +
-        '<circle cx="12" cy="15.4" r="1.55" fill="' + c + '"/>';
+        '<path d="M8.2 10.2V7.6C8.2 5.2 9.8 3.4 12 3.4C14.2 3.4 15.8 5.2 15.8 7.6V10.2" stroke="' + c + '" stroke-width="2.1" stroke-linecap="round"/>' +
+        '<rect x="4.2" y="9.8" width="15.6" height="11.2" rx="3.6" fill="' + c + '"/>' +
+        '<circle cx="12" cy="15.2" r="1.65" fill="' + cut + '"/>';
     } else if (emblemKey === 'key') {
       body =
-        '<circle cx="8.6" cy="12" r="4.3" fill="' + c + '" fill-opacity="0.2" stroke="' + c + '" stroke-width="1.75"/>' +
-        '<path d="M13 12H20.6M17.2 12V15.2M20 12V14.4" stroke="' + c + '" stroke-width="1.85" stroke-linecap="round"/>';
+        '<circle cx="8.4" cy="12" r="4.8" fill="' + c + '"/>' +
+        '<circle cx="8.4" cy="12" r="1.75" fill="' + cut + '"/>' +
+        '<path d="M12.6 12H20.8M17.2 12V15.4M20.2 12V14.6" stroke="' + c + '" stroke-width="2.2" stroke-linecap="round"/>';
     } else if (emblemKey === '表格') {
       body =
-        '<rect x="3.2" y="4" width="17.6" height="16" rx="3.8" fill="' + c + '" fill-opacity="0.18" stroke="' + c + '" stroke-width="1.65" stroke-opacity="0.52"/>' +
-        '<path d="M3.6 9.6H20.4M9.6 9.6V19.6" stroke="' + c + '" stroke-width="1.7" stroke-linecap="round"/>';
+        '<rect x="2.8" y="3.8" width="18.4" height="16.4" rx="4" fill="' + c + '"/>' +
+        '<path d="M3.2 9.6H20.8M9.6 9.6V20" stroke="' + cut + '" stroke-width="1.85" stroke-linecap="round"/>';
     } else if (emblemKey === '演示') {
       body =
-        '<rect x="3" y="4" width="18" height="12.6" rx="3.2" fill="' + c + '" fill-opacity="0.18" stroke="' + c + '" stroke-width="1.65" stroke-opacity="0.52"/>' +
-        '<path d="M10.4 8.2L14.6 10.3L10.4 12.4V8.2Z" fill="' + c + '"/>' +
-        '<path d="M12 16.8V20M8.8 20H15.2" stroke="' + c + '" stroke-width="1.7" stroke-linecap="round"/>';
+        '<rect x="2.8" y="3.8" width="18.4" height="12.8" rx="3.4" fill="' + c + '"/>' +
+        '<path d="M10.2 7.9L14.8 10.2L10.2 12.5V7.9Z" fill="' + cut + '"/>' +
+        '<path d="M12 16.6V20.2M8.6 20.2H15.4" stroke="' + c + '" stroke-width="1.95" stroke-linecap="round"/>';
     } else if (emblemKey === 'PDF') {
       body =
-        '<path d="M6.6 3H13.5L19 8.4V17.4C19 19.4 17.5 21 15.4 21H6.6C4.6 21 3.5 19.4 3.5 17.4V6.6C3.5 4.6 4.6 3 6.6 3Z" fill="' + c + '" fill-opacity="0.18" stroke="' + c + '" stroke-width="1.65" stroke-opacity="0.52" stroke-linejoin="round"/>' +
-        '<path d="M8.4 15.2C10.4 11.2 12.2 10.2 14.8 14.8M8.2 14.5H15.2" stroke="' + c + '" stroke-width="1.65" stroke-linecap="round"/>';
+        '<path d="M6.4 2.8H13.6L19.4 8.6V17.6C19.4 19.6 17.9 21.2 15.8 21.2H6.4C4.4 21.2 3.2 19.6 3.2 17.6V6.4C3.2 4.4 4.4 2.8 6.4 2.8Z" fill="' + c + '"/>' +
+        '<path d="M8.3 15.4C10.3 11.1 12.1 10.2 14.8 14.9M8 14.6H15.3" stroke="' + cut + '" stroke-width="1.8" stroke-linecap="round"/>';
     } else if (emblemKey === '压缩包') {
       body =
-        '<rect x="4" y="3.2" width="16" height="17.6" rx="3.8" fill="' + c + '" fill-opacity="0.18" stroke="' + c + '" stroke-width="1.65" stroke-opacity="0.52"/>' +
-        '<path d="M12 3.8V14.2M10.4 6.8H12M12 9.4H13.6M10.4 12H12" stroke="' + c + '" stroke-width="1.65" stroke-linecap="round"/>' +
-        '<rect x="10.1" y="14.4" width="3.8" height="3.2" rx="1.1" fill="' + c + '"/>';
+        '<rect x="3.8" y="3" width="16.4" height="18" rx="4" fill="' + c + '"/>' +
+        '<path d="M12 3.8V14M10.3 6.8H12M12 9.4H13.7M10.3 12H12" stroke="' + cut + '" stroke-width="1.75" stroke-linecap="round"/>' +
+        '<rect x="9.9" y="14.2" width="4.2" height="3.4" rx="1.1" fill="' + cut + '"/>';
     } else if (emblemKey === '代码') {
       body =
-        '<rect x="3" y="4" width="18" height="16" rx="4" fill="' + c + '" fill-opacity="0.16" stroke="' + c + '" stroke-width="1.6" stroke-opacity="0.48"/>' +
-        '<path d="M9.6 9.2L6.8 12L9.6 14.8M14.4 9.2L17.2 12L14.4 14.8" stroke="' + c + '" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>';
+        '<rect x="2.6" y="3.8" width="18.8" height="16.4" rx="4.2" fill="' + c + '"/>' +
+        '<path d="M9.6 9.1L6.7 12L9.6 14.9M14.4 9.1L17.3 12L14.4 14.9" stroke="' + cut + '" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"/>';
     } else if (emblemKey === '字体') {
       body =
-        '<rect x="3.2" y="3.6" width="17.6" height="16.8" rx="4.2" fill="' + c + '" fill-opacity="0.16" stroke="' + c + '" stroke-width="1.6" stroke-opacity="0.48"/>' +
-        '<path d="M8.3 16.4L12 7.6L15.7 16.4M9.6 13.8H14.4" stroke="' + c + '" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>';
+        '<rect x="2.8" y="3.4" width="18.4" height="17.2" rx="4.4" fill="' + c + '"/>' +
+        '<path d="M8.2 16.5L12 7.5L15.8 16.5M9.6 13.8H14.4" stroke="' + cut + '" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"/>';
     } else if (emblemKey === '测试计划') {
       body =
-        '<rect x="3.5" y="4.5" width="17" height="16" rx="4" fill="' + c + '" fill-opacity="0.18" stroke="' + c + '" stroke-width="1.65" stroke-opacity="0.52"/>' +
-        '<path d="M8.2 3V6.2M15.8 3V6.2M8.2 11.4H15.8M8.2 15.2H12.8" stroke="' + c + '" stroke-width="1.8" stroke-linecap="round"/>';
+        '<rect x="3.2" y="4.6" width="17.6" height="16.2" rx="4.2" fill="' + c + '"/>' +
+        '<path d="M8.2 2.8V5.8M15.8 2.8V5.8" stroke="' + c + '" stroke-width="2" stroke-linecap="round"/>' +
+        '<path d="M7.8 11.4H16.2M7.8 15.4H13" stroke="' + cut + '" stroke-width="1.95" stroke-linecap="round"/>';
     } else if (emblemKey === '测试点') {
       body =
-        '<circle cx="12" cy="12" r="8.2" fill="' + c + '" fill-opacity="0.16" stroke="' + c + '" stroke-width="1.65" stroke-opacity="0.52"/>' +
-        '<circle cx="12" cy="12" r="3.4" stroke="' + c + '" stroke-width="1.7"/>' +
-        '<circle cx="12" cy="12" r="1.4" fill="' + c + '"/>';
+        '<circle cx="12" cy="12" r="8.8" fill="' + c + '"/>' +
+        '<circle cx="12" cy="12" r="3.9" stroke="' + cut + '" stroke-width="1.85"/>' +
+        '<circle cx="12" cy="12" r="1.4" fill="' + cut + '"/>';
     } else if (emblemKey === '测试用例') {
       body =
-        '<rect x="3.5" y="3.5" width="17" height="17" rx="4.6" fill="' + c + '" fill-opacity="0.18" stroke="' + c + '" stroke-width="1.65" stroke-opacity="0.52"/>' +
-        '<path d="M8.4 12.2L10.9 14.7L15.9 9.5" stroke="' + c + '" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"/>';
+        '<rect x="3.2" y="3.2" width="17.6" height="17.6" rx="4.8" fill="' + c + '"/>' +
+        '<path d="M8.1 12.2L10.8 14.9L16.1 9.3" stroke="' + cut + '" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>';
     } else if (emblemKey === '测试报告') {
       body =
-        '<rect x="3.5" y="3.5" width="17" height="17" rx="4.4" fill="' + c + '" fill-opacity="0.16" stroke="' + c + '" stroke-width="1.65" stroke-opacity="0.5"/>' +
-        '<path d="M8.5 16V13.2M12 16V9.8M15.5 16V8" stroke="' + c + '" stroke-width="2" stroke-linecap="round"/>';
+        '<rect x="3.2" y="3.2" width="17.6" height="17.6" rx="4.6" fill="' + c + '"/>' +
+        '<path d="M8.3 16.2V13.2M12 16.2V9.6M15.7 16.2V7.8" stroke="' + cut + '" stroke-width="2.15" stroke-linecap="round"/>';
     } else if (emblemKey === 'female') {
       body =
-        '<circle cx="12" cy="9.4" r="5" fill="' + c + '" fill-opacity="0.2" stroke="' + c + '" stroke-width="1.75"/>' +
-        '<path d="M12 14.6V20.5M9.2 17.8H14.8" stroke="' + c + '" stroke-width="1.85" stroke-linecap="round"/>';
+        '<circle cx="12" cy="9.2" r="5.3" fill="' + c + '"/>' +
+        '<circle cx="12" cy="9.2" r="2.1" fill="' + cut + '"/>' +
+        '<path d="M12 14.4V20.6M9 17.8H15" stroke="' + c + '" stroke-width="2.1" stroke-linecap="round"/>';
     } else if (emblemKey === 'male') {
       body =
-        '<circle cx="10" cy="14" r="5" fill="' + c + '" fill-opacity="0.2" stroke="' + c + '" stroke-width="1.75"/>' +
-        '<path d="M13.8 10.2L19 5M14.6 5H19V9.4" stroke="' + c + '" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>';
+        '<circle cx="9.8" cy="14.2" r="5.2" fill="' + c + '"/>' +
+        '<circle cx="9.8" cy="14.2" r="2.1" fill="' + cut + '"/>' +
+        '<path d="M13.6 10.4L19.2 4.8M14.6 4.8H19.2V9.4" stroke="' + c + '" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>';
     } else {
       body =
-        '<path d="M3.2 7.4A2.6 2.6 0 015.8 4.8h3.4c.78 0 1.5.36 1.98.98l.9 1.14h6.12A2.6 2.6 0 0120.8 9.5v7.4a2.8 2.8 0 01-2.8 2.8H6a2.8 2.8 0 01-2.8-2.8V7.4z" fill="' + c + '" fill-opacity="0.2" stroke="' + c + '" stroke-width="1.65" stroke-opacity="0.55" stroke-linejoin="round"/>' +
-        '<path d="M3.6 10.7h6c.85 0 1.5-.9 2.35-.9h8.45" stroke="' + c + '" stroke-width="1.75" stroke-linecap="round"/>';
+        '<path d="M2.6 6.8A2.8 2.8 0 015.4 4h3.55c.78 0 1.52.35 2.02.95l.88 1.05h6.75A2.8 2.8 0 0121.4 8.8v8.4a2.8 2.8 0 01-2.8 2.8H5.4a2.8 2.8 0 01-2.8-2.8V6.8z" fill="' + c + '"/>';
     }
     return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 24 24" fill="none">' + body + '</svg>';
   }
@@ -2722,11 +2727,12 @@
           var subCnt = countFilesInFolderSubtree(cf.id);
           var grandCnt = getChildFolders(cf.id).length;
           var metaTxt = subCnt + ' 个文件' + (grandCnt > 0 ? (' · ' + grandCnt + ' 个子目录') : '');
+          var starHtml = cf.starred ? '<span class="subfolder-star-badge" title="已收藏文件夹">★</span>' : '';
           return (
             '<button class="subfolder-chip-card" type="button" data-open-custom-folder="' + escapeHtml(cf.id) + '">' +
               miniFolderSvg(cf.color || '#818cf8', cf.name, 24) +
               '<div class="subfolder-chip-info">' +
-                '<div class="subfolder-chip-name" title="' + escapeHtml(cf.name) + '">' + escapeHtml(cf.name) + '</div>' +
+                '<div class="subfolder-chip-name" title="' + escapeHtml(cf.name) + '">' + escapeHtml(cf.name) + starHtml + '</div>' +
                 '<div class="subfolder-chip-meta">' + escapeHtml(metaTxt) + '</div>' +
               '</div>' +
             '</button>'
@@ -2786,6 +2792,9 @@
       (f.tags || []).forEach(function (t) {
         tagCounts[t] = (tagCounts[t] || 0) + 1;
       });
+    });
+    (state.folders || []).forEach(function (fld) {
+      if (fld && fld.starred) starredCount++;
     });
 
     els.sidebarFileCount.textContent = state.files.length + ' 个文件';
@@ -2978,6 +2987,7 @@
               '</button>' +
               '<span class="nested-folder-icon">' + miniFolderSvg(f.color || '#818cf8', f.name, 17) + '</span>' +
               '<span class="nested-folder-name">' + escapeHtml(f.name) + '</span>' +
+              (f.starred ? '<span class="nested-folder-star" title="已收藏文件夹">★</span>' : '') +
               '<span class="nested-folder-count">' + cnt + '</span>' +
               '<span class="nested-row-actions">' +
                 '<button class="nested-mini-btn" type="button" data-upload-to-folder="' + escapeHtml(f.id) + '" title="上传文件到此文件夹"><svg width="11.5" height="11.5" viewBox="0 0 16 16" fill="none"><path d="M8 12V4m0 0L4.8 7.2M8 4l3.2 3.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>' +
@@ -3022,10 +3032,64 @@
   }
 
   function renderFolderCards() {
-    if (state.folderPage || state.view !== 'all' || state.search || state.tag) {
+    if (state.folderPage || state.search || state.tag || (state.view !== 'all' && state.view !== 'starred')) {
       els.foldersSection.classList.add('hidden');
       return;
     }
+
+    if (state.view === 'starred') {
+      var starredFolders = (state.folders || []).filter(function (f) { return !!f.starred; });
+      if (starredFolders.length === 0) {
+        els.foldersSection.classList.add('hidden');
+        return;
+      }
+      if (els.folderScopeTabs) els.folderScopeTabs.classList.add('hidden');
+      if (els.btnFoldersNewCustom) els.btnFoldersNewCustom.classList.add('hidden');
+      if (els.foldersSubtitle) els.foldersSubtitle.textContent = '已收藏的文件夹 · 右键可快速取消收藏或重命名';
+      var starredCardsHtml = starredFolders.map(function (cf, idx) {
+        var subSet = getSubtreeFolderIdSet(cf.id);
+        var st = { count: 0, size: 0, latestAt: cf.createdAt || 0 };
+        state.files.forEach(function (f) {
+          if (f.folderId && subSet[f.folderId]) {
+            st.count++;
+            st.size += (f.size || 0);
+            var t = f.updatedAt || f.createdAt || 0;
+            if (t > st.latestAt) st.latestAt = t;
+          }
+        });
+        var kids = getChildFolders(cf.id);
+        var fTheme = resolveFolderVisualTheme(cf.name);
+        var accent = fTheme.color;
+        var rgb = hexToRgbStr(accent);
+        return (
+          '<div class="folder-card folder-card--nested is-starred" data-custom-folder-id="' + escapeHtml(cf.id) +
+            '" style="--idx:' + idx + ';--folder-glow:rgba(' + rgb + ', 0.24);--card-accent:' + escapeHtml(accent) + '">' +
+            '<span class="folder-star-badge" title="已收藏文件夹">★</span>' +
+            renderNested3DFolder(cf, kids, st) +
+            '<div class="folder-card-info">' +
+              '<div class="folder-card-name">' + escapeHtml(cf.name) + '</div>' +
+              '<div class="folder-card-meta">' + st.count + ' 个文件' + (kids.length > 0 ? (' · ' + kids.length + ' 个子文件夹') : ' · 已收藏目录') + '</div>' +
+            '</div>' +
+          '</div>'
+        );
+      }).join('');
+      els.foldersSection.classList.remove('hidden');
+      els.folderCards.innerHTML =
+        '<div class="folder-group folder-group--nested">' +
+          '<div class="folder-group-head">' +
+            '<div class="folder-group-head-left">' +
+              '<span class="folder-group-dot" style="background:#f59e0b;box-shadow:0 0 8px rgba(245,158,11,0.65)"></span>' +
+              '<span class="folder-group-title">已收藏文件夹</span>' +
+              '<span class="folder-group-badge">STARRED · ' + starredFolders.length + '</span>' +
+            '</div>' +
+          '</div>' +
+          '<div class="folder-group-grid">' + starredCardsHtml + '</div>' +
+        '</div>';
+      return;
+    }
+
+    if (els.folderScopeTabs) els.folderScopeTabs.classList.remove('hidden');
+    if (els.btnFoldersNewCustom) els.btnFoldersNewCustom.classList.remove('hidden');
 
     var stats = {};
     state.files.forEach(function (f) {
@@ -3109,8 +3173,9 @@
       var accent = fTheme.color;
       var rgb = hexToRgbStr(accent);
       return (
-        '<div class="folder-card folder-card--nested" data-custom-folder-id="' + escapeHtml(cf.id) +
+        '<div class="folder-card folder-card--nested' + (cf.starred ? ' is-starred' : '') + '" data-custom-folder-id="' + escapeHtml(cf.id) +
           '" style="--idx:' + idx + ';--folder-glow:rgba(' + rgb + ', 0.24);--card-accent:' + escapeHtml(accent) + '">' +
+          (cf.starred ? '<span class="folder-star-badge" title="已收藏文件夹">★</span>' : '') +
           renderNested3DFolder(cf, kids, st) +
           '<div class="folder-card-info">' +
             '<div class="folder-card-name">' + escapeHtml(cf.name) + '</div>' +
@@ -4002,6 +4067,23 @@
         });
       }
     );
+  }
+
+  function toggleFolderStar(folderId) {
+    var fld = getFolderById(folderId);
+    if (!fld) return;
+    var nextStar = !fld.starred;
+    apiJson('/api/folders/rename?id=' + encodeURIComponent(folderId), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ starred: nextStar })
+    }).then(function (data) {
+      state.folders = data.folders || state.folders;
+      toast(nextStar ? ('已收藏文件夹「' + fld.name + '」') : ('已取消收藏文件夹「' + fld.name + '」'), nextStar ? 'success' : 'info');
+      renderAll();
+    }).catch(function (err) {
+      toast('更新文件夹收藏状态失败：' + err.message, 'error');
+    });
   }
 
   function renderMoveFolderList() {
@@ -7316,6 +7398,322 @@
       if (typeof confirmCallback === 'function') confirmCallback();
     });
 
+    // ==================== 自定义毛玻璃右键菜单（支持全部文件与文件夹快捷操作） ====================
+    var ctxState = { kind: null, payload: null, targetEl: null };
+
+    function closeContextMenu() {
+      if (ctxState.targetEl) {
+        ctxState.targetEl.classList.remove('ctx-target-highlight');
+        ctxState.targetEl = null;
+      }
+      ctxState.kind = null;
+      ctxState.payload = null;
+      if (els.contextMenu) {
+        els.contextMenu.classList.add('hidden');
+        els.contextMenu.innerHTML = '';
+      }
+    }
+
+    function ctxIconSvg(name) {
+      switch (name) {
+        case 'eye':
+          return '<svg width="14.5" height="14.5" viewBox="0 0 16 16" fill="none"><path d="M1.8 8s2.4-4 6.2-4 6.2 4 6.2 4-2.4 4-6.2 4-6.2-4-6.2-4z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/><circle cx="8" cy="8" r="1.9" stroke="currentColor" stroke-width="1.35"/></svg>';
+        case 'folder-open':
+          return '<svg width="14.5" height="14.5" viewBox="0 0 16 16" fill="none"><path d="M2 4.5A1.3 1.3 0 013.3 3.2h2.8l1.3 1.3h5.3A1.3 1.3 0 0114 5.8v5.9a1.3 1.3 0 01-1.3 1.3H3.3A1.3 1.3 0 012 11.7V4.5z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/></svg>';
+        case 'star':
+          return '<svg width="14.5" height="14.5" viewBox="0 0 16 16" fill="none"><path d="M8 2.2l1.75 3.55 3.92.57-2.83 2.76.67 3.9L8 11.12 4.5 12.98l.67-3.9L2.33 6.32l3.92-.57L8 2.2z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/></svg>';
+        case 'star-fill':
+          return '<svg width="14.5" height="14.5" viewBox="0 0 16 16" fill="none"><path d="M8 2.2l1.75 3.55 3.92.57-2.83 2.76.67 3.9L8 11.12 4.5 12.98l.67-3.9L2.33 6.32l3.92-.57L8 2.2z" fill="currentColor" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg>';
+        case 'rename':
+          return '<svg width="14.5" height="14.5" viewBox="0 0 16 16" fill="none"><path d="M11.2 2.6l2.2 2.2-7.8 7.8-2.8.6.6-2.8 7.8-7.8z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/><path d="M9.6 4.2l2.2 2.2" stroke="currentColor" stroke-width="1.3"/></svg>';
+        case 'move':
+          return '<svg width="14.5" height="14.5" viewBox="0 0 16 16" fill="none"><path d="M2 4.8A1.3 1.3 0 013.3 3.5h2.7l1.3 1.3h5.4A1.3 1.3 0 0114 6.1v5.6a1.3 1.3 0 01-1.3 1.3H3.3A1.3 1.3 0 012 11.7V4.8z" stroke="currentColor" stroke-width="1.3"/><path d="M6.2 8.7h3.8m0 0L8.5 7.2M10 8.7l-1.5 1.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+        case 'upload':
+          return '<svg width="14.5" height="14.5" viewBox="0 0 16 16" fill="none"><path d="M8 11V3.3m0 0L5.1 6.2M8 3.3l2.9 2.9M2.8 11.5v1a1.2 1.2 0 001.2 1.2h8a1.2 1.2 0 001.2-1.2v-1" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+        case 'folder-plus':
+          return '<svg width="14.5" height="14.5" viewBox="0 0 16 16" fill="none"><path d="M2 4.8A1.3 1.3 0 013.3 3.5h2.7l1.3 1.3h5.4A1.3 1.3 0 0114 6.1v5.6a1.3 1.3 0 01-1.3 1.3H3.3A1.3 1.3 0 012 11.7V4.8z" stroke="currentColor" stroke-width="1.3"/><path d="M8 7v3.6M6.2 8.8h3.6" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>';
+        case 'external':
+          return '<svg width="14.5" height="14.5" viewBox="0 0 16 16" fill="none"><path d="M6.8 3.2H3.6A1.3 1.3 0 002.3 4.5v7.9a1.3 1.3 0 001.3 1.3h7.9a1.3 1.3 0 001.3-1.3V9.2" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/><path d="M9.4 2.5h4.1v4.1M13.3 2.7L7.5 8.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+        case 'finder':
+          return '<svg width="14.5" height="14.5" viewBox="0 0 16 16" fill="none"><circle cx="7.2" cy="7.2" r="4.5" stroke="currentColor" stroke-width="1.35"/><path d="M10.7 10.7l3 3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
+        case 'sync':
+          return '<svg width="14.5" height="14.5" viewBox="0 0 16 16" fill="none"><path d="M8 2.8v6.8m0 0L5.3 6.9M8 9.6l2.7-2.7M2.8 11.4v1.1a1.1 1.1 0 001.1 1.1h8.2a1.1 1.1 0 001.1-1.1v-1.1" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+        case 'restore':
+          return '<svg width="14.5" height="14.5" viewBox="0 0 16 16" fill="none"><path d="M3.2 7.5A4.8 4.8 0 118 12.8a4.7 4.7 0 01-3.3-1.35" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M3.2 4.2v3.3h3.3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+        case 'trash':
+          return '<svg width="14.5" height="14.5" viewBox="0 0 16 16" fill="none"><path d="M3 4.5h10M6 4.5V3.3a.8.8 0 01.8-.8h2.4a.8.8 0 01.8.8v1.2M4.5 4.5l.6 8.3a1 1 0 001 .9h3.8a1 1 0 001-.9l.6-8.3" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+        default:
+          return '<svg width="14.5" height="14.5" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="2.2" fill="currentColor"/></svg>';
+      }
+    }
+
+    function getVirtualFolderFileIds(kind, key) {
+      var list = [];
+      if (kind === 'cat') {
+        state.files.forEach(function (f) { if (f.category === key) list.push(f); });
+      } else if (kind === 'ext') {
+        state.files.forEach(function (f) { if (getFileExtKey(f) === key) list.push(f); });
+      } else if (kind === 'test') {
+        var tc = TEST_CATEGORIES.find(function (t) { return t.name === key; });
+        if (tc) {
+          state.files.forEach(function (f) { if (matchesTestCategory(f, tc)) list.push(f); });
+        }
+      }
+      return list;
+    }
+
+    function openContextMenu(x, y, config, targetEl) {
+      if (!els.contextMenu) return;
+      closeContextMenu();
+      ctxState.kind = config.kind;
+      ctxState.payload = config.payload;
+      ctxState.targetEl = targetEl || null;
+      if (ctxState.targetEl) ctxState.targetEl.classList.add('ctx-target-highlight');
+
+      var headerHtml =
+        '<div class="ctx-header">' +
+          '<span class="ctx-header-icon">' + config.headerIcon + '</span>' +
+          '<div class="ctx-header-meta">' +
+            '<div class="ctx-header-title" title="' + escapeHtml(config.title) + '">' + escapeHtml(config.title) + '</div>' +
+            '<div class="ctx-header-sub">' + escapeHtml(config.sub) + '</div>' +
+          '</div>' +
+        '</div>';
+
+      var itemsHtml = config.items.map(function (it) {
+        if (it.sep) return '<div class="ctx-sep" role="separator"></div>';
+        var cls = 'ctx-item' + (it.cls ? (' ' + it.cls) : '');
+        return (
+          '<button class="' + cls + '" type="button" role="menuitem" data-ctx-action="' + escapeHtml(it.action) + '">' +
+            '<span class="ctx-item-left">' +
+              '<span class="ctx-item-icon">' + ctxIconSvg(it.icon) + '</span>' +
+              '<span class="ctx-item-label">' + escapeHtml(it.label) + '</span>' +
+            '</span>' +
+            (it.hint ? ('<span class="ctx-item-hint">' + escapeHtml(it.hint) + '</span>') : '') +
+          '</button>'
+        );
+      }).join('');
+
+      els.contextMenu.innerHTML = headerHtml + itemsHtml;
+      els.contextMenu.classList.remove('hidden');
+
+      var rect = els.contextMenu.getBoundingClientRect();
+      var pad = 10;
+      var posX = x;
+      var posY = y;
+      if (posX + rect.width + pad > window.innerWidth) {
+        posX = Math.max(pad, window.innerWidth - rect.width - pad);
+      }
+      if (posY + rect.height + pad > window.innerHeight) {
+        posY = Math.max(pad, window.innerHeight - rect.height - pad);
+      }
+      els.contextMenu.style.left = Math.round(posX) + 'px';
+      els.contextMenu.style.top = Math.round(posY) + 'px';
+    }
+
+    document.addEventListener('contextmenu', function (e) {
+      if (!els.contextMenu) return;
+      // 忽略输入框/编辑器/弹窗内右键（保留浏览器原生复制粘贴）
+      if (e.target.closest('input, textarea, [contenteditable="true"], .modal-window, #vault-context-menu')) {
+        closeContextMenu();
+        return;
+      }
+
+      // 1) 文件项：3D 轮播卡片 / 卡片平铺 / 列表行
+      var fileEl = e.target.closest('.ring-card[data-ring-id], .card-3d[data-id], .file-row[data-id]');
+      if (fileEl) {
+        var fileId = fileEl.getAttribute('data-ring-id') || fileEl.getAttribute('data-id');
+        var item = findItemById(fileId);
+        if (!item) return;
+        e.preventDefault();
+        var isTrash = state.view === 'trash' || !!item.deletedAt;
+        var selIds = getSelectedIds();
+        var isMulti = selIds.length > 1 && !!state.selectedIds[fileId];
+
+        if (isMulti) {
+          var selItems = selIds.map(findItemById).filter(Boolean);
+          var allStarred = selItems.length > 0 && selItems.every(function (f) { return !!f.starred; });
+          openContextMenu(e.clientX, e.clientY, {
+            kind: 'files-batch',
+            payload: { ids: selIds, isTrash: isTrash, allStarred: allStarred },
+            headerIcon: ctxIconSvg('folder-open'),
+            title: '已选中 ' + selIds.length + ' 个文件',
+            sub: isTrash ? '回收站批量操作' : '批量快捷操作',
+            items: isTrash
+              ? [
+                  { action: 'batch-restore', icon: 'restore', label: '恢复选中文件 (' + selIds.length + ')', cls: 'success' },
+                  { sep: true },
+                  { action: 'batch-purge', icon: 'trash', label: '彻底删除 (' + selIds.length + ')', cls: 'danger' }
+                ]
+              : [
+                  { action: allStarred ? 'batch-unstar' : 'batch-star', icon: allStarred ? 'star-fill' : 'star', label: allStarred ? '取消全部收藏' : '全部加入收藏', cls: allStarred ? 'is-starred' : '' },
+                  { action: 'batch-move', icon: 'move', label: '移动到文件夹…' },
+                  { action: 'batch-sync', icon: 'sync', label: '同步到桌面' },
+                  { sep: true },
+                  { action: 'batch-trash', icon: 'trash', label: '移入回收站 (' + selIds.length + ')', cls: 'danger', hint: 'Del' }
+                ]
+          }, fileEl);
+          return;
+        }
+
+        var extUpper = (item.ext || '').replace(/^\./, '').toUpperCase() || 'FILE';
+        var fileSub = extUpper + ' · ' + formatSize(item.size || 0) + (item.starred ? ' · ★ 已收藏' : '');
+        openContextMenu(e.clientX, e.clientY, {
+          kind: 'file',
+          payload: { id: item.id, isTrash: isTrash },
+          headerIcon: ctxIconSvg(item.starred ? 'star-fill' : 'eye'),
+          title: item.name,
+          sub: isTrash ? ('回收站 · ' + formatSize(item.size || 0)) : fileSub,
+          items: isTrash
+            ? [
+                { action: 'file-preview', icon: 'eye', label: '打开预览', hint: 'Enter' },
+                { action: 'file-restore', icon: 'restore', label: '恢复文件', cls: 'success' },
+                { sep: true },
+                { action: 'file-purge', icon: 'trash', label: '彻底删除', cls: 'danger' }
+              ]
+            : [
+                { action: 'file-preview', icon: 'eye', label: '打开预览', hint: 'Enter' },
+                { action: 'file-star', icon: item.starred ? 'star-fill' : 'star', label: item.starred ? '取消收藏' : '收藏文件', cls: item.starred ? 'is-starred' : '' },
+                { action: 'file-rename', icon: 'rename', label: '重命名' },
+                { action: 'file-move', icon: 'move', label: '移动到文件夹…' },
+                { sep: true },
+                { action: 'file-open-sys', icon: 'external', label: '系统默认打开' },
+                { action: 'file-reveal', icon: 'finder', label: '在访达中显示' },
+                { action: 'file-sync', icon: 'sync', label: '同步到桌面' },
+                { sep: true },
+                { action: 'file-trash', icon: 'trash', label: '移入回收站', cls: 'danger', hint: 'Del' }
+              ]
+        }, fileEl);
+        return;
+      }
+
+      // 2) 自定义嵌套文件夹：首页 3D 卡片 / 侧边栏目录树 / 详情页子文件夹卡片
+      var customFolderEl = e.target.closest('.folder-card[data-custom-folder-id], .nested-row[data-custom-folder-id], .subfolder-chip-card[data-open-custom-folder]');
+      if (customFolderEl) {
+        var folderId = customFolderEl.getAttribute('data-custom-folder-id') || customFolderEl.getAttribute('data-open-custom-folder');
+        var fld = getFolderById(folderId);
+        if (!fld) return;
+        e.preventDefault();
+        var fCnt = countFilesInFolderSubtree(fld.id);
+        var fKids = getChildFolders(fld.id).length;
+        var fSub = fCnt + ' 个文件' + (fKids > 0 ? (' · ' + fKids + ' 个子文件夹') : ' · 自建目录') + (fld.starred ? ' · ★ 已收藏' : '');
+        openContextMenu(e.clientX, e.clientY, {
+          kind: 'custom-folder',
+          payload: { folderId: fld.id },
+          headerIcon: miniFolderSvg(fld.color || '#818cf8', fld.name, 16),
+          title: fld.name,
+          sub: fSub,
+          items: [
+            { action: 'folder-open', icon: 'folder-open', label: '打开文件夹', hint: 'Enter' },
+            { action: 'folder-star', icon: fld.starred ? 'star-fill' : 'star', label: fld.starred ? '取消收藏' : '收藏文件夹', cls: fld.starred ? 'is-starred' : '' },
+            { action: 'folder-rename', icon: 'rename', label: '重命名文件夹' },
+            { sep: true },
+            { action: 'folder-upload-files', icon: 'upload', label: '上传文件到此目录' },
+            { action: 'folder-upload-dir', icon: 'folder-open', label: '上传本地文件夹到此目录' },
+            { action: 'folder-new-sub', icon: 'folder-plus', label: '新建子文件夹' },
+            { sep: true },
+            { action: 'folder-delete', icon: 'trash', label: '删除文件夹', cls: 'danger' }
+          ]
+        }, customFolderEl);
+        return;
+      }
+
+      // 3) 自动归类虚拟文件夹：文件类型 / 按后缀名 / 测试专题（首页 3D 卡片 + 侧边栏）
+      var virtualEl = e.target.closest('.folder-card[data-cat], .folder-card[data-ext], .folder-card[data-test-cat], .cat-item[data-cat], .cat-item[data-ext], .cat-item[data-test-cat]');
+      if (virtualEl) {
+        var vKind = virtualEl.hasAttribute('data-cat') ? 'cat' : (virtualEl.hasAttribute('data-ext') ? 'ext' : 'test');
+        var vKey = virtualEl.getAttribute(vKind === 'cat' ? 'data-cat' : (vKind === 'ext' ? 'data-ext' : 'data-test-cat'));
+        if (!vKey) return;
+        e.preventDefault();
+        var vFiles = getVirtualFolderFileIds(vKind, vKey);
+        var vIds = vFiles.map(function (f) { return f.id; });
+        var vAllStarred = vFiles.length > 0 && vFiles.every(function (f) { return !!f.starred; });
+        var vTitle = vKind === 'ext' ? (getExtMeta(vKey).displayName) : vKey;
+        var vTypeLabel = vKind === 'cat' ? '文件类型自动归类' : (vKind === 'ext' ? '后缀名自动归类' : '测试专题自动归类');
+        var vItems = [
+          { action: 'vfolder-open', icon: 'folder-open', label: '打开 3D 空间', hint: 'Enter' }
+        ];
+        if (vIds.length > 0) {
+          vItems.push({
+            action: vAllStarred ? 'vfolder-unstar-all' : 'vfolder-star-all',
+            icon: vAllStarred ? 'star-fill' : 'star',
+            label: vAllStarred ? ('取消全部收藏 (' + vIds.length + ')') : ('收藏此分类文件 (' + vIds.length + ')'),
+            cls: vAllStarred ? 'is-starred' : ''
+          });
+          vItems.push({ action: 'vfolder-sync-all', icon: 'sync', label: '同步此分类到桌面' });
+        }
+        vItems.push({ sep: true });
+        vItems.push({ action: 'vfolder-import', icon: 'upload', label: '导入文件到此库' });
+
+        openContextMenu(e.clientX, e.clientY, {
+          kind: 'virtual-folder',
+          payload: { vKind: vKind, vKey: vKey, ids: vIds },
+          headerIcon: ctxIconSvg('folder-open'),
+          title: vTitle,
+          sub: vIds.length + ' 个文件 · ' + vTypeLabel,
+          items: vItems
+        }, virtualEl);
+        return;
+      }
+
+      closeContextMenu();
+    });
+
+    if (els.contextMenu) {
+      els.contextMenu.addEventListener('click', function (e) {
+        var btn = e.target.closest('[data-ctx-action]');
+        if (!btn) return;
+        e.stopPropagation();
+        var action = btn.getAttribute('data-ctx-action');
+        var payload = ctxState.payload || {};
+        closeContextMenu();
+
+        if (action === 'file-preview') openPreview(payload.id, true);
+        else if (action === 'file-star') toggleStar(payload.id);
+        else if (action === 'file-rename') openRenameModal(payload.id);
+        else if (action === 'file-move') openMoveModal([payload.id]);
+        else if (action === 'file-open-sys') openWithSystem(payload.id);
+        else if (action === 'file-reveal') revealInFinder(payload.id);
+        else if (action === 'file-sync') openSyncModal([payload.id]);
+        else if (action === 'file-trash') moveToTrash([payload.id]);
+        else if (action === 'file-restore') restoreFromTrash([payload.id]);
+        else if (action === 'file-purge') purgeItems([payload.id]);
+        else if (action === 'batch-star') batchSetStar(payload.ids, true);
+        else if (action === 'batch-unstar') batchSetStar(payload.ids, false);
+        else if (action === 'batch-move') openMoveModal(payload.ids);
+        else if (action === 'batch-sync') openSyncModal(payload.ids);
+        else if (action === 'batch-trash') moveToTrash(payload.ids);
+        else if (action === 'batch-restore') restoreFromTrash(payload.ids);
+        else if (action === 'batch-purge') purgeItems(payload.ids);
+        else if (action === 'folder-open') enterFolderPage('custom', payload.folderId);
+        else if (action === 'folder-star') toggleFolderStar(payload.folderId);
+        else if (action === 'folder-rename') openRenameFolderModal(payload.folderId);
+        else if (action === 'folder-upload-files') triggerPicker(payload.folderId);
+        else if (action === 'folder-upload-dir') triggerFolderPicker(payload.folderId);
+        else if (action === 'folder-new-sub') openCreateFolderModal(payload.folderId);
+        else if (action === 'folder-delete') deleteCustomFolder(payload.folderId);
+        else if (action === 'vfolder-open') {
+          if (payload.vKind === 'cat') handleCategorySelect(payload.vKey);
+          else if (payload.vKind === 'ext') handleExtSelect(payload.vKey);
+          else handleTestCategorySelect(payload.vKey);
+        }
+        else if (action === 'vfolder-star-all') batchSetStar(payload.ids, true);
+        else if (action === 'vfolder-unstar-all') batchSetStar(payload.ids, false);
+        else if (action === 'vfolder-sync-all') openSyncModal(payload.ids);
+        else if (action === 'vfolder-import') triggerPicker();
+      });
+    }
+
+    document.addEventListener('pointerdown', function (e) {
+      if (els.contextMenu && !els.contextMenu.classList.contains('hidden')) {
+        if (!els.contextMenu.contains(e.target)) closeContextMenu();
+      }
+    });
+    window.addEventListener('resize', closeContextMenu);
+    window.addEventListener('blur', closeContextMenu);
+    var mainScrollerForCtx = document.querySelector('.content-scroll');
+    if (mainScrollerForCtx) mainScrollerForCtx.addEventListener('scroll', closeContextMenu, { passive: true });
+    if (els.sidebar) els.sidebar.addEventListener('scroll', closeContextMenu, { passive: true });
+
     document.addEventListener('keydown', function (e) {
       var mod = e.metaKey || e.ctrlKey;
       var keyLower = (e.key || '').toLowerCase();
@@ -7329,6 +7727,7 @@
       }
 
       if (e.key === 'Escape') {
+        if (els.contextMenu && !els.contextMenu.classList.contains('hidden')) return closeContextMenu();
         if (els.sortDropdown.classList.contains('open')) return closeSortDropdown();
         if (!els.confirmModal.classList.contains('hidden')) return closeConfirm();
         if (!els.linkModal.classList.contains('hidden')) return closeLinkModal();

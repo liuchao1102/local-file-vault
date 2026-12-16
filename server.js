@@ -3900,6 +3900,9 @@ async function handleRenameFolder(req, res, urlObj) {
   if (typeof body.color === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(body.color.trim())) {
     folder.color = body.color.trim();
   }
+  if (typeof body.starred === 'boolean') {
+    folder.starred = body.starred;
+  }
   scheduleSaveFolders();
   sendJson(res, 200, { ok: true, folder, folders: libraryFolders });
 }
