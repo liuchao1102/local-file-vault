@@ -187,6 +187,31 @@ final class VaultBridge: ObservableObject {
         }
     }
 
+    func importAppToVault(appPath: String, completion: @escaping (String) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let bootSem = DispatchSemaphore(value: 0)
+            VaultWindowController.shared.ensureServerRunning { _ in bootSem.signal() }
+            _ = bootSem.wait(timeout: .now() + 8)
+
+            guard let url = URL(string: "\(self.baseURL)/api/import-apps"),
+                  let payload = try? JSONSerialization.data(withJSONObject: ["paths": [appPath]]) else {
+                DispatchQueue.main.async { completion("添加到 Vault 失败") }
+                return
+            }
+            var req = URLRequest(url: url, timeoutInterval: 10)
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = payload
+            URLSession.shared.dataTask(with: req) { _, resp, err in
+                let ok = (err == nil && (resp as? HTTPURLResponse)?.statusCode == 200)
+                DispatchQueue.main.async {
+                    if ok { self.refresh() }
+                    completion(ok ? "已添加到 Vault「应用程序」" : "添加失败，请先打开 Vault")
+                }
+            }.resume()
+        }
+    }
+
     // MARK: - 拖放文件到顶部菜单栏图标一键导入 Vault 文件库
     func importFiles(_ urls: [URL], completion: @escaping (String) -> Void) {
         let validFiles = urls.filter { $0.isFileURL }

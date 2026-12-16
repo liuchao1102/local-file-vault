@@ -56,9 +56,9 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
         clipboard.start()
         vault.refresh()
 
-        Publishers.CombineLatest3(monitor.$cpuUsage, monitor.$memPercent, monitor.$netDownBps)
+        Publishers.CombineLatest4(monitor.$cpuUsage, monitor.$memPercent, monitor.$netDownBps, actions.$timerTickPulse)
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] _, _, _ in
+            .sink { [weak self] _, _, _, _ in
                 self?.updateStatusButtonTitle()
             }
             .store(in: &cancellables)
@@ -136,6 +136,10 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
 
     private func updateStatusButtonTitle() {
         guard let btn = statusItem.button else { return }
+        if let badge = actions.activeMenuBarBadge {
+            btn.title = " \(badge)"
+            return
+        }
         switch statusMode {
         case .iconOnly:
             btn.title = ""
@@ -147,7 +151,7 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
     }
 
     private func setupPopover() {
-        let size = NSSize(width: 444, height: 604)
+        let size = NSSize(width: 448, height: 656)
         popover = NSPopover()
         popover.contentSize = size
         popover.behavior = .transient

@@ -44,7 +44,7 @@ If Not IsServerUp() Then
   Set env = shell.Environment("Process")
   env("VAULT_STORE_DIR") = storeDir
   env("PORT") = "7788"
-  cmd = """" & nodeExe & """ --max-old-space-size=64 --optimize-for-size --no-compilation-cache """ & serverJs & """"
+  cmd = """" & nodeExe & """ --max-old-space-size=256 --optimize-for-size --no-compilation-cache """ & serverJs & """"
   On Error Resume Next
   shell.Run cmd, 0, False
   If Err.Number <> 0 Then

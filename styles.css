@@ -10407,6 +10407,63 @@ html[data-theme="light"] .app-launch-badge {
   color: #1e293b;
 }
 
+/* 应用程序自动分类筛选条（与 Vault Bar 同步） */
+.apps-group-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: -4px 0 14px;
+}
+.apps-group-bar.hidden {
+  display: none !important;
+}
+.apps-group-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.035);
+  color: #a1a7b5;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+.apps-group-pill:hover {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #f4f6fa;
+}
+.apps-group-pill.active {
+  background: #f4f6fa;
+  border-color: #ffffff;
+  color: #0e1015;
+  font-weight: 600;
+}
+.apps-group-cnt {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  opacity: 0.72;
+}
+html[data-theme="light"] .apps-group-pill {
+  background: rgba(15, 23, 42, 0.045);
+  border-color: rgba(15, 23, 42, 0.09);
+  color: #475569;
+}
+html[data-theme="light"] .apps-group-pill:hover {
+  background: rgba(15, 23, 42, 0.08);
+  color: #0f172a;
+}
+html[data-theme="light"] .apps-group-pill.active {
+  background: #14171f;
+  border-color: #14171f;
+  color: #ffffff;
+}
+
 /* ==================== 文件夹拖拽嵌套 & 120fps 零卡顿丝滑反馈 ==================== */
 .folder-card {
   contain: layout style;

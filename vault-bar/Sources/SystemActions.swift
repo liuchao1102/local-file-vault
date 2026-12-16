@@ -56,8 +56,31 @@ final class SystemActions: ObservableObject {
     @Published var listeningPorts: [ListeningPort] = []
     @Published var toastMessage: String? = nil
 
+    // 番茄钟 / 计时器（正计时+倒计时）/ 喝水提醒
+    @Published var pomoPhase: String = "focus" // "focus" | "shortBreak" | "longBreak"
+    @Published var pomoRemainingSec: Int = 0
+    @Published var pomoTotalSec: Int = 0
+    @Published var pomoRunning: Bool = false
+    @Published var pomoCompletedToday: Int = 0
+
+    @Published var countdownRemainingSec: Int = 0
+    @Published var countdownTotalSec: Int = 0
+    @Published var countdownRunning: Bool = false
+
+    @Published var stopwatchElapsedSec: Int = 0
+    @Published var stopwatchRunning: Bool = false
+
+    @Published var waterEnabled: Bool = false
+    @Published var waterIntervalMin: Int = 45
+    @Published var waterRemainingSec: Int = 0
+    @Published var waterCupsToday: Int = 0
+    let waterDailyGoal: Int = 8
+
+    @Published var timerTickPulse: Int = 0
+
     private var assertionID: IOPMAssertionID = 0
     private var awakeTimer: Timer?
+    private var sharedSecTimer: Timer?
     private var toastTimer: Timer?
 
     private var launchAgentURL: URL {
@@ -66,6 +89,7 @@ final class SystemActions: ObservableObject {
     }
 
     init() {
+        loadDailyWellnessState()
         refreshStates()
     }
 
@@ -208,6 +232,337 @@ final class SystemActions: ObservableObject {
     func sleepDisplay() {
         DispatchQueue.global(qos: .userInitiated).async {
             ShellRunner.run("/usr/bin/pmset", args: ["displaysleepnow"])
+        }
+    }
+
+    func restartFinder() {
+        DispatchQueue.global(qos: .userInitiated).async {
+            ShellRunner.run("/usr/bin/killall", args: ["Finder"])
+            self.showToast("已重启访达 (Finder)")
+        }
+    }
+
+    // MARK: - 番茄钟 / 计时器 / 喝水提醒（统一 1s 低功耗主时钟）
+    private static func todayKey() -> String {
+        let fmt = DateFormatter()
+        fmt.dateFormat = "yyyy-MM-dd"
+        return fmt.string(from: Date())
+    }
+
+    private func loadDailyWellnessState() {
+        let ud = UserDefaults.standard
+        let today = Self.todayKey()
+        let savedDay = ud.string(forKey: "VaultBarWellnessDate") ?? ""
+        if savedDay == today {
+            pomoCompletedToday = ud.integer(forKey: "VaultBarPomoCount")
+            waterCupsToday = ud.integer(forKey: "VaultBarWaterCups")
+        } else {
+            ud.set(today, forKey: "VaultBarWellnessDate")
+            ud.set(0, forKey: "VaultBarPomoCount")
+            ud.set(0, forKey: "VaultBarWaterCups")
+            pomoCompletedToday = 0
+            waterCupsToday = 0
+        }
+        let savedInterval = ud.integer(forKey: "VaultBarWaterInterval")
+        waterIntervalMin = savedInterval > 0 ? savedInterval : 45
+        if ud.bool(forKey: "VaultBarWaterEnabled") {
+            waterEnabled = true
+            waterRemainingSec = waterIntervalMin * 60
+            ensureSharedTimerRunning()
+        }
+    }
+
+    private func saveDailyWellnessState() {
+        let ud = UserDefaults.standard
+        ud.set(Self.todayKey(), forKey: "VaultBarWellnessDate")
+        ud.set(pomoCompletedToday, forKey: "VaultBarPomoCount")
+        ud.set(waterCupsToday, forKey: "VaultBarWaterCups")
+        ud.set(waterIntervalMin, forKey: "VaultBarWaterInterval")
+        ud.set(waterEnabled, forKey: "VaultBarWaterEnabled")
+    }
+
+    private func ensureSharedTimerRunning() {
+        let needTimer = pomoRunning || countdownRunning || stopwatchRunning || waterEnabled
+        if needTimer {
+            if sharedSecTimer == nil {
+                sharedSecTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+                    self?.handleSharedTick()
+                }
+            }
+        } else {
+            sharedSecTimer?.invalidate()
+            sharedSecTimer = nil
+        }
+    }
+
+    private func handleSharedTick() {
+        var ticked = false
+
+        if pomoRunning && pomoRemainingSec > 0 {
+            pomoRemainingSec -= 1
+            ticked = true
+            if pomoRemainingSec <= 0 {
+                pomoRunning = false
+                NSSound(named: "Glass")?.play()
+                if pomoPhase == "focus" {
+                    pomoCompletedToday += 1
+                    saveDailyWellnessState()
+                    postSystemNotification(title: "🍅 番茄钟专注完成", body: "今日已完成 \(pomoCompletedToday) 个番茄，建议休息 5 分钟！")
+                    showToast("🍅 专注完成！今日累计 \(pomoCompletedToday) 个番茄")
+                } else {
+                    postSystemNotification(title: "🍅 休息结束", body: "精力已恢复，可以开启下一个番茄专注啦！")
+                    showToast("休息结束，准备开始下一轮专注")
+                }
+            }
+        }
+
+        if countdownRunning && countdownRemainingSec > 0 {
+            countdownRemainingSec -= 1
+            ticked = true
+            if countdownRemainingSec <= 0 {
+                countdownRunning = false
+                NSSound(named: "Glass")?.play()
+                postSystemNotification(title: "⏱ 倒计时结束", body: "设定的 \(max(1, countdownTotalSec / 60)) 分钟倒计时已完成")
+                showToast("⏱ 倒计时已完成")
+            }
+        }
+
+        if stopwatchRunning {
+            stopwatchElapsedSec += 1
+            ticked = true
+        }
+
+        if waterEnabled {
+            if waterRemainingSec > 0 {
+                waterRemainingSec -= 1
+            }
+            if waterRemainingSec <= 0 {
+                waterRemainingSec = waterIntervalMin * 60
+                NSSound(named: "Purr")?.play()
+                postSystemNotification(title: "💧 喝水提醒", body: "该喝口水休息一下眼睛啦！今日已喝 \(waterCupsToday)/\(waterDailyGoal) 杯")
+                showToast("💧 该喝口水啦！（今日 \(waterCupsToday)/\(waterDailyGoal) 杯）")
+            }
+            ticked = true
+        }
+
+        if ticked {
+            timerTickPulse &+= 1
+        }
+        ensureSharedTimerRunning()
+    }
+
+    // 番茄钟控制
+    func startPomodoro(phase: String) {
+        pomoPhase = phase
+        let mins = phase == "focus" ? 25 : (phase == "shortBreak" ? 5 : 15)
+        pomoTotalSec = mins * 60
+        pomoRemainingSec = mins * 60
+        pomoRunning = true
+        timerTickPulse &+= 1
+        ensureSharedTimerRunning()
+        let label = phase == "focus" ? "25 分钟番茄专注" : (phase == "shortBreak" ? "5 分钟短休" : "15 分钟长休")
+        showToast("🍅 已开启 \(label)")
+    }
+
+    func togglePomodoroPause() {
+        guard pomoRemainingSec > 0 else { return }
+        pomoRunning.toggle()
+        timerTickPulse &+= 1
+        ensureSharedTimerRunning()
+    }
+
+    func stopPomodoro() {
+        pomoRunning = false
+        pomoRemainingSec = 0
+        pomoTotalSec = 0
+        timerTickPulse &+= 1
+        ensureSharedTimerRunning()
+    }
+
+    var pomoPhaseLabel: String {
+        switch pomoPhase {
+        case "shortBreak": return "短休"
+        case "longBreak":  return "长休"
+        default:           return "专注"
+        }
+    }
+
+    var pomoFormatted: String { Self.formatDuration(pomoRemainingSec) }
+
+    // 计时器（正计时 + 快捷倒计时）控制
+    func startCountdown(minutes: Int) {
+        stopwatchRunning = false
+        stopwatchElapsedSec = 0
+        let total = max(60, minutes * 60)
+        countdownTotalSec = total
+        countdownRemainingSec = total
+        countdownRunning = true
+        timerTickPulse &+= 1
+        ensureSharedTimerRunning()
+        showToast("⏱ 已开启 \(minutes) 分钟倒计时")
+    }
+
+    func toggleCountdownPause() {
+        guard countdownRemainingSec > 0 else { return }
+        countdownRunning.toggle()
+        timerTickPulse &+= 1
+        ensureSharedTimerRunning()
+    }
+
+    func stopCountdown() {
+        countdownRunning = false
+        countdownRemainingSec = 0
+        countdownTotalSec = 0
+        timerTickPulse &+= 1
+        ensureSharedTimerRunning()
+    }
+
+    func toggleStopwatch() {
+        if countdownRemainingSec > 0 {
+            countdownRunning = false
+            countdownRemainingSec = 0
+            countdownTotalSec = 0
+        }
+        stopwatchRunning.toggle()
+        timerTickPulse &+= 1
+        ensureSharedTimerRunning()
+    }
+
+    func resetStopwatch() {
+        stopwatchRunning = false
+        stopwatchElapsedSec = 0
+        timerTickPulse &+= 1
+        ensureSharedTimerRunning()
+    }
+
+    var countdownFormatted: String { Self.formatDuration(countdownRemainingSec) }
+    var stopwatchFormatted: String { Self.formatDuration(stopwatchElapsedSec) }
+
+    // 喝水提醒控制
+    func toggleWaterReminder() {
+        waterEnabled.toggle()
+        if waterEnabled {
+            waterRemainingSec = waterIntervalMin * 60
+            showToast("💧 已开启喝水提醒（每 \(waterIntervalMin) 分钟）")
+        } else {
+            waterRemainingSec = 0
+            showToast("已关闭喝水提醒")
+        }
+        saveDailyWellnessState()
+        timerTickPulse &+= 1
+        ensureSharedTimerRunning()
+    }
+
+    func setWaterInterval(_ minutes: Int) {
+        waterIntervalMin = minutes
+        waterEnabled = true
+        waterRemainingSec = minutes * 60
+        saveDailyWellnessState()
+        timerTickPulse &+= 1
+        ensureSharedTimerRunning()
+        showToast("💧 喝水提醒已设为每 \(minutes) 分钟")
+    }
+
+    func drinkOneCup() {
+        waterCupsToday += 1
+        if waterEnabled {
+            waterRemainingSec = waterIntervalMin * 60
+        }
+        saveDailyWellnessState()
+        timerTickPulse &+= 1
+        showToast("💧 +1 杯！今日已喝 \(waterCupsToday)/\(waterDailyGoal) 杯")
+    }
+
+    func resetWaterCups() {
+        waterCupsToday = 0
+        saveDailyWellnessState()
+        showToast("已重置今日喝水记录")
+    }
+
+    var waterFormatted: String { Self.formatDuration(waterRemainingSec) }
+
+    var activeMenuBarBadge: String? {
+        if pomoRemainingSec > 0 {
+            return "\(pomoRunning ? "🍅" : "⏸") \(pomoFormatted)"
+        }
+        if countdownRemainingSec > 0 {
+            return "\(countdownRunning ? "⏱" : "⏸") \(countdownFormatted)"
+        }
+        if stopwatchRunning || stopwatchElapsedSec > 0 {
+            return "\(stopwatchRunning ? "⏱" : "⏸") \(stopwatchFormatted)"
+        }
+        return nil
+    }
+
+    static func formatDuration(_ sec: Int) -> String {
+        let s = max(0, sec)
+        let h = s / 3600
+        let m = (s % 3600) / 60
+        let r = s % 60
+        if h > 0 {
+            return String(format: "%d:%02d:%02d", h, m, r)
+        }
+        return String(format: "%02d:%02d", m, r)
+    }
+
+    // MARK: - 快捷窗口分屏排版（左半屏 / 右半屏 / 居中大窗 / 铺满屏幕）
+    enum WindowSnapLayout {
+        case leftHalf, rightHalf, centerLarge, maximize
+    }
+
+    func snapFrontWindow(_ layout: WindowSnapLayout, onClosePopover: () -> Void) {
+        onClosePopover()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) { [weak self] in
+            guard let self = self else { return }
+            let screen = NSScreen.main ?? NSScreen.screens.first
+            let fullFrame = screen?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+            let vf = screen?.visibleFrame ?? fullFrame
+            // AppleScript 坐标系原点在主屏左上角
+            let topY = Int(fullFrame.height - (vf.origin.y + vf.height))
+            let leftX = Int(vf.origin.x)
+            let w = Int(vf.width)
+            let h = Int(vf.height)
+
+            let targetX: Int
+            let targetY: Int
+            let targetW: Int
+            let targetH: Int
+            switch layout {
+            case .leftHalf:
+                targetX = leftX; targetY = topY; targetW = w / 2; targetH = h
+            case .rightHalf:
+                targetX = leftX + w / 2; targetY = topY; targetW = w - w / 2; targetH = h
+            case .centerLarge:
+                targetW = Int(Double(w) * 0.78); targetH = Int(Double(h) * 0.84)
+                targetX = leftX + (w - targetW) / 2; targetY = topY + (h - targetH) / 2
+            case .maximize:
+                targetX = leftX; targetY = topY; targetW = w; targetH = h
+            }
+
+            DispatchQueue.global(qos: .userInitiated).async {
+                let script = """
+                tell application "System Events"
+                  set frontProc to first application process whose frontmost is true
+                  tell frontProc
+                    if (count of windows) > 0 then
+                      set position of window 1 to {\(targetX), \(targetY)}
+                      set size of window 1 to {\(targetW), \(targetH)}
+                      return "OK"
+                    end if
+                  end tell
+                end tell
+                """
+                let out = ShellRunner.run("/usr/bin/osascript", args: ["-e", script], timeout: 3.0)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if out == "OK" {
+                    self.showToast("窗口已自动排版")
+                } else {
+                    self.showToast("请在「系统设置 → 辅助功能」允许 Vault Bar 控制窗口")
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+                        DispatchQueue.main.async { NSWorkspace.shared.open(url) }
+                    }
+                }
+            }
         }
     }
 

@@ -810,6 +810,25 @@ function loadIndex() {
       } else {
         libraryItems = [];
       }
+      // 自动修复历史落盘缺失 kind / appPath 的应用程序条目
+      let healedApps = false;
+      for (const it of libraryItems) {
+        if (!it || typeof it !== 'object') continue;
+        const looksApp = it.kind === 'app' || it.from === 'app' || it.ext === 'app' || it.ext === 'lnk';
+        if (looksApp) {
+          if (it.kind !== 'app') {
+            it.kind = 'app';
+            healedApps = true;
+          }
+          if (!it.appPath && it.srcPath) {
+            it.appPath = it.srcPath;
+            healedApps = true;
+          }
+        }
+      }
+      if (healedApps) {
+        indexDirty = true;
+      }
     } catch (err) {
       console.error('[Vault] 读取 index.json 失败，已回退为空索引:', err.message);
       libraryItems = [];
@@ -837,11 +856,15 @@ function flushIndexSync() {
   }
   if (indexDirty || !fs.existsSync(INDEX_PATH)) {
     try {
-      // 持久化前剥离运行期派生字段，确保 editable 不落盘
+      // 持久化前剥离运行期派生字段，确保 editable 不落盘，同时保留应用程序核心字段
       const clean = libraryItems.map((it) => ({
         id: it.id,
+        ...(it.kind ? { kind: it.kind } : {}),
         name: it.name,
         ext: it.ext,
+        ...(it.appPath ? { appPath: it.appPath } : {}),
+        ...(it.appVersion ? { appVersion: it.appVersion } : {}),
+        ...(it.bundleId ? { bundleId: it.bundleId } : {}),
         size: it.size,
         hash: it.hash,
         createdAt: it.createdAt,
@@ -999,10 +1022,63 @@ function isXlsxEditable(ext) {
 }
 const MAX_XLSX_EDIT_BYTES = 20 * 1024 * 1024;
 
+// 与 Vault Bar 共享应用分类规则与自定义元信息（~/Library/Application Support/VaultBar/apps-meta.json）
+const VAULTBAR_APPS_META_FILE = IS_WIN
+  ? path.join(process.env.APPDATA || os.homedir(), 'VaultBar', 'apps-meta.json')
+  : path.join(os.homedir(), 'Library', 'Application Support', 'VaultBar', 'apps-meta.json');
+let cachedVaultBarMeta = {};
+let cachedVaultBarMetaAt = 0;
+
+function readVaultBarAppsMeta() {
+  const now = Date.now();
+  if (now - cachedVaultBarMetaAt < 4000) return cachedVaultBarMeta;
+  cachedVaultBarMetaAt = now;
+  try {
+    if (fs.existsSync(VAULTBAR_APPS_META_FILE)) {
+      cachedVaultBarMeta = JSON.parse(fs.readFileSync(VAULTBAR_APPS_META_FILE, 'utf8')) || {};
+      return cachedVaultBarMeta;
+    }
+  } catch (_) {}
+  cachedVaultBarMeta = {};
+  return cachedVaultBarMeta;
+}
+
+function inferAppGroup(name, appPath) {
+  const stdPath = appPath ? path.resolve(appPath) : '';
+  const sharedMeta = readVaultBarAppsMeta();
+  const custom = (stdPath && sharedMeta[stdPath]) || null;
+  if (custom && typeof custom.category === 'string' && custom.category.trim()) {
+    return custom.category.trim();
+  }
+  const hay = `${name || ''} ${path.basename(stdPath || '')}`.toLowerCase();
+  const lowerPath = stdPath.toLowerCase();
+
+  if (/(xcode|visual studio|vscode|cursor|antigravity|pycharm|intellij|idea|webstorm|goland|datagrip|clion|rider|apifox|postman|terminal|iterm|warp|windterm|docker|github|sourcetree|charles|wireshark|proxyman|navicat|dbeaver|tableplus|android studio|simulator|devtools|wechatwebdevtools|hbuilder|sublime|neovim|alacritty|kitty|orbstack|redis|mongodb|mysql|switchhosts)/.test(hay)) {
+    return '开发';
+  }
+  if (/(figma|sketch|photoshop|illustrator|premiere|after effects|indesign|lightroom|blender|cinema 4d|canva|pixelmator|affinity|keynote|剪映|capcut|final cut|mastergo|即时设计|jsdesign|eagle|xmind|mindnode|procreate|davinci|screenflow)/.test(hay)) {
+    return '设计';
+  }
+  if (/(music|音乐|netease|网易云|spotify|qqmusic|酷狗|酷我|抖音|douyin|tiktok|bilibili|哔哩|爱奇艺|优酷|腾讯视频|vlc|iina|quicktime|podcast|播客|photos|照片|obs|garageband|logic pro|infuse|steam|epic|game)/.test(hay)) {
+    return '影音';
+  }
+  if (/(wechat|微信|dingtalk|钉钉|feishu|飞书|lark|qq|telegram|whatsapp|slack|discord|zoom|腾讯会议|teams|chrome|safari|arc|edge|firefox|brave|opera|浏览器|豆包|doubao|workbuddy|罗根|clash|shadowrocket|surge|v2ray|mihomo|flclash|mail|邮件|messages|信息|facetime|chatgpt|claude|kimi|deepseek)/.test(hay)) {
+    return '常用';
+  }
+  if (/(notion|obsidian|typora|bear|logseq|notes|备忘录|calendar|日历|reminders|提醒|excel|word|powerpoint|wps|office|numbers|pages|onenote|todesk|sunlogin|向日葵|uuremote|teamviewer|anydesk|raycast|alfred|vault|pdf|snipaste|pixpin|shottr|cleanmymac|keka|unarchiver|baidu|网盘|阿里云盘|夸克|迅雷|motrix|downie|1password|bitwarden|bob|沉浸式|翻译|dictionary|词典)/.test(hay)) {
+    return '效率';
+  }
+  if (lowerPath.startsWith('/system/applications')) {
+    return '系统';
+  }
+  return '效率';
+}
+
 function enrichItem(item) {
   const isApp = item.kind === 'app';
   const ext = isApp ? (item.ext || (IS_WIN ? 'exe' : 'app')) : (item.ext || getExt(item.name));
   const linked = isApp ? null : resolveLinkedDesktopPath(item);
+  const appGroup = isApp ? inferAppGroup(item.name, item.appPath || '') : '';
   return {
     ...item,
     ext,
@@ -1010,6 +1086,7 @@ function enrichItem(item) {
     appPath: item.appPath || '',
     appVersion: item.appVersion || '',
     bundleId: item.bundleId || '',
+    appGroup,
     category: isApp ? '应用程序' : getCategory(ext),
     testStage: isApp ? '' : detectTestStage(item),
     suiteKey: item.suiteKey || '',
@@ -2364,7 +2441,17 @@ function prepareHtmlForQuickLook(srcPath, tmpDir) {
     const stat = fs.statSync(srcPath);
     if (stat.size <= 1.5 * 1024 * 1024) return srcPath;
 
-    const raw = fs.readFileSync(srcPath, 'utf8');
+    // 仅流式读取前 2MB（避免 13MB+ 大体积报告整文件载入内存引发堆飙升）
+    const maxRead = Math.min(stat.size, 2 * 1024 * 1024);
+    const buf = Buffer.allocUnsafe(maxRead);
+    const fd = fs.openSync(srcPath, 'r');
+    let bytesRead = 0;
+    try {
+      bytesRead = fs.readSync(fd, buf, 0, maxRead, 0);
+    } finally {
+      fs.closeSync(fd);
+    }
+    const raw = buf.toString('utf8', 0, bytesRead);
     // 1. 先剥离所有嵌入 base64 视频/音频，避免 WebKit 解码大视频卡死
     let cleaned = raw.replace(/data:(?:video|audio)\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=\s]+/gi, '');
 

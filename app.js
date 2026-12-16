@@ -246,6 +246,7 @@
     ringFocusId: null,
     ringHintDismissed: false,
     category: '',
+    appGroupFilter: '',       // 应用程序自动分类筛选（与 Vault Bar 同步）
     extFilter: '',
     testCategory: '',
     customFolderId: '',
@@ -417,6 +418,7 @@
     filesSection: document.querySelector('.files-section'),
     filesSectionTitle: document.getElementById('files-section-title'),
     filesResultMeta: document.getElementById('files-result-meta'),
+    appsGroupBar: document.getElementById('apps-group-bar'),
     btnModeRing: document.getElementById('btn-mode-ring'),
     btnModeList: document.getElementById('btn-mode-list'),
     btnMode3d: document.getElementById('btn-mode-3d'),
@@ -2084,6 +2086,7 @@
 
     var list = source.filter(function (item) {
       if (state.view === 'apps' && !isAppItem(item)) return false;
+      if (state.appGroupFilter && isAppItem(item) && (item.appGroup || '效率') !== state.appGroupFilter) return false;
       if (state.view === 'recent' && (now - (item.createdAt || 0) > RECENT_MS)) return false;
       if (state.view === 'starred' && !item.starred) return false;
       if (state.view === 'edited' && !((item.versions || 1) > 1)) return false;
@@ -2428,8 +2431,45 @@
       ringLastDockId = null;
       clearRingNodes();
     }
+    renderAppsGroupBar();
     renderBreadcrumb();
     renderFileList();
+  }
+
+  var APP_GROUP_ORDER = ['常用', '开发', '效率', '设计', '影音', '系统'];
+
+  function isAppsContextActive() {
+    if (state.view === 'apps') return true;
+    if (state.folderPage && state.folderPage.kind === 'cat' && state.folderPage.name === '应用程序') return true;
+    if (state.folderPage && state.folderPage.kind === 'custom' && state.folderPage.name === '应用程序') return true;
+    return false;
+  }
+
+  function renderAppsGroupBar() {
+    if (!els.appsGroupBar) return;
+    if (!isAppsContextActive()) {
+      els.appsGroupBar.classList.add('hidden');
+      if (state.appGroupFilter) state.appGroupFilter = '';
+      return;
+    }
+    var appItems = state.files.filter(isAppItem);
+    var counts = {};
+    appItems.forEach(function (it) {
+      var g = it.appGroup || '效率';
+      counts[g] = (counts[g] || 0) + 1;
+    });
+    var pills = ['<button class="apps-group-pill' + (!state.appGroupFilter ? ' active' : '') + '" type="button" data-app-group=""><span>全部</span><span class="apps-group-cnt">' + appItems.length + '</span></button>'];
+    APP_GROUP_ORDER.forEach(function (g) {
+      var c = counts[g] || 0;
+      if (c === 0 && state.appGroupFilter !== g) return;
+      pills.push(
+        '<button class="apps-group-pill' + (state.appGroupFilter === g ? ' active' : '') + '" type="button" data-app-group="' + escapeHtml(g) + '">' +
+          '<span>' + escapeHtml(g) + '</span><span class="apps-group-cnt">' + c + '</span>' +
+        '</button>'
+      );
+    });
+    els.appsGroupBar.innerHTML = pills.join('');
+    els.appsGroupBar.classList.remove('hidden');
   }
 
   function setFolderMode(mode) {
@@ -2565,7 +2605,7 @@
     var cropCls = isTextSvgThumb(item)
       ? ' text-crop'
       : (isDocLikeThumb(item) ? ' doc-crop' : (AUDIO_EXTS[extLower] ? ' audio-crop' : ''));
-    var thumbUrl = '/api/thumb?id=' + encodeURIComponent(item.id) + '&r=8&v=' + (item.updatedAt || 0);
+    var thumbUrl = '/api/thumb?id=' + encodeURIComponent(item.id) + '&r=9&v=' + (item.updatedAt || 0);
     var verCount = item.versions || 1;
 
     var bgLayers =
@@ -3763,7 +3803,7 @@
         var extLower = (item.ext || '').toLowerCase();
         var isVid = !!VIDEO_EXTS[extLower];
         var hasThumb = supportsRealThumb(item);
-        var thumbUrl = '/api/thumb?id=' + encodeURIComponent(item.id) + '&r=8&v=' + (item.updatedAt || 0);
+        var thumbUrl = '/api/thumb?id=' + encodeURIComponent(item.id) + '&r=9&v=' + (item.updatedAt || 0);
         var thumbHtml = hasThumb
           ? '<img class="file-thumb-img" loading="lazy" decoding="async" src="' + thumbUrl +
             '" alt="" data-fallback-cat="' + escapeHtml(item.category) + '" />' +
@@ -3843,6 +3883,7 @@
     renderSidebar();
     renderBreadcrumb();
     renderFolderCards();
+    renderAppsGroupBar();
     renderFileList();
     renderFolderPageHero();
   }
@@ -6383,7 +6424,7 @@
           id: f.id,
           title: f.name,
           sub: f.category + ' · ' + formatSize(f.size) + (f.tags && f.tags.length ? ' · ' + f.tags.slice(0, 3).join(' / ') : ''),
-          icon: hasThumb ? '<img src="/api/thumb?id=' + encodeURIComponent(f.id) + '&r=8&v=' + (f.updatedAt || 0) + '" alt="" />' : fileTypeIconSvg(f.category, 17),
+          icon: hasThumb ? '<img src="/api/thumb?id=' + encodeURIComponent(f.id) + '&r=9&v=' + (f.updatedAt || 0) + '" alt="" />' : fileTypeIconSvg(f.category, 17),
           fallbackIcon: fileTypeIconSvg(f.category, 17)
         };
       }));
@@ -6420,7 +6461,7 @@
           titleHtml: highlightText(f.name, kw),
           sub: f.category + ' · ' + formatSize(f.size) + (f.tags && f.tags.length ? ' · ' + f.tags.slice(0, 4).join('、') : '') + (f.note ? ' · ' + f.note : ''),
           subHtml: highlightText(f.category + ' · ' + formatSize(f.size) + (f.tags && f.tags.length ? ' · ' + f.tags.slice(0, 4).join('、') : '') + (f.note ? ' · ' + f.note : ''), kw),
-          icon: hasThumb ? '<img src="/api/thumb?id=' + encodeURIComponent(f.id) + '&r=8&v=' + (f.updatedAt || 0) + '" alt="" />' : fileTypeIconSvg(f.category, 17),
+          icon: hasThumb ? '<img src="/api/thumb?id=' + encodeURIComponent(f.id) + '&r=9&v=' + (f.updatedAt || 0) + '" alt="" />' : fileTypeIconSvg(f.category, 17),
           fallbackIcon: fileTypeIconSvg(f.category, 17)
         });
       });
@@ -6749,6 +6790,18 @@
       }
     });
 
+    if (els.appsGroupBar) {
+      els.appsGroupBar.addEventListener('click', function (e) {
+        var btn = e.target.closest('[data-app-group]');
+        if (!btn) return;
+        state.appGroupFilter = btn.getAttribute('data-app-group') || '';
+        state.ringTarget = 0;
+        state.ringCurrent = 0;
+        clearRingNodes();
+        renderAll();
+      });
+    }
+
     // 统一三态视图切换（3D 轮播 / 卡片平铺 / 列表）
     if (els.btnModeRing) {
       els.btnModeRing.addEventListener('click', function () { setUnifiedViewMode('ring'); });
@@ -6891,6 +6944,7 @@
         state.folderPage = null;
         state.view = btn.dataset.view;
         state.folderScope = 'all';
+        state.appGroupFilter = '';
         state.category = '';
         state.extFilter = '';
         state.testCategory = '';

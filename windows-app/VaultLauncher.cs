@@ -34,7 +34,7 @@ namespace VaultLauncher
                 var psi = new ProcessStartInfo
                 {
                     FileName = nodeExe,
-                    Arguments = "--max-old-space-size=64 --optimize-for-size --no-compilation-cache \"" + serverJs + "\"",
+                    Arguments = "--max-old-space-size=256 --optimize-for-size --no-compilation-cache \"" + serverJs + "\"",
                     WorkingDirectory = Path.GetDirectoryName(serverJs),
                     UseShellExecute = false,
                     CreateNoWindow = true,

@@ -440,7 +440,7 @@ final class VaultWindowController: NSObject, NSWindowDelegate, WKUIDelegate, WKN
         }
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: nodePath)
-        proc.arguments = ["--max-old-space-size=64", "--optimize-for-size", "--no-compilation-cache", resolved.path]
+        proc.arguments = ["--max-old-space-size=256", "--optimize-for-size", "--no-compilation-cache", resolved.path]
         proc.currentDirectoryURL = URL(fileURLWithPath: resolved.path).deletingLastPathComponent()
 
         var env = ProcessInfo.processInfo.environment

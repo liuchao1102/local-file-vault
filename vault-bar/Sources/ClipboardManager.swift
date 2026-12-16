@@ -18,10 +18,12 @@ struct QuickSnippet: Identifiable, Codable, Hashable {
 final class ClipboardManager: ObservableObject {
     @Published var history: [ClipboardItem] = []
     @Published var snippets: [QuickSnippet] = []
+    @Published var scratchpad: String = ""
 
     private let maxItems = 80
     private var lastChangeCount: Int = NSPasteboard.general.changeCount
     private var timer: Timer?
+    private var scratchSaveWorkItem: DispatchWorkItem?
 
     private var dataDir: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -33,6 +35,7 @@ final class ClipboardManager: ObservableObject {
 
     private var historyFile: URL { dataDir.appendingPathComponent("clipboard.json") }
     private var snippetsFile: URL { dataDir.appendingPathComponent("snippets.json") }
+    private var scratchFile: URL { dataDir.appendingPathComponent("scratchpad.txt") }
 
     init() {
         load()
@@ -131,7 +134,28 @@ final class ClipboardManager: ObservableObject {
         history = pinned + normal
     }
 
+    func saveScratchpadDebounced(_ text: String) {
+        scratchSaveWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            guard let self = self else { return }
+            try? text.write(to: self.scratchFile, atomically: true, encoding: .utf8)
+        }
+        scratchSaveWorkItem = item
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.35, execute: item)
+    }
+
+    static func relativeTime(_ date: Date) -> String {
+        let sec = max(0, Int(Date().timeIntervalSince(date)))
+        if sec < 45 { return "刚刚" }
+        if sec < 3600 { return "\(sec / 60)分钟前" }
+        if sec < 86400 { return "\(sec / 3600)小时前" }
+        return "\(sec / 86400)天前"
+    }
+
     private func load() {
+        if let savedNote = try? String(contentsOf: scratchFile, encoding: .utf8) {
+            scratchpad = savedNote
+        }
         if let data = try? Data(contentsOf: historyFile),
            let decoded = try? JSONDecoder().decode([ClipboardItem].self, from: data) {
             history = decoded

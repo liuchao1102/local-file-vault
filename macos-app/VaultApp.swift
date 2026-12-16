@@ -406,7 +406,7 @@ final class VaultAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     let proc = Process()
     proc.executableURL = URL(fileURLWithPath: nodePath)
     // V8 极低内存模式：限制老生代上限并优先压缩堆体积（大文件上传已全程流式落盘，不受影响）
-    proc.arguments = ["--max-old-space-size=64", "--optimize-for-size", "--no-compilation-cache", scriptPath]
+    proc.arguments = ["--max-old-space-size=256", "--optimize-for-size", "--no-compilation-cache", scriptPath]
     proc.currentDirectoryURL = URL(fileURLWithPath: scriptPath).deletingLastPathComponent()
 
     var env = ProcessInfo.processInfo.environment

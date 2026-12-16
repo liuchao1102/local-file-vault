@@ -57,7 +57,6 @@ struct VisualEffectBackdrop: NSViewRepresentable {
     func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
 }
 
-// 品牌 V 矢量徽标（与 Vault 文件库统一视觉语言）
 struct VaultVMarkShape: Shape {
     func path(in rect: CGRect) -> Path {
         var p = Path()
@@ -70,7 +69,9 @@ struct VaultVMarkShape: Shape {
 
 final class PopoverUIState: ObservableObject {
     @Published var selectedTab: BarTab = .overview
+    @Published var wellnessMode: String = "pomodoro" // "pomodoro" | "timer" | "water"
     @Published var clipQuery: String = ""
+    @Published var showScratchpad: Bool = false
     @Published var showSnippetEditor: Bool = false
     @Published var newSnippetTitle: String = ""
     @Published var newSnippetBody: String = ""
@@ -120,13 +121,45 @@ struct PopoverView: View {
     private var cardBg: LinearGradient {
         if isDark {
             return LinearGradient(
-                colors: [Color.white.opacity(0.072), Color.white.opacity(0.032)],
+                colors: [Color.white.opacity(0.085), Color.white.opacity(0.038)],
                 startPoint: .top,
                 endPoint: .bottom
             )
         } else {
             return LinearGradient(
-                colors: [Color.white.opacity(0.92), Color.white.opacity(0.78)],
+                colors: [Color.white.opacity(0.94), Color.white.opacity(0.80)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
+    }
+
+    private var cardSpecularRim: LinearGradient {
+        if isDark {
+            return LinearGradient(
+                colors: [Color.white.opacity(0.22), Color.white.opacity(0.06), Color.white.opacity(0.03)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        } else {
+            return LinearGradient(
+                colors: [Color.white.opacity(0.95), Color.black.opacity(0.06)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
+    }
+
+    private var tileSpecularRim: LinearGradient {
+        if isDark {
+            return LinearGradient(
+                colors: [Color.white.opacity(0.13), Color.white.opacity(0.02)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        } else {
+            return LinearGradient(
+                colors: [Color.white.opacity(0.8), Color.black.opacity(0.045)],
                 startPoint: .top,
                 endPoint: .bottom
             )
@@ -134,15 +167,15 @@ struct PopoverView: View {
     }
 
     private var subCardBg: Color {
-        isDark ? Color.white.opacity(0.05) : Color.black.opacity(0.038)
+        isDark ? Color.white.opacity(0.055) : Color.black.opacity(0.036)
     }
 
     private var cardStroke: Color {
-        isDark ? Color.white.opacity(0.11) : Color.black.opacity(0.075)
+        isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.07)
     }
 
     private var hairline: Color {
-        isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.07)
+        isDark ? Color.white.opacity(0.075) : Color.black.opacity(0.065)
     }
 
     var body: some View {
@@ -156,7 +189,7 @@ struct PopoverView: View {
                 Rectangle().fill(hairline).frame(height: 0.5)
 
                 ScrollView(.vertical, showsIndicators: false) {
-                    VStack(spacing: 11) {
+                    VStack(spacing: 8) {
                         switch ui.selectedTab {
                         case .overview:  overviewTab
                         case .apps:      appsTab
@@ -166,8 +199,8 @@ struct PopoverView: View {
                         case .tools:     toolsTab
                         }
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 8.5)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
@@ -197,7 +230,7 @@ struct PopoverView: View {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .frame(width: 444, height: 604)
+        .frame(width: 448, height: 656)
         .clipped()
         .animation(.easeOut(duration: 0.18), value: actions.toastMessage)
         .onChange(of: ui.selectedTab) { _, tab in
@@ -216,22 +249,13 @@ struct PopoverView: View {
         }
     }
 
-    // MARK: - Header（Apple 雕塑徽标 + 极简高对比 CTA）
+    // MARK: - Header
     private var headerBar: some View {
         HStack(spacing: 10) {
             ZStack {
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [Color(red: 0.22, green: 0.24, blue: 0.30), Color(red: 0.08, green: 0.09, blue: 0.12)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .stroke(Color.white.opacity(0.28), lineWidth: 0.8)
-                    )
+                    .fill(LinearGradient(colors: [Color(red: 0.22, green: 0.24, blue: 0.30), Color(red: 0.08, green: 0.09, blue: 0.12)], startPoint: .top, endPoint: .bottom))
+                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(Color.white.opacity(0.28), lineWidth: 0.8))
                     .shadow(color: .black.opacity(0.32), radius: 5, y: 2)
 
                 VaultVMarkShape()
@@ -255,8 +279,7 @@ struct PopoverView: View {
                             actions.setKeepAwake(mode: "off")
                         } label: {
                             HStack(spacing: 3) {
-                                Image(systemName: "cup.and.saucer.fill")
-                                    .font(.system(size: 8.5))
+                                Image(systemName: "cup.and.saucer.fill").font(.system(size: 8.5))
                                 Text(actions.keepAwakeMode == "forever" ? "常亮" : actions.keepAwakeMode)
                                     .font(.system(size: 9.5, weight: .semibold))
                             }
@@ -267,8 +290,39 @@ struct PopoverView: View {
                         }
                         .buttonStyle(TactilePressStyle())
                     }
+                    if let badge = actions.activeMenuBarBadge {
+                        Button {
+                            ui.selectedTab = .overview
+                            ui.wellnessMode = actions.pomoRemainingSec > 0 ? "pomodoro" : "timer"
+                        } label: {
+                            Text(badge)
+                                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.blue.opacity(0.22), in: Capsule())
+                                .foregroundColor(Color(red: 0.42, green: 0.72, blue: 1.0))
+                        }
+                        .buttonStyle(TactilePressStyle())
+                    }
+                    if actions.waterEnabled {
+                        Button {
+                            ui.selectedTab = .overview
+                            ui.wellnessMode = "water"
+                        } label: {
+                            HStack(spacing: 2.5) {
+                                Image(systemName: "drop.fill").font(.system(size: 8))
+                                Text("\(actions.waterCupsToday)/\(actions.waterDailyGoal)")
+                                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                            }
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.cyan.opacity(0.2), in: Capsule())
+                            .foregroundColor(Color(red: 0.34, green: 0.84, blue: 0.96))
+                        }
+                        .buttonStyle(TactilePressStyle())
+                    }
                 }
-                Text("Mac 效率与系统管家")
+                Text("Mac 系统管家 · 内置 3D Vault 文件库")
                     .font(.system(size: 10.5))
                     .foregroundColor(.secondary)
             }
@@ -296,115 +350,145 @@ struct PopoverView: View {
             }
             .buttonStyle(TactilePressStyle())
         }
-        .padding(.horizontal, 14)
-        .padding(.top, 12)
-        .padding(.bottom, 10)
+        .padding(.horizontal, 13)
+        .padding(.top, 11)
+        .padding(.bottom, 8)
     }
 
-    // MARK: - Segmented Tabs（macOS Sequoia 磨砂胶囊滑块）
+    // MARK: - Apple Liquid Glass Segmented Tabs（整块全区域可点击，顶部高光折射）
     private var tabBar: some View {
-        HStack(spacing: 3) {
+        HStack(spacing: 2) {
             ForEach(BarTab.allCases) { tab in
                 let active = ui.selectedTab == tab
                 Button {
-                    withAnimation(.easeOut(duration: 0.16)) {
+                    withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
                         ui.selectedTab = tab
                     }
                 } label: {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 3.5) {
                         Image(systemName: tab.symbol)
-                            .font(.system(size: 10, weight: active ? .semibold : .regular))
+                            .font(.system(size: 10, weight: active ? .semibold : .medium))
+                            .foregroundColor(active ? (isDark ? .white : .primary) : .secondary.opacity(0.85))
                         Text(tab.rawValue)
                             .font(.system(size: 11, weight: active ? .semibold : .medium))
+                            .tracking(-0.15)
                             .lineLimit(1)
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 7)
+                    .padding(.vertical, 6.5)
                     .background(
-                        RoundedRectangle(cornerRadius: 7.5, style: .continuous)
-                            .fill(active ? (isDark ? Color.white.opacity(0.15) : Color.white) : Color.white.opacity(0.001))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 7.5, style: .continuous)
-                                    .stroke(active ? (isDark ? Color.white.opacity(0.16) : Color.black.opacity(0.06)) : Color.clear, lineWidth: 0.6)
-                            )
-                            .shadow(color: active ? .black.opacity(isDark ? 0.25 : 0.07) : .clear, radius: 3, y: 1)
+                        ZStack {
+                            if active {
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(
+                                        isDark
+                                        ? LinearGradient(
+                                            colors: [Color.white.opacity(0.22), Color.white.opacity(0.11)],
+                                            startPoint: .top,
+                                            endPoint: .bottom
+                                        )
+                                        : LinearGradient(
+                                            colors: [Color.white, Color.white.opacity(0.94)],
+                                            startPoint: .top,
+                                            endPoint: .bottom
+                                        )
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .stroke(
+                                                isDark
+                                                ? LinearGradient(colors: [Color.white.opacity(0.38), Color.white.opacity(0.06)], startPoint: .top, endPoint: .bottom)
+                                                : LinearGradient(colors: [Color.black.opacity(0.04), Color.black.opacity(0.08)], startPoint: .top, endPoint: .bottom),
+                                                lineWidth: 0.65
+                                            )
+                                    )
+                                    .shadow(color: .black.opacity(isDark ? 0.32 : 0.08), radius: 4, y: 1.5)
+                            } else {
+                                Color.white.opacity(0.001)
+                            }
+                        }
                     )
-                    .contentShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
-                    .foregroundColor(active ? .primary : .secondary)
+                    .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .foregroundColor(active ? (isDark ? .white : .primary) : .secondary)
                 }
                 .buttonStyle(TactilePressStyle())
             }
         }
         .padding(3)
         .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(isDark ? Color.black.opacity(0.28) : Color.black.opacity(0.055))
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(isDark ? Color.black.opacity(0.30) : Color.black.opacity(0.055))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(isDark ? Color.white.opacity(0.06) : Color.black.opacity(0.04), lineWidth: 0.6)
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .stroke(
+                    isDark
+                    ? LinearGradient(colors: [Color.black.opacity(0.35), Color.white.opacity(0.10)], startPoint: .top, endPoint: .bottom)
+                    : LinearGradient(colors: [Color.black.opacity(0.07), Color.white.opacity(0.5)], startPoint: .top, endPoint: .bottom),
+                    lineWidth: 0.65
+                )
         )
-        .padding(.horizontal, 14)
-        .padding(.bottom, 10)
+        .padding(.horizontal, 13)
+        .padding(.bottom, 9)
     }
 
-    // MARK: - Tab 1: Overview
+    // MARK: - Tab 1: 总览（Apple Control Center 质感：4合1仪表带 + 效率快手 + 4x2控制中心 + 三合一专注/计时/喝水）
     private var overviewTab: some View {
-        VStack(spacing: 11) {
-            // 实时硬件指标 2x2 玻璃卡片
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 9), GridItem(.flexible(), spacing: 9)], spacing: 9) {
-                metricCard(
+        VStack(spacing: 8) {
+            // 1. 紧凑 4 合 1 硬件实时仪表带
+            HStack(spacing: 0) {
+                compactMetricCell(
                     icon: "cpu",
-                    title: "CPU 负载",
+                    title: "CPU",
                     value: String(format: "%.0f%%", monitor.cpuUsage),
-                    sub: monitor.cpuUsage > 70 ? "负载偏高" : "运行流畅",
+                    sub: monitor.cpuUsage > 70 ? "偏高" : "流畅",
                     progress: monitor.cpuUsage / 100.0,
-                    gradient: monitor.cpuUsage > 75
-                        ? [Color(red: 1.0, green: 0.62, blue: 0.24), Color(red: 0.96, green: 0.36, blue: 0.26)]
-                        : [Color(red: 0.32, green: 0.66, blue: 1.0), Color(red: 0.48, green: 0.44, blue: 0.98)],
-                    tint: monitor.cpuUsage > 75 ? .orange : Color(red: 0.38, green: 0.68, blue: 1.0)
+                    tint: monitor.cpuUsage > 75 ? Color(red: 1.0, green: 0.62, blue: 0.18) : Color(red: 0.26, green: 0.62, blue: 1.0)
                 )
-                metricCard(
+                Rectangle().fill(hairline).frame(width: 0.5, height: 42)
+                compactMetricCell(
                     icon: "memorychip",
-                    title: "内存占用",
-                    value: String(format: "%.1f GB", monitor.memUsedGB),
-                    sub: String(format: "共 %.0f GB · %.0f%%", monitor.memTotalGB, monitor.memPercent),
+                    title: "内存",
+                    value: String(format: "%.1fG", monitor.memUsedGB),
+                    sub: String(format: "%.0f%%", monitor.memPercent),
                     progress: monitor.memPercent / 100.0,
-                    gradient: monitor.memPercent > 82
-                        ? [Color(red: 1.0, green: 0.58, blue: 0.28), Color(red: 0.94, green: 0.33, blue: 0.38)]
-                        : [Color(red: 0.52, green: 0.54, blue: 1.0), Color(red: 0.72, green: 0.45, blue: 0.98)],
-                    tint: monitor.memPercent > 82 ? .orange : Color(red: 0.58, green: 0.56, blue: 1.0)
+                    tint: monitor.memPercent > 82 ? Color(red: 1.0, green: 0.62, blue: 0.18) : Color(red: 0.48, green: 0.52, blue: 1.0)
                 )
-                metricCard(
+                Rectangle().fill(hairline).frame(width: 0.5, height: 42)
+                compactMetricCell(
                     icon: "internaldrive",
-                    title: "磁盘可用",
-                    value: String(format: "%.0f GB", monitor.diskFreeGB),
-                    sub: String(format: "总容量 %.0f GB", monitor.diskTotalGB),
+                    title: "磁盘余",
+                    value: String(format: "%.0fG", monitor.diskFreeGB),
+                    sub: String(format: "共%.0fG", monitor.diskTotalGB),
                     progress: monitor.diskPercent / 100.0,
-                    gradient: [Color(red: 0.16, green: 0.82, blue: 0.78), Color(red: 0.22, green: 0.66, blue: 0.98)],
-                    tint: Color(red: 0.2, green: 0.82, blue: 0.78)
+                    tint: Color(red: 0.16, green: 0.82, blue: 0.76)
                 )
-                metricCard(
-                    icon: "arrow.up.arrow.down",
-                    title: "实时网速",
-                    value: "↓ \(SystemMonitor.formatSpeed(monitor.netDownBps))",
-                    sub: "↑ \(SystemMonitor.formatSpeed(monitor.netUpBps))" + (monitor.batteryLevel != nil ? " · \(monitor.batteryLevel!)%\(monitor.batteryCharging ? "⚡" : "")" : ""),
+                Rectangle().fill(hairline).frame(width: 0.5, height: 42)
+                compactMetricCell(
+                    icon: "arrow.down.circle.fill",
+                    title: monitor.batteryLevel != nil ? "电量\(monitor.batteryLevel!)%\(monitor.batteryCharging ? "⚡" : "")" : "网速",
+                    value: SystemMonitor.formatSpeed(monitor.netDownBps).replacingOccurrences(of: "/s", with: ""),
+                    sub: "↑\(SystemMonitor.formatSpeed(monitor.netUpBps).replacingOccurrences(of: "/s", with: ""))",
                     progress: min(1.0, monitor.netDownBps / 5_000_000.0),
-                    gradient: [Color(red: 0.22, green: 0.86, blue: 0.56), Color(red: 0.18, green: 0.76, blue: 0.74)],
-                    tint: Color(red: 0.24, green: 0.86, blue: 0.56)
+                    tint: Color(red: 0.20, green: 0.84, blue: 0.52)
                 )
             }
+            .padding(.vertical, 8.5)
+            .padding(.horizontal, 4)
+            .background(cardBg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(cardSpecularRim, lineWidth: 0.7))
+            .shadow(color: .black.opacity(isDark ? 0.22 : 0.045), radius: 8, y: 2.5)
 
-            // 效率快手工具条
-            sectionCard(title: "屏幕与效率工具", icon: "sparkles") {
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-                    actionTile(icon: "text.viewfinder", title: "截图识字 OCR", sub: "离线中英精准识别", tint: Color(red: 0.34, green: 0.66, blue: 1.0)) {
+            // 2. 屏幕与效率快手 2x2
+            sectionCard(title: "屏幕与效率快手", icon: "sparkles") {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 7), GridItem(.flexible(), spacing: 7)], spacing: 7) {
+                    actionTile(icon: "text.viewfinder", title: "截图识字 OCR", sub: "离线中英识别即复制", tint: Color(red: 0.34, green: 0.66, blue: 1.0)) {
                         actions.captureAndOCR(onClosePopover: onClosePopover, clipboard: clipboard)
                     }
-                    actionTile(icon: "eyedropper.halffull", title: "屏幕取色器", sub: "吸色复制 HEX", tint: Color(red: 0.68, green: 0.48, blue: 1.0)) {
+                    actionTile(icon: "eyedropper.halffull", title: "屏幕取色器", sub: "吸色复制 HEX 色值", tint: Color(red: 0.68, green: 0.48, blue: 1.0)) {
                         actions.pickScreenColor(onClosePopover: onClosePopover, clipboard: clipboard)
                     }
-                    actionTile(icon: "camera.viewfinder", title: "截图直存 Vault", sub: "框选自动归档入库", tint: Color(red: 0.18, green: 0.82, blue: 0.74)) {
+                    actionTile(icon: "camera.viewfinder", title: "截图直存 Vault", sub: "框选自动归档图片库", tint: Color(red: 0.18, green: 0.82, blue: 0.74)) {
                         actions.captureToVault(onClosePopover: onClosePopover, vault: vault)
                     }
                     actionTile(icon: "trash.slash", title: "清空废纸篓", sub: "当前 \(monitor.trashSizeText)", tint: Color(red: 1.0, green: 0.62, blue: 0.26)) {
@@ -413,47 +497,25 @@ struct PopoverView: View {
                 }
             }
 
-            // 防休眠快捷档位
-            sectionCard(title: "防休眠（咖啡因常亮）", icon: "cup.and.saucer.fill") {
-                HStack(spacing: 5) {
-                    ForEach([("off", "关闭"), ("30m", "30 分钟"), ("2h", "2 小时"), ("forever", "持续常亮")], id: \.0) { code, title in
-                        let on = actions.keepAwakeMode == code
-                        Button {
-                            actions.setKeepAwake(mode: code)
-                        } label: {
-                            Text(title)
-                                .font(.system(size: 11, weight: on ? .semibold : .medium))
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 6.5)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .fill(
-                                            on
-                                            ? (code == "off"
-                                               ? (isDark ? Color.white.opacity(0.16) : Color.white)
-                                               : Color.orange.opacity(0.24))
-                                            : subCardBg
-                                        )
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .stroke(
-                                            on
-                                            ? (code == "off" ? cardStroke : Color.orange.opacity(0.45))
-                                            : Color.clear,
-                                            lineWidth: 0.7
-                                        )
-                                )
-                                .foregroundColor(on ? (code == "off" ? .primary : .orange) : .secondary)
-                        }
-                        .buttonStyle(TactilePressStyle())
+            // 3. 系统控制中心 4x2（全一屏直达，防休眠右键可选多档位）
+            sectionCard(title: "系统控制中心", icon: "switch.2") {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: 4), spacing: 7) {
+                    controlCenterTile(
+                        icon: "cup.and.saucer.fill",
+                        title: actions.keepAwakeMode == "off" ? "防休眠" : (actions.keepAwakeMode == "forever" ? "常亮中" : actions.keepAwakeMode),
+                        active: actions.keepAwakeMode != "off",
+                        tint: .orange
+                    ) {
+                        actions.setKeepAwake(mode: actions.keepAwakeMode == "off" ? "2h" : "off")
                     }
-                }
-            }
+                    .contextMenu {
+                        Button("30 分钟") { actions.setKeepAwake(mode: "30m") }
+                        Button("2 小时") { actions.setKeepAwake(mode: "2h") }
+                        Button("持续常亮") { actions.setKeepAwake(mode: "forever") }
+                        Divider()
+                        Button("关闭防休眠") { actions.setKeepAwake(mode: "off") }
+                    }
 
-            // macOS 控制中心风格开关 3x2 网格
-            sectionCard(title: "系统常用开关", icon: "switch.2") {
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 7), GridItem(.flexible(), spacing: 7), GridItem(.flexible(), spacing: 7)], spacing: 7) {
                     controlCenterTile(icon: actions.desktopHidden ? "eye.slash.fill" : "macwindow", title: actions.desktopHidden ? "已藏桌面" : "隐藏桌面", active: actions.desktopHidden, tint: Color(red: 0.34, green: 0.66, blue: 1.0)) {
                         actions.toggleDesktopIcons()
                     }
@@ -470,11 +532,288 @@ struct PopoverView: View {
                         onClosePopover()
                         actions.sleepDisplay()
                     }
+                    controlCenterTile(icon: "arrow.triangle.2.circlepath", title: "重启访达", active: false, tint: Color(red: 0.24, green: 0.78, blue: 0.96)) {
+                        actions.restartFinder()
+                    }
                     controlCenterTile(icon: "sparkles.rectangle.stack.fill", title: "清Vault缓存", active: false, tint: Color(red: 0.18, green: 0.82, blue: 0.74)) {
                         vault.cleanVaultThumbs { msg in actions.showToast(msg) }
                     }
                 }
             }
+
+            // 4. 番茄钟 · 计时器 · 喝水提醒（三合一高能专注与健康卡片，均支持后台独立运行）
+            VStack(alignment: .leading, spacing: 7.5) {
+                HStack(spacing: 5) {
+                    ForEach([
+                        ("pomodoro", "番茄钟", "flame.fill", actions.pomoRemainingSec > 0, Color(red: 1.0, green: 0.46, blue: 0.38)),
+                        ("timer", "计时器", "timer", (actions.countdownRemainingSec > 0 || actions.stopwatchRunning || actions.stopwatchElapsedSec > 0), Color(red: 0.38, green: 0.68, blue: 1.0)),
+                        ("water", "喝水提醒", "drop.fill", actions.waterEnabled, Color(red: 0.24, green: 0.82, blue: 0.96))
+                    ], id: \.0) { key, title, sym, isLive, dotColor in
+                        let selected = ui.wellnessMode == key
+                        Button {
+                            withAnimation(.easeOut(duration: 0.14)) { ui.wellnessMode = key }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: sym)
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundColor(selected ? dotColor : .secondary)
+                                Text(title)
+                                    .font(.system(size: 11, weight: selected ? .semibold : .medium))
+                                if isLive {
+                                    Circle()
+                                        .fill(dotColor)
+                                        .frame(width: 5, height: 5)
+                                }
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 5.5)
+                            .background(
+                                RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                                    .fill(selected ? (isDark ? Color.white.opacity(0.14) : Color.white.opacity(0.92)) : Color.clear)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                                    .stroke(selected ? (isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.08)) : Color.clear, lineWidth: 0.5)
+                            )
+                            .foregroundColor(selected ? .primary : .secondary)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(TactilePressStyle())
+                    }
+                }
+                .padding(3)
+                .background(subCardBg, in: RoundedRectangle(cornerRadius: 9.5, style: .continuous))
+
+                if ui.wellnessMode == "pomodoro" {
+                    if actions.pomoRemainingSec > 0 {
+                        VStack(spacing: 6) {
+                            HStack(spacing: 8) {
+                                Text(actions.pomoFormatted)
+                                    .font(.system(size: 20, weight: .bold, design: .monospaced))
+                                    .foregroundColor(actions.pomoPhase == "focus" ? Color(red: 1.0, green: 0.50, blue: 0.42) : Color(red: 0.24, green: 0.84, blue: 0.62))
+                                Text(actions.pomoPhaseLabel)
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background((actions.pomoPhase == "focus" ? Color.red : Color.green).opacity(0.18), in: Capsule())
+                                    .foregroundColor(actions.pomoPhase == "focus" ? Color(red: 1.0, green: 0.56, blue: 0.48) : Color(red: 0.28, green: 0.86, blue: 0.62))
+                                Spacer()
+                                Button(actions.pomoRunning ? "暂停" : "继续") {
+                                    actions.togglePomodoroPause()
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                Button("结束") {
+                                    actions.stopPomodoro()
+                                    actions.showToast("已结束番茄钟")
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
+                            GeometryReader { geo in
+                                let ratio = actions.pomoTotalSec > 0 ? Double(actions.pomoRemainingSec) / Double(actions.pomoTotalSec) : 0
+                                ZStack(alignment: .leading) {
+                                    Capsule().fill(isDark ? Color.white.opacity(0.09) : Color.black.opacity(0.07))
+                                    Capsule()
+                                        .fill(LinearGradient(colors: actions.pomoPhase == "focus"
+                                            ? [Color(red: 1.0, green: 0.44, blue: 0.36), Color(red: 1.0, green: 0.64, blue: 0.34)]
+                                            : [Color(red: 0.20, green: 0.84, blue: 0.62), Color(red: 0.24, green: 0.78, blue: 0.94)],
+                                            startPoint: .leading, endPoint: .trailing))
+                                        .frame(width: max(5, geo.size.width * ratio))
+                                }
+                            }
+                            .frame(height: 4)
+                        }
+                    } else {
+                        VStack(spacing: 6) {
+                            HStack(spacing: 6) {
+                                ForEach([("focus", "25m 专注"), ("shortBreak", "5m 短休"), ("longBreak", "15m 长休")], id: \.0) { phase, label in
+                                    Button {
+                                        actions.startPomodoro(phase: phase)
+                                    } label: {
+                                        Text(label)
+                                            .font(.system(size: 11, weight: .medium))
+                                            .frame(maxWidth: .infinity)
+                                            .padding(.vertical, 6.5)
+                                            .background(subCardBg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(cardStroke.opacity(0.6), lineWidth: 0.5))
+                                            .foregroundColor(.primary)
+                                    }
+                                    .buttonStyle(TactilePressStyle())
+                                }
+                            }
+                            HStack {
+                                Text("今日已完成 \(actions.pomoCompletedToday) 个番茄")
+                                    .font(.system(size: 10))
+                                    .foregroundColor(.secondary)
+                                Spacer()
+                                Text("结束后响铃并推送通知")
+                                    .font(.system(size: 9.5))
+                                    .foregroundColor(.secondary.opacity(0.75))
+                            }
+                        }
+                    }
+                } else if ui.wellnessMode == "timer" {
+                    if actions.countdownRemainingSec > 0 {
+                        VStack(spacing: 6) {
+                            HStack(spacing: 8) {
+                                Text(actions.countdownFormatted)
+                                    .font(.system(size: 20, weight: .bold, design: .monospaced))
+                                    .foregroundColor(Color(red: 0.42, green: 0.74, blue: 1.0))
+                                Text("倒计时")
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundColor(.secondary)
+                                Spacer()
+                                Button(actions.countdownRunning ? "暂停" : "继续") {
+                                    actions.toggleCountdownPause()
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                Button("结束") {
+                                    actions.stopCountdown()
+                                    actions.showToast("已结束倒计时")
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
+                            GeometryReader { geo in
+                                let ratio = actions.countdownTotalSec > 0 ? Double(actions.countdownRemainingSec) / Double(actions.countdownTotalSec) : 0
+                                ZStack(alignment: .leading) {
+                                    Capsule().fill(isDark ? Color.white.opacity(0.09) : Color.black.opacity(0.07))
+                                    Capsule()
+                                        .fill(LinearGradient(colors: [Color(red: 0.32, green: 0.66, blue: 1.0), Color(red: 0.56, green: 0.46, blue: 1.0)], startPoint: .leading, endPoint: .trailing))
+                                        .frame(width: max(5, geo.size.width * ratio))
+                                }
+                            }
+                            .frame(height: 4)
+                        }
+                    } else {
+                        VStack(spacing: 6) {
+                            HStack(spacing: 8) {
+                                Text(actions.stopwatchFormatted)
+                                    .font(.system(size: 18, weight: .bold, design: .monospaced))
+                                    .foregroundColor(actions.stopwatchRunning ? Color(red: 0.42, green: 0.74, blue: 1.0) : .primary)
+                                Text(actions.stopwatchRunning ? "正计时中" : "秒表")
+                                    .font(.system(size: 10))
+                                    .foregroundColor(.secondary)
+                                Spacer()
+                                Button(actions.stopwatchRunning ? "暂停" : (actions.stopwatchElapsedSec > 0 ? "继续" : "开始正计时")) {
+                                    actions.toggleStopwatch()
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                if actions.stopwatchElapsedSec > 0 {
+                                    Button("归零") {
+                                        actions.resetStopwatch()
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                }
+                            }
+                            HStack(spacing: 5) {
+                                ForEach([(5, "5分钟"), (15, "15分钟"), (30, "30分钟"), (60, "60分钟")], id: \.0) { mins, label in
+                                    Button {
+                                        actions.startCountdown(minutes: mins)
+                                    } label: {
+                                        Text(label)
+                                            .font(.system(size: 10.5, weight: .medium))
+                                            .frame(maxWidth: .infinity)
+                                            .padding(.vertical, 5)
+                                            .background(subCardBg, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(cardStroke.opacity(0.6), lineWidth: 0.5))
+                                            .foregroundColor(.primary)
+                                    }
+                                    .buttonStyle(TactilePressStyle())
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    // 喝水提醒模式
+                    VStack(spacing: 7) {
+                        HStack(spacing: 8) {
+                            Button {
+                                actions.toggleWaterReminder()
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: actions.waterEnabled ? "bell.badge.fill" : "bell.slash")
+                                        .font(.system(size: 11))
+                                    Text(actions.waterEnabled ? "下次 \(actions.waterFormatted)" : "已关闭提醒")
+                                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                }
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 5)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .fill(actions.waterEnabled ? Color.cyan.opacity(0.2) : subCardBg)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .stroke(actions.waterEnabled ? Color.cyan.opacity(0.45) : cardStroke.opacity(0.6), lineWidth: 0.6)
+                                )
+                                .foregroundColor(actions.waterEnabled ? Color(red: 0.34, green: 0.86, blue: 0.98) : .secondary)
+                            }
+                            .buttonStyle(TactilePressStyle())
+
+                            Spacer()
+
+                            Text("今日 \(actions.waterCupsToday)/\(actions.waterDailyGoal) 杯")
+                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                .foregroundColor(.primary)
+                                .contextMenu {
+                                    Button("重置今日杯数") { actions.resetWaterCups() }
+                                }
+
+                            Button {
+                                actions.drinkOneCup()
+                            } label: {
+                                HStack(spacing: 3) {
+                                    Image(systemName: "plus")
+                                        .font(.system(size: 9.5, weight: .bold))
+                                    Text("喝一杯")
+                                        .font(.system(size: 11, weight: .semibold))
+                                }
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 5)
+                                .background(Color(red: 0.16, green: 0.72, blue: 0.92), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .foregroundColor(.white)
+                            }
+                            .buttonStyle(TactilePressStyle())
+                        }
+
+                        HStack(spacing: 5) {
+                            Text("间隔")
+                                .font(.system(size: 10))
+                                .foregroundColor(.secondary)
+                            ForEach([30, 45, 60, 90], id: \.self) { mins in
+                                let active = actions.waterEnabled && actions.waterIntervalMin == mins
+                                Button {
+                                    actions.setWaterInterval(mins)
+                                } label: {
+                                    Text("\(mins)分")
+                                        .font(.system(size: 10.5, weight: active ? .semibold : .medium))
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 4.5)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                                .fill(active ? Color.cyan.opacity(0.22) : subCardBg)
+                                        )
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                                .stroke(active ? Color.cyan.opacity(0.45) : cardStroke.opacity(0.55), lineWidth: 0.5)
+                                        )
+                                        .foregroundColor(active ? Color(red: 0.36, green: 0.88, blue: 0.98) : .secondary)
+                                }
+                                .buttonStyle(TactilePressStyle())
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(9.5)
+            .background(cardBg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(cardSpecularRim, lineWidth: 0.7))
+            .shadow(color: .black.opacity(isDark ? 0.22 : 0.045), radius: 8, y: 2.5)
 
             if !actions.pickedColors.isEmpty {
                 sectionCard(title: "最近取色记录", icon: "paintpalette.fill") {
@@ -507,13 +846,12 @@ struct PopoverView: View {
         }
     }
 
-    // MARK: - Tab 2: 全部应用程序（单击即启动 · 右键可编辑别名/分组/置顶/隐藏）
+    // MARK: - Tab 2: 全部应用程序（单击打开 · 右键编辑 / 同步进 Vault）
     private var appsTab: some View {
         let filteredApps = appLauncher.sortedFilteredApps(query: ui.appQuery, filter: ui.appFilter)
         let filterItems = ["全部", "置顶"] + AppLauncherManager.categories
 
         return VStack(spacing: 10) {
-            // 顶部搜索与切换栏
             HStack(spacing: 6) {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass")
@@ -564,45 +902,56 @@ struct PopoverView: View {
                 .help("刷新应用列表")
             }
 
-            // 分组筛选胶囊条
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 5) {
-                    ForEach(filterItems, id: \.self) { f in
-                        let active = ui.appFilter == f
-                        Button {
-                            ui.appFilter = f
-                        } label: {
+            // 4列 × 2行自适应分类网格：8 个全部分类完整展示，绝不截断
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
+                ForEach(filterItems, id: \.self) { f in
+                    let active = ui.appFilter == f
+                    let cnt = appLauncher.count(forFilter: f)
+                    Button {
+                        ui.appFilter = f
+                    } label: {
+                        HStack(spacing: 3) {
                             Text(f)
-                                .font(.system(size: 10.5, weight: active ? .semibold : .medium))
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 4.5)
-                                .background(
-                                    Capsule()
-                                        .fill(active ? (isDark ? Color.white.opacity(0.18) : Color.black.opacity(0.85)) : subCardBg)
-                                )
-                                .foregroundColor(active ? (isDark ? .white : .white) : .secondary)
+                                .lineLimit(1)
+                            if cnt > 0 {
+                                Text("\(cnt)")
+                                    .font(.system(size: 9.5, design: .monospaced))
+                                    .opacity(0.75)
+                            }
                         }
-                        .buttonStyle(TactilePressStyle())
+                        .font(.system(size: 10.5, weight: active ? .semibold : .medium))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 5.5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(active ? (isDark ? Color.white.opacity(0.18) : Color.black.opacity(0.85)) : subCardBg)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .stroke(active ? (isDark ? Color.white.opacity(0.18) : Color.clear) : cardStroke.opacity(0.55), lineWidth: 0.5)
+                        )
+                        .foregroundColor(active ? .white : .secondary)
+                        .contentShape(Rectangle())
                     }
-
-                    if appLauncher.hiddenCount > 0 {
-                        Button {
-                            appLauncher.restoreAllHidden()
-                            actions.showToast("已恢复全部隐藏应用")
-                        } label: {
-                            Text("恢复隐藏(\(appLauncher.hiddenCount))")
-                                .font(.system(size: 10, weight: .medium))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4.5)
-                                .background(Color.orange.opacity(0.16), in: Capsule())
-                                .foregroundColor(.orange)
-                        }
-                        .buttonStyle(TactilePressStyle())
-                    }
+                    .buttonStyle(TactilePressStyle())
                 }
             }
 
-            // 右键「编辑别名与分组」弹出内联编辑卡片
+            if appLauncher.hiddenCount > 0 {
+                HStack {
+                    Spacer()
+                    Button {
+                        appLauncher.restoreAllHidden()
+                        actions.showToast("已恢复全部隐藏应用")
+                    } label: {
+                        Text("恢复 \(appLauncher.hiddenCount) 个已隐藏应用")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundColor(.orange)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
             if let editing = ui.editingApp {
                 sectionCard(title: "编辑应用：\(editing.localizedName)", icon: "pencil.circle.fill", trailing: {
                     Button {
@@ -630,11 +979,10 @@ struct PopoverView: View {
                             }
                         }
 
-                        // 分组选择胶囊
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 5) {
-                                ForEach(["无分组"] + AppLauncherManager.categories, id: \.self) { cat in
-                                    let val = cat == "无分组" ? "" : cat
+                                ForEach(["自动(\(editing.autoCategory))"] + AppLauncherManager.categories, id: \.self) { cat in
+                                    let val = cat.hasPrefix("自动(") ? "" : cat
                                     let selected = ui.editAppCategory == val
                                     Button {
                                         ui.editAppCategory = val
@@ -681,7 +1029,6 @@ struct PopoverView: View {
                 }
             }
 
-            // 应用列表主体（单击直接启动 · 右键编辑）
             sectionCard(title: "单击打开 · 右键编辑（\(filteredApps.count)）", icon: "app.dashed") {
                 if appLauncher.isScanning && filteredApps.isEmpty {
                     HStack(spacing: 8) {
@@ -764,8 +1111,9 @@ struct PopoverView: View {
                                                     .font(.system(size: 8.5))
                                                     .foregroundColor(.orange)
                                             }
-                                            if !m.category.isEmpty {
-                                                Text(m.category)
+                                            let effCat = appLauncher.effectiveCategory(for: app)
+                                            if !effCat.isEmpty {
+                                                Text(effCat)
                                                     .font(.system(size: 9.5, weight: .medium))
                                                     .padding(.horizontal, 5)
                                                     .padding(.vertical, 1.5)
@@ -820,6 +1168,14 @@ struct PopoverView: View {
             Label("编辑名称 / 分组 / 备注…", systemImage: "pencil")
         }
 
+        Button {
+            vault.importAppToVault(appPath: app.path) { msg in
+                actions.showToast(msg)
+            }
+        } label: {
+            Label("添加到 Vault「应用程序」", systemImage: "folder.badge.plus")
+        }
+
         Divider()
 
         Button {
@@ -846,7 +1202,7 @@ struct PopoverView: View {
         }
     }
 
-    // MARK: - Tab 3: Clipboard & Snippets
+    // MARK: - Tab 3: 剪贴板 & 随手便签 & 常用片段
     private var clipboardTab: some View {
         VStack(spacing: 10) {
             HStack(spacing: 7) {
@@ -872,6 +1228,23 @@ struct PopoverView: View {
                 .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(cardStroke, lineWidth: 0.6))
 
                 Button {
+                    withAnimation(.easeOut(duration: 0.16)) { ui.showScratchpad.toggle() }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "note.text")
+                            .font(.system(size: 11))
+                        Text("便签")
+                            .font(.system(size: 11, weight: .medium))
+                    }
+                    .padding(.horizontal, 9)
+                    .frame(height: 30)
+                    .background(ui.showScratchpad ? Color.blue.opacity(0.22) : subCardBg, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(ui.showScratchpad ? Color.blue.opacity(0.4) : cardStroke, lineWidth: 0.6))
+                    .foregroundColor(ui.showScratchpad ? Color(red: 0.42, green: 0.72, blue: 1.0) : .primary)
+                }
+                .buttonStyle(TactilePressStyle())
+
+                Button {
                     clipboard.clearUnpinned()
                     actions.showToast("已清空未置顶记录")
                 } label: {
@@ -884,6 +1257,41 @@ struct PopoverView: View {
                 }
                 .buttonStyle(TactilePressStyle())
                 .help("清空未置顶剪贴板记录")
+            }
+
+            // 随手便签（自动本地持久化）
+            if ui.showScratchpad {
+                sectionCard(title: "随手便签（自动保存）", icon: "note.text", trailing: {
+                    HStack(spacing: 8) {
+                        Button("复制全文") {
+                            if !clipboard.scratchpad.isEmpty {
+                                clipboard.copyPlain(clipboard.scratchpad)
+                                actions.showToast("已复制便签内容")
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundColor(Color(red: 0.42, green: 0.72, blue: 1.0))
+
+                        Button("清空") {
+                            clipboard.scratchpad = ""
+                            clipboard.saveScratchpadDebounced("")
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 10.5))
+                        .foregroundColor(.secondary)
+                    }
+                }) {
+                    TextEditor(text: $clipboard.scratchpad)
+                        .font(.system(size: 11.5))
+                        .scrollContentBackground(.hidden)
+                        .padding(6)
+                        .frame(height: 86)
+                        .background(subCardBg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .onChange(of: clipboard.scratchpad) { _, newVal in
+                            clipboard.saveScratchpadDebounced(newVal)
+                        }
+                }
             }
 
             // 常用片段
@@ -962,7 +1370,6 @@ struct PopoverView: View {
                 }
             }
 
-            // 剪贴板历史列表
             let filtered = clipboard.history.filter { item in
                 ui.clipQuery.isEmpty || item.content.localizedCaseInsensitiveContains(ui.clipQuery)
             }
@@ -990,11 +1397,16 @@ struct PopoverView: View {
                                     clipboard.copyPlain(item.content)
                                     actions.showToast("已纯文本复制到剪贴板")
                                 } label: {
-                                    Text(item.content.replacingOccurrences(of: "\n", with: " "))
-                                        .font(.system(size: 11.5))
-                                        .foregroundColor(.primary)
-                                        .lineLimit(2)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    VStack(alignment: .leading, spacing: 1.5) {
+                                        Text(item.content.replacingOccurrences(of: "\n", with: " "))
+                                            .font(.system(size: 11.5))
+                                            .foregroundColor(.primary)
+                                            .lineLimit(2)
+                                        Text(ClipboardManager.relativeTime(item.createdAt))
+                                            .font(.system(size: 9.5))
+                                            .foregroundColor(.secondary.opacity(0.8))
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
                                 }
                                 .buttonStyle(TactilePressStyle())
 
@@ -1020,14 +1432,8 @@ struct PopoverView: View {
                             }
                             .padding(.horizontal, 8)
                             .padding(.vertical, 6.5)
-                            .background(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .fill(item.pinned ? Color.orange.opacity(0.08) : subCardBg)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .stroke(item.pinned ? Color.orange.opacity(0.24) : Color.clear, lineWidth: 0.6)
-                            )
+                            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(item.pinned ? Color.orange.opacity(0.08) : subCardBg))
+                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(item.pinned ? Color.orange.opacity(0.24) : Color.clear, lineWidth: 0.6))
                         }
                     }
                 }
@@ -1035,7 +1441,7 @@ struct PopoverView: View {
         }
     }
 
-    // MARK: - Tab 3: Vault Integration & Dropzone
+    // MARK: - Tab 4: Vault Integration & Dropzone
     private var vaultTab: some View {
         VStack(spacing: 11) {
             VStack(spacing: 7) {
@@ -1059,56 +1465,12 @@ struct PopoverView: View {
                 }
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 15)
-            .background(
-                RoundedRectangle(cornerRadius: 13, style: .continuous)
-                    .fill(ui.isDropTargeted ? Color.blue.opacity(0.16) : (isDark ? Color.white.opacity(0.05) : Color.white.opacity(0.85)))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 13, style: .continuous)
-                    .strokeBorder(ui.isDropTargeted ? Color.blue : cardStroke, style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
-            )
+            .padding(.vertical, 14)
+            .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(ui.isDropTargeted ? Color.blue.opacity(0.16) : (isDark ? Color.white.opacity(0.05) : Color.white.opacity(0.85))))
+            .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(ui.isDropTargeted ? Color.blue : cardStroke, style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
             .onDrop(of: [.fileURL], isTargeted: $ui.isDropTargeted) { providers in
                 handleDroppedProviders(providers)
                 return true
-            }
-
-            if !vault.starredApps.isEmpty {
-                sectionCard(title: "常用应用程序（一键启动）", icon: "square.grid.2x2.fill") {
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 7), GridItem(.flexible(), spacing: 7)], spacing: 7) {
-                        ForEach(vault.starredApps) { app in
-                            Button {
-                                vault.openItem(app)
-                                onClosePopover()
-                            } label: {
-                                HStack(spacing: 8) {
-                                    ZStack {
-                                        RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                                            .fill(Color.indigo.opacity(0.18))
-                                        Image(systemName: "app.fill")
-                                            .font(.system(size: 11.5))
-                                            .foregroundColor(Color(red: 0.56, green: 0.62, blue: 1.0))
-                                    }
-                                    .frame(width: 24, height: 24)
-                                    Text(app.name.replacingOccurrences(of: ".app", with: ""))
-                                        .font(.system(size: 11.5, weight: .medium))
-                                        .lineLimit(1)
-                                    Spacer(minLength: 0)
-                                    if app.starred {
-                                        Image(systemName: "star.fill")
-                                            .font(.system(size: 9))
-                                            .foregroundColor(.orange)
-                                    }
-                                }
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 7)
-                                .background(subCardBg, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(cardStroke.opacity(0.7), lineWidth: 0.5))
-                            }
-                            .buttonStyle(TactilePressStyle())
-                        }
-                    }
-                }
             }
 
             if !vault.starredFiles.isEmpty {
@@ -1164,31 +1526,64 @@ struct PopoverView: View {
         .buttonStyle(TactilePressStyle())
     }
 
-    // MARK: - Tab 4: Processes & Cleanup
+    // MARK: - Tab 5: 进程与系统维护（支持按内存 / 按 CPU 排序 + 3 项急救维护）
     private var processesTab: some View {
-        VStack(spacing: 11) {
-            HStack(spacing: 8) {
-                actionTile(icon: "trash.fill", title: "清空废纸篓", sub: "当前 \(monitor.trashSizeText)", tint: Color(red: 1.0, green: 0.62, blue: 0.26)) {
+        VStack(spacing: 10) {
+            HStack(spacing: 7) {
+                compactMaintainTile(icon: "trash.fill", title: "清空废纸篓", sub: monitor.trashSizeText, tint: Color(red: 1.0, green: 0.62, blue: 0.26)) {
                     monitor.emptyTrash { msg in actions.showToast(msg) }
                 }
-                actionTile(icon: "sparkles", title: "清 Vault 缓存", sub: "清理缩略图预览", tint: Color(red: 0.34, green: 0.66, blue: 1.0)) {
+                compactMaintainTile(icon: "sparkles", title: "清Vault缓存", sub: "缩略图预览", tint: Color(red: 0.34, green: 0.66, blue: 1.0)) {
                     vault.cleanVaultThumbs { msg in actions.showToast(msg) }
+                }
+                compactMaintainTile(icon: "arrow.triangle.2.circlepath", title: "重启访达", sub: "卡死急救", tint: Color(red: 0.2, green: 0.82, blue: 0.76)) {
+                    actions.restartFinder()
                 }
             }
 
-            sectionCard(title: "高占用进程（Top 10）", icon: "list.bullet.rectangle.fill", trailing: {
-                Button {
-                    monitor.refreshTopProcesses()
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(.secondary)
+            sectionCard(title: "高占用进程（Top 12）", icon: "list.bullet.rectangle.fill", trailing: {
+                HStack(spacing: 6) {
+                    Button {
+                        monitor.processSortByCPU.toggle()
+                        monitor.refreshTopProcesses()
+                    } label: {
+                        Text(monitor.processSortByCPU ? "按 CPU" : "按内存")
+                            .font(.system(size: 10, weight: .semibold))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2.5)
+                            .background(Color.blue.opacity(0.18), in: Capsule())
+                            .foregroundColor(Color(red: 0.42, green: 0.72, blue: 1.0))
+                    }
+                    .buttonStyle(TactilePressStyle())
+
+                    Button {
+                        monitor.refreshTopProcesses()
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundColor(.secondary)
+                    }
+                    .buttonStyle(TactilePressStyle())
                 }
-                .buttonStyle(TactilePressStyle())
             }) {
                 VStack(spacing: 5) {
                     ForEach(monitor.topProcesses) { proc in
                         HStack(spacing: 9) {
+                            if let icon = monitor.icon(for: proc) {
+                                Image(nsImage: icon)
+                                    .resizable()
+                                    .interpolation(.high)
+                                    .frame(width: 24, height: 24)
+                            } else {
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .fill(Color.primary.opacity(0.08))
+                                    Image(systemName: "terminal.fill")
+                                        .font(.system(size: 11))
+                                        .foregroundColor(.secondary)
+                                }
+                                .frame(width: 24, height: 24)
+                            }
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(proc.name)
                                     .font(.system(size: 11.5, weight: .semibold))
@@ -1217,7 +1612,7 @@ struct PopoverView: View {
                             .help("结束进程 \(proc.name)")
                         }
                         .padding(.horizontal, 9)
-                        .padding(.vertical, 7)
+                        .padding(.vertical, 6.5)
                         .background(subCardBg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
                 }
@@ -1225,43 +1620,31 @@ struct PopoverView: View {
         }
     }
 
-    // MARK: - Tab 5: Network, Ports & Dev Toolbox
+    // MARK: - Tab 6: 工具（窗口分屏 + 网络端口 + 手机扫码快传 + 极客工具）
     private var toolsTab: some View {
-        VStack(spacing: 11) {
-            sectionCard(title: "网络与代理状态", icon: "wifi") {
-                HStack(spacing: 8) {
-                    Button {
-                        clipboard.copyPlain(actions.localIP)
-                        actions.showToast("已复制局域网 IP：\(actions.localIP)")
-                    } label: {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("局域网 IP · 点击复制")
-                                .font(.system(size: 10))
-                                .foregroundColor(.secondary)
-                            Text(actions.localIP)
-                                .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(9)
-                        .background(subCardBg, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        VStack(spacing: 10) {
+            // 1. 窗口快速分屏排版
+            sectionCard(title: "当前窗口一键分屏排版", icon: "macwindow.on.rectangle") {
+                HStack(spacing: 6) {
+                    snapTile(icon: "rectangle.lefthalf.filled", title: "左半屏") {
+                        actions.snapFrontWindow(.leftHalf, onClosePopover: onClosePopover)
                     }
-                    .buttonStyle(TactilePressStyle())
-
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("系统代理")
-                            .font(.system(size: 10))
-                            .foregroundColor(.secondary)
-                        Text(actions.proxyStatus)
-                            .font(.system(size: 12.5, weight: .semibold))
+                    snapTile(icon: "rectangle.righthalf.filled", title: "右半屏") {
+                        actions.snapFrontWindow(.rightHalf, onClosePopover: onClosePopover)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(9)
-                    .background(subCardBg, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    snapTile(icon: "rectangle.center.inset.filled", title: "居中大窗") {
+                        actions.snapFrontWindow(.centerLarge, onClosePopover: onClosePopover)
+                    }
+                    snapTile(icon: "arrow.up.left.and.arrow.down.right", title: "铺满屏幕") {
+                        actions.snapFrontWindow(.maximize, onClosePopover: onClosePopover)
+                    }
                 }
             }
 
-            sectionCard(title: "本机监听端口（\(actions.listeningPorts.count)）", icon: "antenna.radiowaves.left.and.right", trailing: {
+            // 2. 网络与端口监听
+            sectionCard(title: "网络与本机监听端口（\(actions.listeningPorts.count)）", icon: "wifi", trailing: {
                 Button {
+                    actions.refreshStates()
                     actions.refreshListeningPorts()
                 } label: {
                     Image(systemName: "arrow.clockwise")
@@ -1270,30 +1653,58 @@ struct PopoverView: View {
                 }
                 .buttonStyle(TactilePressStyle())
             }) {
+                HStack(spacing: 8) {
+                    Button {
+                        clipboard.copyPlain(actions.localIP)
+                        actions.showToast("已复制局域网 IP：\(actions.localIP)")
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("局域网 IP · 点击复制")
+                                .font(.system(size: 9.5))
+                                .foregroundColor(.secondary)
+                            Text(actions.localIP)
+                                .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(8)
+                        .background(subCardBg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                    .buttonStyle(TactilePressStyle())
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("系统代理")
+                            .font(.system(size: 9.5))
+                            .foregroundColor(.secondary)
+                        Text(actions.proxyStatus)
+                            .font(.system(size: 12, weight: .semibold))
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(8)
+                    .background(subCardBg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+
                 if actions.listeningPorts.isEmpty {
                     Text("未检测到活跃 TCP 监听端口")
-                        .font(.system(size: 11.5))
+                        .font(.system(size: 11))
                         .foregroundColor(.secondary)
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
+                        .padding(.vertical, 4)
                 } else {
-                    VStack(spacing: 5) {
-                        ForEach(actions.listeningPorts.prefix(12)) { p in
+                    VStack(spacing: 4) {
+                        ForEach(actions.listeningPorts.prefix(8)) { p in
                             HStack(spacing: 8) {
                                 Text(":\(p.port)")
-                                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                    .font(.system(size: 10.5, weight: .bold, design: .monospaced))
                                     .foregroundColor(Color(red: 0.38, green: 0.7, blue: 1.0))
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 3)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2.5)
                                     .background(Color.blue.opacity(0.14), in: Capsule())
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(p.process)
-                                        .font(.system(size: 11.5, weight: .semibold))
-                                        .lineLimit(1)
-                                    Text("PID \(p.pid) · \(p.address)")
-                                        .font(.system(size: 9.5, design: .monospaced))
-                                        .foregroundColor(.secondary)
-                                }
+                                Text(p.process)
+                                    .font(.system(size: 11, weight: .medium))
+                                    .lineLimit(1)
+                                Text("PID \(p.pid)")
+                                    .font(.system(size: 9.5, design: .monospaced))
+                                    .foregroundColor(.secondary)
                                 Spacer()
                                 Button {
                                     let url = "http://127.0.0.1:\(p.port)"
@@ -1303,29 +1714,28 @@ struct PopoverView: View {
                                     Image(systemName: "doc.on.doc")
                                         .font(.system(size: 10.5))
                                         .foregroundColor(.secondary)
-                                        .padding(4)
+                                        .padding(3)
                                 }
                                 .buttonStyle(TactilePressStyle())
-                                .help("复制地址")
 
                                 Button {
                                     actions.killPort(pid: p.pid)
                                 } label: {
                                     Image(systemName: "xmark.circle.fill")
-                                        .font(.system(size: 13.5))
+                                        .font(.system(size: 13))
                                         .foregroundColor(.red.opacity(0.78))
                                 }
                                 .buttonStyle(TactilePressStyle())
-                                .help("释放端口 :\(p.port)")
                             }
                             .padding(.horizontal, 8)
-                            .padding(.vertical, 6)
-                            .background(subCardBg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .padding(.vertical, 5)
+                            .background(subCardBg, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                         }
                     }
                 }
             }
 
+            // 3. 手机扫码快传 · 二维码 & 实用工具
             sectionCard(title: "手机扫码快传 · 二维码 & 实用工具", icon: "qrcode") {
                 VStack(spacing: 8) {
                     HStack(spacing: 6) {
@@ -1349,12 +1759,12 @@ struct PopoverView: View {
                             Image(nsImage: qrImg)
                                 .interpolation(.none)
                                 .resizable()
-                                .frame(width: 92, height: 92)
-                                .padding(7)
+                                .frame(width: 84, height: 84)
+                                .padding(6)
                                 .background(Color.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                                 .shadow(color: .black.opacity(0.18), radius: 6, y: 2)
 
-                            VStack(alignment: .leading, spacing: 6) {
+                            VStack(alignment: .leading, spacing: 5) {
                                 Text("手机相机 / 微信扫码")
                                     .font(.system(size: 11.5, weight: .semibold))
                                 Text(ui.qrInput)
@@ -1393,8 +1803,7 @@ struct PopoverView: View {
                         Button {
                             ui.generatedPassword = actions.generateStrongPassword()
                         } label: {
-                            Image(systemName: "arrow.clockwise")
-                                .font(.system(size: 11))
+                            Image(systemName: "arrow.clockwise").font(.system(size: 11))
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
@@ -1499,49 +1908,41 @@ struct PopoverView: View {
         .padding(.vertical, 9)
     }
 
-    // MARK: - Flagship Glass Components
-    private func metricCard(icon: String, title: String, value: String, sub: String, progress: Double, gradient: [Color], tint: Color) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 6) {
-                ZStack {
-                    Circle()
-                        .fill(tint.opacity(0.16))
-                    Image(systemName: icon)
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundColor(tint)
-                }
-                .frame(width: 20, height: 20)
+    // MARK: - Components (Apple Control Center Liquid Glass)
+    private func compactMetricCell(icon: String, title: String, value: String, sub: String, progress: Double, tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 4) {
+                Image(systemName: icon)
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundColor(tint)
                 Text(title)
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(size: 10, weight: .medium))
                     .foregroundColor(.secondary)
-                Spacer()
+                    .lineLimit(1)
             }
             Text(value)
-                .font(.system(size: 18, weight: .semibold, design: .rounded))
+                .font(.system(size: 16, weight: .semibold, design: .rounded))
+                .tracking(-0.3)
                 .monospacedDigit()
                 .lineLimit(1)
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
-                    Capsule().fill(isDark ? Color.white.opacity(0.09) : Color.black.opacity(0.07))
+                    Capsule().fill(isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.065))
                     Capsule()
-                        .fill(LinearGradient(colors: gradient, startPoint: .leading, endPoint: .trailing))
-                        .frame(width: max(5, geo.size.width * min(1, max(0, progress))))
+                        .fill(LinearGradient(colors: [tint.opacity(0.75), tint], startPoint: .leading, endPoint: .trailing))
+                        .frame(width: max(4, geo.size.width * min(1, max(0, progress))))
+                        .shadow(color: tint.opacity(isDark ? 0.45 : 0.15), radius: 2.5, y: 0)
                 }
             }
-            .frame(height: 4)
+            .frame(height: 3.5)
             Text(sub)
-                .font(.system(size: 10))
-                .foregroundColor(.secondary)
+                .font(.system(size: 9.5, weight: .medium))
+                .foregroundColor(.secondary.opacity(0.85))
                 .monospacedDigit()
                 .lineLimit(1)
         }
-        .padding(11)
-        .background(cardBg, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 13, style: .continuous)
-                .stroke(cardStroke, lineWidth: 0.7)
-        )
-        .shadow(color: .black.opacity(isDark ? 0.2 : 0.045), radius: 6, y: 2)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 9.5)
     }
 
     private func sectionCard<Content: View>(title: String, icon: String, @ViewBuilder content: () -> Content) -> some View {
@@ -1554,99 +1955,148 @@ struct PopoverView: View {
         @ViewBuilder trailing: () -> Trailing,
         @ViewBuilder content: () -> Content
     ) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 5) {
                 Image(systemName: icon)
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundColor(.secondary)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(.secondary.opacity(0.85))
                 Text(title)
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(.secondary)
+                    .tracking(-0.1)
+                    .foregroundColor(.secondary.opacity(0.9))
                 Spacer()
                 trailing()
             }
             content()
         }
-        .padding(11)
-        .background(cardBg, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 13, style: .continuous)
-                .stroke(cardStroke, lineWidth: 0.7)
-        )
-        .shadow(color: .black.opacity(isDark ? 0.18 : 0.04), radius: 6, y: 2)
+        .padding(9.5)
+        .background(cardBg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(cardSpecularRim, lineWidth: 0.7))
+        .shadow(color: .black.opacity(isDark ? 0.22 : 0.045), radius: 8, y: 2.5)
     }
 
     private func actionTile(icon: String, title: String, sub: String, tint: Color, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 9) {
+                // Apple macOS 原生色块圆角图标（白字 + 微高光顶边）
                 ZStack {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [tint.opacity(0.26), tint.opacity(0.12)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
+                        .fill(LinearGradient(colors: [tint.opacity(0.96), tint.opacity(0.72)], startPoint: .top, endPoint: .bottom))
                         .overlay(
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .stroke(tint.opacity(0.32), lineWidth: 0.6)
+                                .stroke(LinearGradient(colors: [Color.white.opacity(0.42), Color.clear], startPoint: .top, endPoint: .bottom), lineWidth: 0.6)
                         )
+                        .shadow(color: tint.opacity(isDark ? 0.34 : 0.24), radius: 5, y: 2)
                     Image(systemName: icon)
                         .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundColor(tint)
+                        .foregroundColor(.white)
                 }
-                .frame(width: 30, height: 30)
+                .frame(width: 26, height: 26)
 
-                VStack(alignment: .leading, spacing: 1.5) {
+                VStack(alignment: .leading, spacing: 1) {
                     Text(title)
                         .font(.system(size: 11.5, weight: .semibold))
+                        .tracking(-0.15)
                         .foregroundColor(.primary)
                         .lineLimit(1)
                     Text(sub)
                         .font(.system(size: 9.5))
-                        .foregroundColor(.secondary)
+                        .foregroundColor(.secondary.opacity(0.85))
                         .lineLimit(1)
                 }
                 Spacer(minLength: 0)
             }
-            .padding(8)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6.5)
+            .background(subCardBg, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(tileSpecularRim, lineWidth: 0.5))
+        }
+        .buttonStyle(TactilePressStyle())
+    }
+
+    private func compactMaintainTile(icon: String, title: String, sub: String, tint: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                Image(systemName: icon)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(tint)
+                Text(title)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(.primary)
+                    .lineLimit(1)
+                Text(sub)
+                    .font(.system(size: 9.5))
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 9)
+            .background(cardBg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(cardSpecularRim, lineWidth: 0.6))
+        }
+        .buttonStyle(TactilePressStyle())
+    }
+
+    private func snapTile(icon: String, title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(Color(red: 0.42, green: 0.72, blue: 1.0))
+                Text(title)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundColor(.primary)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
             .background(subCardBg, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(cardStroke.opacity(0.75), lineWidth: 0.5)
-            )
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(tileSpecularRim, lineWidth: 0.5))
         }
         .buttonStyle(TactilePressStyle())
     }
 
     private func controlCenterTile(icon: String, title: String, active: Bool, tint: Color, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(spacing: 6) {
+            VStack(spacing: 5) {
                 ZStack {
                     Circle()
-                        .fill(active ? tint : (isDark ? Color.white.opacity(0.1) : Color.black.opacity(0.07)))
-                        .shadow(color: active ? tint.opacity(0.38) : .clear, radius: 6, y: 2)
+                        .fill(
+                            active
+                            ? AnyShapeStyle(LinearGradient(colors: [tint.opacity(0.95), tint], startPoint: .top, endPoint: .bottom))
+                            : AnyShapeStyle(isDark ? Color.white.opacity(0.11) : Color.black.opacity(0.075))
+                        )
+                        .overlay(
+                            Circle()
+                                .stroke(active ? Color.white.opacity(0.28) : Color.clear, lineWidth: 0.5)
+                        )
+                        .shadow(color: active ? tint.opacity(0.42) : .clear, radius: 6, y: 2)
                     Image(systemName: icon)
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundColor(active ? .white : .secondary)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(active ? .white : (isDark ? Color.white.opacity(0.76) : .secondary))
                 }
-                .frame(width: 28, height: 28)
+                .frame(width: 27, height: 27)
 
                 Text(title)
-                    .font(.system(size: 10.5, weight: active ? .semibold : .medium))
+                    .font(.system(size: 10, weight: active ? .semibold : .medium))
+                    .tracking(-0.1)
                     .foregroundColor(active ? .primary : .secondary)
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 9)
+            .padding(.vertical, 6.5)
             .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(active ? tint.opacity(isDark ? 0.16 : 0.1) : subCardBg)
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(active ? tint.opacity(isDark ? 0.14 : 0.10) : subCardBg)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(active ? tint.opacity(0.38) : cardStroke.opacity(0.7), lineWidth: 0.6)
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .stroke(
+                        active
+                        ? LinearGradient(colors: [tint.opacity(0.45), tint.opacity(0.10)], startPoint: .top, endPoint: .bottom)
+                        : tileSpecularRim,
+                        lineWidth: 0.55
+                    )
             )
         }
         .buttonStyle(TactilePressStyle())
