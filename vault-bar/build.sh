@@ -72,6 +72,8 @@ swiftc -O -swift-version 5 \
   "$ROOT_DIR/Sources/ClipboardManager.swift" \
   "$ROOT_DIR/Sources/SystemActions.swift" \
   "$ROOT_DIR/Sources/DiskCleanerManager.swift" \
+  "$ROOT_DIR/Sources/MusicPlayerManager.swift" \
+  "$ROOT_DIR/Sources/PermissionManager.swift" \
   "$ROOT_DIR/Sources/AppLauncherManager.swift" \
   "$ROOT_DIR/Sources/VaultWindowController.swift" \
   "$ROOT_DIR/Sources/VaultBridge.swift" \
@@ -83,6 +85,7 @@ swiftc -O -swift-version 5 \
   -framework Vision \
   -framework CoreImage \
   -framework IOKit \
+  -framework ApplicationServices \
   -framework Combine \
   -o "$APP_DIR/Contents/MacOS/VaultBar"
 
@@ -123,6 +126,14 @@ cat > "$APP_DIR/Contents/Info.plist" << 'EOF'
   <true/>
   <key>NSHighResolutionCapable</key>
   <true/>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>Vault Bar 需要自动化权限，用于控制深色外观、系统静音、窗口分屏以及 Apple Music / Spotify 音乐播放与歌词同步。</string>
+  <key>NSDesktopFolderUsageDescription</key>
+  <string>Vault Bar 需要访问桌面文件夹，用于大文件空间分析与一键导入文件至 Vault 文件库。</string>
+  <key>NSDownloadsFolderUsageDescription</key>
+  <string>Vault Bar 需要访问下载文件夹，用于扫描大文件排行、清理残留安装包（DMG/PKG）与冗余缓存。</string>
+  <key>NSDocumentsFolderUsageDescription</key>
+  <string>Vault Bar 需要访问文稿文件夹，用于大文件空间占用排行分析。</string>
 </dict>
 </plist>
 EOF

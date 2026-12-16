@@ -1,0 +1,387 @@
+import Foundation
+import AppKit
+import SwiftUI
+import ApplicationServices
+import CoreGraphics
+
+final class PermissionManager: ObservableObject {
+    static let shared = PermissionManager()
+
+    @Published var screenRecordingGranted: Bool = false
+    @Published var accessibilityGranted: Bool = false
+    @Published var foldersGranted: Bool = false
+    @Published var automationTriggered: Bool = false
+
+    private var refreshTimer: Timer?
+    private var onboardingWindow: NSWindow?
+
+    private let completedKey = "VaultBarOnboardingCompleted_v2"
+
+    var hasCompletedOnboarding: Bool {
+        UserDefaults.standard.bool(forKey: completedKey)
+    }
+
+    var grantedCount: Int {
+        [screenRecordingGranted, accessibilityGranted, foldersGranted, automationTriggered].filter { $0 }.count
+    }
+
+    func markOnboardingCompleted() {
+        UserDefaults.standard.set(true, forKey: completedKey)
+    }
+
+    func refreshStatus() {
+        let screenOK = CGPreflightScreenCaptureAccess()
+        let axOK = AXIsProcessTrusted()
+        let fm = FileManager.default
+        let home = fm.homeDirectoryForCurrentUser.path
+        let dlOK = (try? fm.contentsOfDirectory(atPath: "\(home)/Downloads")) != nil
+        let deskOK = (try? fm.contentsOfDirectory(atPath: "\(home)/Desktop")) != nil
+        let autoDone = UserDefaults.standard.bool(forKey: "VaultBarAutomationAuthorized")
+
+        DispatchQueue.main.async {
+            self.screenRecordingGranted = screenOK
+            self.accessibilityGranted = axOK
+            self.foldersGranted = dlOK && deskOK
+            self.automationTriggered = autoDone
+        }
+    }
+
+    func requestScreenRecording() {
+        _ = CGRequestScreenCaptureAccess()
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+            NSWorkspace.shared.open(url)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { self.refreshStatus() }
+    }
+
+    func requestAccessibility() {
+        let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        _ = AXIsProcessTrustedWithOptions(opts)
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { self.refreshStatus() }
+    }
+
+    func requestFoldersAccess() {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let fm = FileManager.default
+            let home = fm.homeDirectoryForCurrentUser.path
+            // 依次触达桌面、下载、文稿与废纸篓，提前一次性弹出系统文件夹访问授权
+            _ = try? fm.contentsOfDirectory(atPath: "\(home)/Desktop")
+            _ = try? fm.contentsOfDirectory(atPath: "\(home)/Downloads")
+            _ = try? fm.contentsOfDirectory(atPath: "\(home)/Documents")
+            _ = try? fm.contentsOfDirectory(atPath: "\(home)/.Trash")
+            DispatchQueue.main.async {
+                self.refreshStatus()
+                if !self.foldersGranted {
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+            }
+        }
+    }
+
+    func requestAutomationAccess() {
+        DispatchQueue.global(qos: .userInitiated).async {
+            // 一次性触发 System Events（外观/分屏）和常用音乐 App 的自动化授权
+            _ = ShellRunner.run("/usr/bin/osascript", args: ["-e", "tell application \"System Events\" to get dark mode of appearance preferences"], timeout: 15)
+            let runningBundles = Set(NSWorkspace.shared.runningApplications.compactMap { $0.bundleIdentifier })
+            if runningBundles.contains("com.apple.Music") {
+                _ = ShellRunner.run("/usr/bin/osascript", args: ["-e", "tell application \"Music\" to get player state as text"], timeout: 10)
+            }
+            if runningBundles.contains("com.spotify.client") {
+                _ = ShellRunner.run("/usr/bin/osascript", args: ["-e", "tell application \"Spotify\" to get player state as text"], timeout: 10)
+            }
+            UserDefaults.standard.set(true, forKey: "VaultBarAutomationAuthorized")
+            DispatchQueue.main.async {
+                self.refreshStatus()
+            }
+        }
+    }
+
+    func showOnboardingWindowIfNeeded(onFinished: @escaping () -> Void) {
+        refreshStatus()
+        guard !hasCompletedOnboarding else { return }
+        // 若所有核心权限已开启，则静默完成无需打扰
+        let screenOK = CGPreflightScreenCaptureAccess()
+        let axOK = AXIsProcessTrusted()
+        if screenOK && axOK {
+            markOnboardingCompleted()
+            return
+        }
+        presentOnboardingWindow(onFinished: onFinished)
+    }
+
+    func presentOnboardingWindow(onFinished: @escaping () -> Void) {
+        refreshStatus()
+
+        if let existing = onboardingWindow, existing.isVisible {
+            NSApp.activate(ignoringOtherApps: true)
+            existing.makeKeyAndOrderFront(nil)
+            return
+        }
+
+        let view = PermissionOnboardingView(manager: self) { [weak self] in
+            self?.closeOnboardingWindow()
+            onFinished()
+        }
+
+        let hc = NSHostingController(rootView: view)
+        let win = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 492, height: 530),
+            styleMask: [.titled, .closable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        win.titleVisibility = .hidden
+        win.titlebarAppearsTransparent = true
+        win.isMovableByWindowBackground = true
+        win.isReleasedWhenClosed = false
+        win.backgroundColor = .clear
+        win.isOpaque = false
+        win.contentViewController = hc
+        win.center()
+        win.level = .floating
+
+        onboardingWindow = win
+        NSApp.activate(ignoringOtherApps: true)
+        win.makeKeyAndOrderFront(nil)
+
+        refreshTimer?.invalidate()
+        refreshTimer = Timer.scheduledTimer(withTimeInterval: 1.4, repeats: true) { [weak self] _ in
+            self?.refreshStatus()
+        }
+    }
+
+    func closeOnboardingWindow() {
+        refreshTimer?.invalidate()
+        refreshTimer = nil
+        onboardingWindow?.close()
+        onboardingWindow = nil
+    }
+}
+
+struct PermissionOnboardingView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @ObservedObject var manager: PermissionManager
+    var onComplete: () -> Void
+
+    private var isDark: Bool { colorScheme == .dark }
+
+    var body: some View {
+        ZStack {
+            VisualEffectBackdrop(isDark: isDark)
+                .ignoresSafeArea()
+
+            VStack(spacing: 14) {
+                // 顶部品牌欢迎区
+                VStack(spacing: 8) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .fill(LinearGradient(colors: [Color(red: 0.22, green: 0.26, blue: 0.36), Color(red: 0.07, green: 0.08, blue: 0.12)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .stroke(LinearGradient(colors: [Color.white.opacity(0.45), Color.white.opacity(0.08)], startPoint: .top, endPoint: .bottom), lineWidth: 0.8)
+                            )
+                        VaultVMarkShape()
+                            .stroke(Color.white, style: StrokeStyle(lineWidth: 3.4, lineCap: .round, lineJoin: .round))
+                            .frame(width: 24, height: 24)
+                        Circle()
+                            .fill(Color.white)
+                            .frame(width: 4.2, height: 4.2)
+                            .offset(y: -7)
+                    }
+                    .frame(width: 54, height: 54)
+                    .shadow(color: .black.opacity(0.32), radius: 12, y: 4)
+
+                    Text("欢迎使用 Vault Bar")
+                        .font(.system(size: 19, weight: .bold, design: .rounded))
+                    Text("首次使用建议一次性开启所需权限，后续功能开箱即用、不再弹窗打扰")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                .padding(.top, 10)
+
+                // 权限进度指示
+                HStack(spacing: 8) {
+                    Text("已就绪 \(manager.grantedCount) / 4 项权限")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(manager.grantedCount == 4 ? Color(red: 0.22, green: 0.85, blue: 0.56) : .secondary)
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.08))
+                            Capsule()
+                                .fill(LinearGradient(colors: [Color(red: 0.22, green: 0.62, blue: 1.0), Color(red: 0.20, green: 0.86, blue: 0.66)], startPoint: .leading, endPoint: .trailing))
+                                .frame(width: max(8, geo.size.width * (Double(manager.grantedCount) / 4.0)))
+                        }
+                    }
+                    .frame(height: 5)
+                }
+                .padding(.horizontal, 4)
+
+                // 4 项核心权限引导列表
+                VStack(spacing: 8) {
+                    permissionRow(
+                        icon: "camera.viewfinder",
+                        tint: Color(red: 0.24, green: 0.64, blue: 1.0),
+                        title: "屏幕录制权限",
+                        desc: "用于截图识字 OCR、屏幕取色、截图直存 Vault 与音乐窗口歌名识别",
+                        granted: manager.screenRecordingGranted,
+                        buttonLabel: "去系统开启"
+                    ) {
+                        manager.requestScreenRecording()
+                    }
+
+                    permissionRow(
+                        icon: "macwindow.on.rectangle",
+                        tint: Color(red: 0.58, green: 0.46, blue: 1.0),
+                        title: "辅助功能权限",
+                        desc: "用于当前窗口一键分屏排版，以及网易云 / QQ 音乐媒体键控制",
+                        granted: manager.accessibilityGranted,
+                        buttonLabel: "去系统开启"
+                    ) {
+                        manager.requestAccessibility()
+                    }
+
+                    permissionRow(
+                        icon: "folder.badge.gearshape",
+                        tint: Color(red: 0.16, green: 0.82, blue: 0.74),
+                        title: "文件夹与磁盘访问",
+                        desc: "用于磁盘大文件排行、残留安装包清理、清空废纸篓与桌面导入 Vault",
+                        granted: manager.foldersGranted,
+                        buttonLabel: "一键授权"
+                    ) {
+                        manager.requestFoldersAccess()
+                    }
+
+                    permissionRow(
+                        icon: "music.note.list",
+                        tint: Color(red: 0.98, green: 0.36, blue: 0.50),
+                        title: "系统与音乐自动化",
+                        desc: "用于深色模式切换、静音控制、以及 Apple Music / Spotify 播放同步",
+                        granted: manager.automationTriggered,
+                        buttonLabel: "一键授权"
+                    ) {
+                        manager.requestAutomationAccess()
+                    }
+                }
+
+                Text("提示：在「系统设置」中勾选 Vault Bar 后状态会自动变绿（屏幕录制开启后重启一次立即生效）。")
+                    .font(.system(size: 10))
+                    .foregroundColor(.secondary.opacity(0.85))
+                    .multilineTextAlignment(.center)
+
+                Spacer(minLength: 0)
+
+                // 底部操作按钮
+                HStack(spacing: 10) {
+                    Button {
+                        manager.markOnboardingCompleted()
+                        onComplete()
+                    } label: {
+                        Text("稍后再说")
+                            .font(.system(size: 12, weight: .medium))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 9)
+                            .foregroundColor(.secondary)
+                            .background(Capsule().fill(isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.06)))
+                    }
+                    .buttonStyle(TactilePressStyle())
+
+                    Button {
+                        manager.markOnboardingCompleted()
+                        onComplete()
+                    } label: {
+                        Text(manager.grantedCount == 4 ? "全部就绪 · 开始使用" : "完成设置 · 开始使用")
+                            .font(.system(size: 12, weight: .semibold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 9)
+                            .foregroundColor(.white)
+                            .background(
+                                Capsule().fill(LinearGradient(colors: [Color(red: 0.18, green: 0.56, blue: 1.0), Color(red: 0.32, green: 0.44, blue: 1.0)], startPoint: .leading, endPoint: .trailing))
+                            )
+                            .shadow(color: Color.blue.opacity(0.35), radius: 8, y: 3)
+                    }
+                    .buttonStyle(TactilePressStyle())
+                }
+            }
+            .padding(.horizontal, 22)
+            .padding(.vertical, 18)
+        }
+        .frame(width: 492, height: 530)
+    }
+
+    private func permissionRow(
+        icon: String,
+        tint: Color,
+        title: String,
+        desc: String,
+        granted: Bool,
+        buttonLabel: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        HStack(spacing: 11) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(LinearGradient(colors: [tint.opacity(0.95), tint.opacity(0.68)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(LinearGradient(colors: [Color.white.opacity(0.35), Color.clear], startPoint: .top, endPoint: .center))
+                    )
+                Image(systemName: icon)
+                    .symbolRenderingMode(.hierarchical)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(.white)
+            }
+            .frame(width: 34, height: 34)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(.primary)
+                Text(desc)
+                    .font(.system(size: 10))
+                    .foregroundColor(.secondary)
+                    .lineLimit(2)
+            }
+
+            Spacer(minLength: 6)
+
+            if granted {
+                HStack(spacing: 3.5) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 12))
+                    Text("已授权")
+                        .font(.system(size: 10.5, weight: .semibold))
+                }
+                .foregroundColor(Color(red: 0.22, green: 0.85, blue: 0.56))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(Capsule().fill(Color.green.opacity(0.14)))
+            } else {
+                Button(action: action) {
+                    Text(buttonLabel)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 5.5)
+                        .background(Capsule().fill(Color(red: 0.20, green: 0.56, blue: 1.0)))
+                }
+                .buttonStyle(TactilePressStyle())
+            }
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 9)
+        .background(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .fill(isDark ? Color.white.opacity(0.065) : Color.white.opacity(0.72))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .stroke(granted ? Color.green.opacity(0.32) : (isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.07)), lineWidth: 0.6)
+        )
+    }
+}

@@ -39,6 +39,7 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
     private let clipboard = ClipboardManager()
     private let actions = SystemActions()
     private let cleaner = DiskCleanerManager()
+    private let music = MusicPlayerManager()
     private let vault = VaultBridge()
     private let appLauncher = AppLauncherManager()
     private let uiState = PopoverUIState()
@@ -63,6 +64,13 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
                 self?.updateStatusButtonTitle()
             }
             .store(in: &cancellables)
+
+        // 首次安装启动时自动弹出原生权限引导界面，一次性开启全部所需权限
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) { [weak self] in
+            PermissionManager.shared.showOnboardingWindowIfNeeded { [weak self] in
+                self?.openPopover()
+            }
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -152,7 +160,7 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
     }
 
     private func setupPopover() {
-        let size = NSSize(width: 448, height: 656)
+        let size = NSSize(width: 448, height: 676)
         popover = NSPopover()
         popover.contentSize = size
         popover.behavior = .transient
@@ -164,6 +172,7 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
             clipboard: clipboard,
             actions: actions,
             cleaner: cleaner,
+            music: music,
             vault: vault,
             appLauncher: appLauncher,
             ui: uiState,
@@ -201,6 +210,7 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
     private func openPopover() {
         guard let btn = statusItem.button else { return }
         monitor.onPopoverOpened()
+        music.onPopoverOpened()
         actions.refreshStates()
         vault.refresh()
 
@@ -217,6 +227,7 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
     private func closePopover() {
         popover.performClose(nil)
         monitor.onPopoverClosed()
+        music.onPopoverClosed()
         if let m = eventMonitor {
             NSEvent.removeMonitor(m)
             eventMonitor = nil
@@ -225,6 +236,7 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
 
     func popoverDidClose(_ notification: Notification) {
         monitor.onPopoverClosed()
+        music.onPopoverClosed()
         if let m = eventMonitor {
             NSEvent.removeMonitor(m)
             eventMonitor = nil
@@ -241,6 +253,7 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
         menu.addItem(withTitle: actions.desktopHidden ? "恢复显示桌面图标" : "隐藏桌面图标", action: #selector(ctxDesktop), keyEquivalent: "")
         menu.addItem(withTitle: actions.keepAwakeMode == "off" ? "开启防休眠（2小时）" : "关闭防休眠", action: #selector(ctxAwake), keyEquivalent: "")
         menu.addItem(NSMenuItem.separator())
+        menu.addItem(withTitle: "权限检查与引导…", action: #selector(ctxPermissions), keyEquivalent: "")
         menu.addItem(withTitle: "退出 Vault Bar", action: #selector(ctxQuit), keyEquivalent: "q")
 
         statusItem.menu = menu
@@ -253,6 +266,12 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
     @objc private func ctxColor() { actions.pickScreenColor(onClosePopover: {}, clipboard: clipboard) }
     @objc private func ctxDesktop() { actions.toggleDesktopIcons() }
     @objc private func ctxAwake() { actions.setKeepAwake(mode: actions.keepAwakeMode == "off" ? "2h" : "off") }
+    @objc private func ctxPermissions() {
+        closePopover()
+        PermissionManager.shared.presentOnboardingWindow { [weak self] in
+            self?.openPopover()
+        }
+    }
     @objc private func ctxQuit() { NSApp.terminate(nil) }
 }
 

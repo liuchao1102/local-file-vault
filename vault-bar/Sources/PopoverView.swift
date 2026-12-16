@@ -88,6 +88,7 @@ final class PopoverUIState: ObservableObject {
     @Published var selectedTab: BarTab = .overview
     @Published var wellnessMode: String = "pomodoro" // "pomodoro" | "timer" | "water"
     @Published var cleanerSubTab: String = "caches"  // "caches" | "large" | "tools"
+    @Published var showLyricsDrawer: Bool = false
     @Published var pendingConfirm: PendingConfirmAction? = nil
     @Published var clipQuery: String = ""
     @Published var showScratchpad: Bool = false
@@ -125,6 +126,7 @@ struct PopoverView: View {
     @ObservedObject var clipboard: ClipboardManager
     @ObservedObject var actions: SystemActions
     @ObservedObject var cleaner: DiskCleanerManager
+    @ObservedObject var music: MusicPlayerManager
     @ObservedObject var vault: VaultBridge
     @ObservedObject var appLauncher: AppLauncherManager
     @ObservedObject var ui: PopoverUIState
@@ -425,7 +427,7 @@ struct PopoverView: View {
                 .transition(.opacity)
             }
         }
-        .frame(width: 448, height: 656)
+        .frame(width: 448, height: 676)
         .clipped()
         .animation(.easeOut(duration: 0.18), value: actions.toastMessage)
         .onChange(of: ui.selectedTab) { _, tab in
@@ -604,7 +606,23 @@ struct PopoverView: View {
             }
         }
         .padding(3)
-        .liquidGlassCapsule(tint: nil, clear: true, interactive: false, isDark: isDark)
+        .background(
+            Capsule().fill(isDark ? Color.black.opacity(0.24) : Color.black.opacity(0.06))
+        )
+        .overlay(
+            Capsule()
+                .stroke(
+                    LinearGradient(
+                        colors: isDark
+                        ? [Color.white.opacity(0.18), Color.white.opacity(0.05)]
+                        : [Color.black.opacity(0.08), Color.white.opacity(0.6)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 0.6
+                )
+                .allowsHitTesting(false)
+        )
         .padding(.horizontal, 13)
         .padding(.bottom, 9)
     }
@@ -658,33 +676,34 @@ struct PopoverView: View {
                     tint: Color(red: 0.20, green: 0.84, blue: 0.52)
                 )
             }
-            .padding(.vertical, 8.5)
+            .padding(.vertical, 7.5)
             .padding(.horizontal, 4)
             .liquidGlassCard(cornerRadius: 16, isDark: isDark)
 
-            // 2. 屏幕与效率快手 2x2
-            sectionCard(title: "屏幕与效率快手", icon: "sparkles") {
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 7), GridItem(.flexible(), spacing: 7)], spacing: 7) {
-                    actionTile(icon: "text.viewfinder", title: "截图识字 OCR", sub: "离线中英识别即复制", tint: Color(red: 0.34, green: 0.66, blue: 1.0)) {
-                        actions.captureAndOCR(onClosePopover: onClosePopover, clipboard: clipboard)
-                    }
-                    actionTile(icon: "eyedropper.halffull", title: "屏幕取色器", sub: "吸色复制 HEX 色值", tint: Color(red: 0.68, green: 0.48, blue: 1.0)) {
-                        actions.pickScreenColor(onClosePopover: onClosePopover, clipboard: clipboard)
-                    }
-                    actionTile(icon: "camera.viewfinder", title: "截图直存 Vault", sub: "框选自动归档图片库", tint: Color(red: 0.18, green: 0.82, blue: 0.74)) {
-                        actions.captureToVault(onClosePopover: onClosePopover, vault: vault)
-                    }
-                    actionTile(icon: "trash.slash", title: "清空废纸篓", sub: "当前 \(monitor.trashSizeText)", tint: Color(red: 1.0, green: 0.62, blue: 0.26)) {
-                        requestConfirm(
-                            title: "确认永久清空废纸篓？",
-                            message: "当前废纸篓共 \(monitor.trashSizeText)，清空后其中的文件将无法恢复。",
-                            confirmLabel: "清空废纸篓",
-                            isDestructive: true
-                        ) {
-                            monitor.emptyTrash { msg in
-                                actions.showToast(msg)
-                                cleaner.scanCaches()
-                            }
+            // 2. 🎵 Apple Liquid Glass 音乐播放器（Apple Music / 网易云 / QQ 音乐 / Spotify · 封面 · 专辑 · 实时同步歌词）
+            musicPlayerCard
+
+            // 3. 效率快手 4 列紧凑玻璃带（与下方 4×2 控制中心完美对齐，首屏零滚动）
+            HStack(spacing: 6.5) {
+                quickMiniTile(icon: "text.viewfinder", title: "截图 OCR", tint: Color(red: 0.30, green: 0.64, blue: 1.0)) {
+                    actions.captureAndOCR(onClosePopover: onClosePopover, clipboard: clipboard)
+                }
+                quickMiniTile(icon: "eyedropper.halffull", title: "屏幕取色", tint: Color(red: 0.68, green: 0.46, blue: 1.0)) {
+                    actions.pickScreenColor(onClosePopover: onClosePopover, clipboard: clipboard)
+                }
+                quickMiniTile(icon: "camera.viewfinder", title: "截图存库", tint: Color(red: 0.16, green: 0.82, blue: 0.74)) {
+                    actions.captureToVault(onClosePopover: onClosePopover, vault: vault)
+                }
+                quickMiniTile(icon: "trash.slash", title: "清废纸篓", tint: Color(red: 1.0, green: 0.60, blue: 0.24)) {
+                    requestConfirm(
+                        title: "确认永久清空废纸篓？",
+                        message: "当前废纸篓共 \(monitor.trashSizeText)，清空后其中的文件将无法恢复。",
+                        confirmLabel: "清空废纸篓",
+                        isDestructive: true
+                    ) {
+                        monitor.emptyTrash { msg in
+                            actions.showToast(msg)
+                            cleaner.scanCaches()
                         }
                     }
                 }
@@ -768,7 +787,14 @@ struct PopoverView: View {
                     }
                 }
                 .padding(3)
-                .liquidGlassCapsule(tint: nil, clear: true, interactive: false, isDark: isDark)
+                .background(
+                    Capsule().fill(isDark ? Color.black.opacity(0.22) : Color.black.opacity(0.055))
+                )
+                .overlay(
+                    Capsule()
+                        .stroke(Color.white.opacity(isDark ? 0.14 : 0.55), lineWidth: 0.55)
+                        .allowsHitTesting(false)
+                )
 
                 if ui.wellnessMode == "pomodoro" {
                     if actions.pomoRemainingSec > 0 {
@@ -1014,6 +1040,317 @@ struct PopoverView: View {
         }
     }
 
+    // MARK: - Apple Liquid Glass Now Playing 音乐卡片（封面主色漫反射 + 专辑 + 同步歌词 + 进度拖拽）
+    private var musicPlayerCard: some View {
+        let accent = music.hasActiveTrack ? music.artworkAccent : Color(red: 0.38, green: 0.64, blue: 1.0)
+        return VStack(spacing: 7.5) {
+            if music.hasActiveTrack {
+                HStack(spacing: 10) {
+                    // 专辑封面（点击唤起播放器）+ 右下角播放器小角标
+                    Button {
+                        music.openPlayerApp()
+                    } label: {
+                        ZStack(alignment: .bottomTrailing) {
+                            Group {
+                                if let art = music.artworkImage {
+                                    Image(nsImage: art)
+                                        .resizable()
+                                        .aspectRatio(contentMode: .fill)
+                                } else {
+                                    ZStack {
+                                        LinearGradient(colors: [accent.opacity(0.9), accent.opacity(0.45)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                                        Image(systemName: "music.note")
+                                            .font(.system(size: 20, weight: .semibold))
+                                            .foregroundColor(.white)
+                                    }
+                                }
+                            }
+                            .frame(width: 52, height: 52)
+                            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                    .stroke(Color.white.opacity(0.28), lineWidth: 0.65)
+                            )
+                            .shadow(color: accent.opacity(isDark ? 0.42 : 0.24), radius: 7, y: 2.5)
+
+                            if let appIcon = music.sourceAppIcon() {
+                                Image(nsImage: appIcon)
+                                    .resizable()
+                                    .interpolation(.high)
+                                    .frame(width: 17, height: 17)
+                                    .background(Circle().fill(isDark ? Color.black.opacity(0.65) : Color.white.opacity(0.9)))
+                                    .clipShape(Circle())
+                                    .offset(x: 3, y: 3)
+                            }
+                        }
+                    }
+                    .buttonStyle(TactilePressStyle())
+                    .help("点击打开 \(music.source.rawValue)")
+
+                    // 歌曲名 / 歌手·专辑 / 实时同步歌词单行预览
+                    VStack(alignment: .leading, spacing: 2.5) {
+                        HStack(spacing: 5) {
+                            Text(music.title)
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .tracking(-0.15)
+                                .foregroundColor(.primary)
+                                .lineLimit(1)
+                            Spacer(minLength: 0)
+                        }
+
+                        Text(music.album.isEmpty ? "\(music.artist) · \(music.source.rawValue)" : "\(music.artist) · \(music.album)")
+                            .font(.system(size: 10))
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+
+                        HStack(spacing: 4) {
+                            Image(systemName: "quote.bubble.fill")
+                                .font(.system(size: 8.5))
+                                .foregroundColor(accent.opacity(0.9))
+                            Text(music.currentLyricText.isEmpty ? "\(music.source.rawValue) · \(music.isPlaying ? "正在播放" : "已暂停")" : music.currentLyricText)
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundColor(music.currentLyricText.isEmpty ? .secondary : (isDark ? accent.opacity(0.96) : accent))
+                                .lineLimit(1)
+                                .animation(.easeInOut(duration: 0.25), value: music.currentLyricText)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    // 播放控制按钮 + 歌词展开开关
+                    HStack(spacing: 4) {
+                        Button { music.previousTrack() } label: {
+                            Image(systemName: "backward.fill")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundColor(.primary.opacity(0.85))
+                                .frame(width: 24, height: 24)
+                                .background(Circle().fill(isDark ? Color.white.opacity(0.09) : Color.black.opacity(0.05)))
+                        }
+                        .buttonStyle(TactilePressStyle())
+
+                        Button { music.togglePlayPause() } label: {
+                            Image(systemName: music.isPlaying ? "pause.fill" : "play.fill")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundColor(.white)
+                                .frame(width: 30, height: 30)
+                                .background(
+                                    Circle()
+                                        .fill(LinearGradient(colors: [accent.opacity(1.0), accent.opacity(0.75)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                                        .overlay(Circle().stroke(Color.white.opacity(0.38), lineWidth: 0.6))
+                                )
+                                .shadow(color: accent.opacity(0.42), radius: 6, y: 2)
+                        }
+                        .buttonStyle(TactilePressStyle())
+
+                        Button { music.nextTrack() } label: {
+                            Image(systemName: "forward.fill")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundColor(.primary.opacity(0.85))
+                                .frame(width: 24, height: 24)
+                                .background(Circle().fill(isDark ? Color.white.opacity(0.09) : Color.black.opacity(0.05)))
+                        }
+                        .buttonStyle(TactilePressStyle())
+
+                        Button {
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                                ui.showLyricsDrawer.toggle()
+                            }
+                        } label: {
+                            Text("词")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundColor(ui.showLyricsDrawer ? .white : .secondary)
+                                .frame(width: 22, height: 22)
+                                .background(
+                                    Circle().fill(ui.showLyricsDrawer ? accent.opacity(0.85) : (isDark ? Color.white.opacity(0.09) : Color.black.opacity(0.05)))
+                                )
+                        }
+                        .buttonStyle(TactilePressStyle())
+                        .help(ui.showLyricsDrawer ? "收起同步歌词" : "展开完整同步歌词")
+                    }
+                }
+
+                // 进度条（Apple Music / Spotify 支持点击直跳进度）
+                if music.durationSec > 1 {
+                    HStack(spacing: 7) {
+                        Text(MusicPlayerManager.formatTime(music.elapsedSec))
+                            .font(.system(size: 9, weight: .medium, design: .monospaced))
+                            .foregroundColor(.secondary)
+                            .frame(width: 30, alignment: .leading)
+
+                        GeometryReader { geo in
+                            let ratio = min(1.0, max(0.0, music.elapsedSec / max(1, music.durationSec)))
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(isDark ? Color.white.opacity(0.11) : Color.black.opacity(0.08))
+                                Capsule()
+                                    .fill(LinearGradient(colors: [accent.opacity(0.75), accent], startPoint: .leading, endPoint: .trailing))
+                                    .frame(width: max(4, geo.size.width * ratio))
+                                    .shadow(color: accent.opacity(0.45), radius: 2.5)
+                            }
+                            .frame(height: 3.5)
+                            .frame(maxHeight: .infinity)
+                            .contentShape(Rectangle())
+                            .onTapGesture { loc in
+                                let frac = loc.x / max(1, geo.size.width)
+                                music.seek(to: frac)
+                            }
+                        }
+                        .frame(height: 10)
+
+                        Text(MusicPlayerManager.formatTime(music.durationSec))
+                            .font(.system(size: 9, weight: .medium, design: .monospaced))
+                            .foregroundColor(.secondary)
+                            .frame(width: 30, alignment: .trailing)
+                    }
+                }
+
+                // 可展开的多行实时同步歌词面板
+                if ui.showLyricsDrawer {
+                    Rectangle().fill(hairline).frame(height: 0.5)
+                    if !music.lyrics.isEmpty {
+                        ScrollViewReader { proxy in
+                            ScrollView(.vertical, showsIndicators: false) {
+                                VStack(spacing: 5.5) {
+                                    ForEach(Array(music.lyrics.enumerated()), id: \.element.id) { idx, line in
+                                        let isCurrent = idx == music.currentLyricIndex
+                                        Text(line.text)
+                                            .font(.system(size: isCurrent ? 12 : 10.5, weight: isCurrent ? .semibold : .regular))
+                                            .foregroundColor(isCurrent ? .primary : .secondary.opacity(0.65))
+                                            .multilineTextAlignment(.center)
+                                            .frame(maxWidth: .infinity)
+                                            .padding(.vertical, isCurrent ? 2 : 0.5)
+                                            .id(idx)
+                                    }
+                                }
+                                .padding(.vertical, 6)
+                            }
+                            .frame(height: 98)
+                            .onChange(of: music.currentLyricIndex) { _, newIdx in
+                                if newIdx >= 0 {
+                                    withAnimation(.easeInOut(duration: 0.35)) {
+                                        proxy.scrollTo(newIdx, anchor: .center)
+                                    }
+                                }
+                            }
+                            .onAppear {
+                                if music.currentLyricIndex >= 0 {
+                                    proxy.scrollTo(music.currentLyricIndex, anchor: .center)
+                                }
+                            }
+                        }
+                    } else if !music.plainLyrics.isEmpty {
+                        ScrollView(.vertical, showsIndicators: false) {
+                            Text(music.plainLyrics)
+                                .font(.system(size: 10.5))
+                                .foregroundColor(.secondary)
+                                .multilineTextAlignment(.center)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 4)
+                        }
+                        .frame(height: 92)
+                    } else {
+                        Text(music.isLoadingLyrics ? "正在从曲库匹配同步歌词…" : "暂未匹配到该曲目的在线歌词")
+                            .font(.system(size: 10.5))
+                            .foregroundColor(.secondary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
+                    }
+                }
+            } else {
+                // 未播放状态：展示优雅空态 + 一键启动本机主流音乐 App
+                HStack(spacing: 10) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(LinearGradient(colors: [Color(red: 0.98, green: 0.28, blue: 0.46), Color(red: 0.56, green: 0.36, blue: 1.0)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(LinearGradient(colors: [Color.white.opacity(0.35), Color.clear], startPoint: .top, endPoint: .center))
+                            )
+                        Image(systemName: "music.note.list")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundColor(.white)
+                    }
+                    .frame(width: 36, height: 36)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("音乐播放器 · 未播放")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundColor(.primary)
+                        Text("支持 Apple Music / 网易云 / QQ 音乐 / Spotify")
+                            .font(.system(size: 9.5))
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+                    }
+
+                    Spacer(minLength: 4)
+
+                    HStack(spacing: 5) {
+                        ForEach(music.installedPlayers.prefix(3)) { app in
+                            Button {
+                                music.openPlayerApp(app.source)
+                            } label: {
+                                Image(nsImage: music.icon(for: app))
+                                    .resizable()
+                                    .interpolation(.high)
+                                    .frame(width: 24, height: 24)
+                                    .padding(3)
+                                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.05)))
+                            }
+                            .buttonStyle(TactilePressStyle())
+                            .help("打开 \(app.source.rawValue)")
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 10.5)
+        .padding(.vertical, 9)
+        .background(
+            RoundedRectangle(cornerRadius: 17, style: .continuous)
+                .fill(
+                    RadialGradient(
+                        colors: [accent.opacity(isDark ? 0.22 : 0.14), Color.clear],
+                        center: UnitPoint(x: 0.14, y: 0.35),
+                        startRadius: 4,
+                        endRadius: 210
+                    )
+                )
+                .allowsHitTesting(false)
+        )
+        .liquidGlassCard(cornerRadius: 17, isDark: isDark)
+    }
+
+    /// 紧凑 4 列效率快手磁贴（与下方 4×2 控制中心严格对齐）
+    private func quickMiniTile(icon: String, title: String, tint: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 5) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(LinearGradient(colors: [tint.opacity(1.0), tint.opacity(0.70)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(LinearGradient(colors: [Color.white.opacity(0.36), Color.clear], startPoint: .top, endPoint: .center))
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .stroke(LinearGradient(colors: [Color.white.opacity(0.55), Color.white.opacity(0.08)], startPoint: .top, endPoint: .bottom), lineWidth: 0.65)
+                    Image(systemName: icon)
+                        .symbolRenderingMode(.hierarchical)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundColor(.white)
+                        .shadow(color: .black.opacity(0.22), radius: 1.5, y: 0.6)
+                }
+                .frame(width: 26, height: 26)
+                .shadow(color: tint.opacity(isDark ? 0.42 : 0.22), radius: 5, y: 2)
+
+                Text(title)
+                    .font(.system(size: 10, weight: .semibold))
+                    .tracking(-0.1)
+                    .foregroundColor(.primary)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 7)
+            .liquidGlassInteractiveCard(cornerRadius: 13, tint: nil, isDark: isDark)
+        }
+        .buttonStyle(TactilePressStyle())
+    }
+
     // MARK: - Tab 2: 全部应用程序（单击打开 · 右键编辑 / 同步进 Vault）
     private var appsTab: some View {
         let filteredApps = appLauncher.sortedFilteredApps(query: ui.appQuery, filter: ui.appFilter)
@@ -1067,7 +1404,7 @@ struct PopoverView: View {
                 .help("刷新应用列表")
             }
 
-            // 4列 × 2行自适应分类网格：独立清晰胶囊、零粘连、全区域响应、选中态高对比
+            // 4列 × 2行自适应分类网格：选中项使用原生液态玻璃高亮，未选中项清透玻璃槽，100% 灵敏不粘连
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: 4), spacing: 7) {
                 ForEach(filterItems, id: \.self) { f in
                     let active = ui.appFilter == f
@@ -1083,30 +1420,32 @@ struct PopoverView: View {
                             if cnt > 0 {
                                 Text("\(cnt)")
                                     .font(.system(size: 9.5, weight: active ? .semibold : .regular, design: .monospaced))
-                                    .opacity(active ? 0.92 : 0.68)
+                                    .opacity(active ? 0.92 : 0.70)
                             }
                         }
                         .font(.system(size: 10.5, weight: active ? .semibold : .medium))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 6)
-                        .foregroundColor(active ? .white : .primary.opacity(0.82))
-                        .contentShape(Capsule())
-                        .liquidGlassCapsule(
-                            tint: active ? Color(red: 0.16, green: 0.54, blue: 1.0).opacity(0.78) : nil,
-                            clear: !active,
-                            interactive: true,
-                            isDark: isDark
+                        .foregroundColor(active ? .white : .primary.opacity(0.84))
+                        .background(
+                            Capsule().fill(
+                                active
+                                ? Color(red: 0.18, green: 0.54, blue: 1.0).opacity(isDark ? 0.72 : 0.88)
+                                : (isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.05))
+                            )
                         )
                         .overlay(
                             Capsule()
                                 .stroke(
                                     active
-                                    ? Color.white.opacity(0.36)
-                                    : (isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.08)),
+                                    ? Color.white.opacity(0.38)
+                                    : (isDark ? Color.white.opacity(0.16) : Color.black.opacity(0.08)),
                                     lineWidth: 0.55
                                 )
                                 .allowsHitTesting(false)
                         )
+                        .shadow(color: active ? Color(red: 0.18, green: 0.54, blue: 1.0).opacity(0.35) : .clear, radius: 5, y: 1.5)
+                        .contentShape(Capsule())
                     }
                     .buttonStyle(TactilePressStyle())
                 }
@@ -1493,7 +1832,14 @@ struct PopoverView: View {
                 }
             }
             .padding(3)
-            .liquidGlassCapsule(tint: nil, clear: true, interactive: false, isDark: isDark)
+            .background(
+                Capsule().fill(isDark ? Color.black.opacity(0.24) : Color.black.opacity(0.06))
+            )
+            .overlay(
+                Capsule()
+                    .stroke(Color.white.opacity(isDark ? 0.16 : 0.55), lineWidth: 0.55)
+                    .allowsHitTesting(false)
+            )
 
             if ui.cleanerSubTab == "caches" {
                 // 缓存分类勾选清理列表
@@ -2535,6 +2881,25 @@ struct PopoverView: View {
             }
             .buttonStyle(TactilePressStyle())
 
+            Button {
+                onClosePopover()
+                PermissionManager.shared.presentOnboardingWindow { }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "checkmark.shield.fill")
+                        .font(.system(size: 10))
+                        .foregroundColor(Color(red: 0.34, green: 0.72, blue: 1.0))
+                    Text("权限")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundColor(.secondary)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4.5)
+                .liquidGlassCapsule(tint: nil, interactive: true, isDark: isDark)
+            }
+            .buttonStyle(TactilePressStyle())
+            .help("检查并一键开启 Vault Bar 所需系统权限")
+
             Spacer()
 
             Menu {
@@ -2844,18 +3209,13 @@ struct PopoverView: View {
 }
 
 private extension View {
-    /// Apple 原生 Liquid Glass 浮动玻璃卡片（玻璃层置底并关闭命中拦截，确保内部任意按钮 100% 灵敏响应）
+    /// Apple 原生 Liquid Glass 浮动玻璃卡片（直接挂载原生 .glassEffect，保持最纯正折射与布局）
     @ViewBuilder
     func liquidGlassCard(cornerRadius: CGFloat = 17, isDark: Bool) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         if #available(macOS 26.0, *) {
             self
-                .background {
-                    shape
-                        .fill(.clear)
-                        .glassEffect(.regular, in: shape)
-                        .allowsHitTesting(false)
-                }
+                .glassEffect(.regular, in: shape)
                 .overlay(
                     shape.stroke(
                         LinearGradient(
@@ -2886,18 +3246,13 @@ private extension View {
         }
     }
 
-    /// Apple 原生 Liquid Glass 透明玻璃托盘（.clear 玻璃层置底不拦截点击，避免“玻璃叠玻璃”发灰与吞点击）
+    /// Apple 原生 Liquid Glass 透明玻璃托盘（.clear 玻璃层，避免“玻璃叠玻璃”发灰，让内部交互磁贴通透悬浮）
     @ViewBuilder
     func liquidGlassTray(cornerRadius: CGFloat = 17, isDark: Bool) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         if #available(macOS 26.0, *) {
             self
-                .background {
-                    shape
-                        .fill(.clear)
-                        .glassEffect(.clear, in: shape)
-                        .allowsHitTesting(false)
-                }
+                .glassEffect(.clear, in: shape)
                 .overlay(
                     shape.stroke(
                         LinearGradient(
@@ -2945,42 +3300,42 @@ private extension View {
             )
     }
 
-    /// Apple 原生交互式 Liquid Glass 磁贴（玻璃置于 background 且不吞 ScrollView 内按钮点击）
+    /// Apple 原生交互式 Liquid Glass 磁贴（悬停与按压自带真实液态流光与光学折射）
     @ViewBuilder
     func liquidGlassInteractiveCard(cornerRadius: CGFloat = 12, tint: Color? = nil, isDark: Bool) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         if #available(macOS 26.0, *) {
-            self
-                .contentShape(shape)
-                .background {
-                    if let tint = tint {
-                        shape
-                            .fill(.clear)
-                            .glassEffect(.regular.tint(tint).interactive(), in: shape)
-                            .allowsHitTesting(false)
-                    } else {
-                        shape
-                            .fill(.clear)
-                            .glassEffect(.regular.interactive(), in: shape)
-                            .allowsHitTesting(false)
-                    }
-                }
-                .overlay(
-                    shape.stroke(
-                        LinearGradient(
-                            colors: tint != nil
-                            ? [Color.white.opacity(isDark ? 0.34 : 0.8), Color.white.opacity(0.04)]
-                            : [Color.white.opacity(isDark ? 0.24 : 0.72), Color.white.opacity(0.03), Color.white.opacity(isDark ? 0.10 : 0.3)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 0.5
+            if let tint = tint {
+                self
+                    .glassEffect(.regular.tint(tint).interactive(), in: shape)
+                    .overlay(
+                        shape.stroke(
+                            LinearGradient(
+                                colors: [Color.white.opacity(isDark ? 0.34 : 0.8), Color.white.opacity(0.04)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: 0.5
+                        )
+                        .allowsHitTesting(false)
                     )
-                    .allowsHitTesting(false)
-                )
+            } else {
+                self
+                    .glassEffect(.regular.interactive(), in: shape)
+                    .overlay(
+                        shape.stroke(
+                            LinearGradient(
+                                colors: [Color.white.opacity(isDark ? 0.24 : 0.72), Color.white.opacity(0.03), Color.white.opacity(isDark ? 0.10 : 0.3)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: 0.5
+                        )
+                        .allowsHitTesting(false)
+                    )
+            }
         } else {
             self
-                .contentShape(shape)
                 .background(
                     shape.fill(tint ?? (isDark ? Color.white.opacity(0.07) : Color.black.opacity(0.04)))
                         .allowsHitTesting(false)
@@ -2999,29 +3354,29 @@ private extension View {
         }
     }
 
-    /// Apple 原生 Liquid Glass 胶囊（玻璃置底 + allowsHitTesting(false)，彻底修复 ScrollView / Grid 内点击失效）
+    /// Apple 原生 Liquid Glass 胶囊（直接作用于按钮标签，确保视觉纯正且交互灵敏）
     @ViewBuilder
     func liquidGlassCapsule(tint: Color? = nil, clear: Bool = false, interactive: Bool = true, isDark: Bool) -> some View {
         if #available(macOS 26.0, *) {
-            self
-                .background {
-                    if clear {
-                        Capsule()
-                            .fill(.clear)
-                            .glassEffect(interactive ? .clear.interactive() : .clear, in: Capsule())
-                            .allowsHitTesting(false)
-                    } else if let tint = tint {
-                        Capsule()
-                            .fill(.clear)
-                            .glassEffect(interactive ? .regular.tint(tint).interactive() : .regular.tint(tint), in: Capsule())
-                            .allowsHitTesting(false)
-                    } else {
-                        Capsule()
-                            .fill(.clear)
-                            .glassEffect(interactive ? .regular.interactive() : .regular, in: Capsule())
-                            .allowsHitTesting(false)
-                    }
+            if clear {
+                if interactive {
+                    self.glassEffect(.clear.interactive(), in: Capsule())
+                } else {
+                    self.glassEffect(.clear, in: Capsule())
                 }
+            } else if let tint = tint {
+                if interactive {
+                    self.glassEffect(.regular.tint(tint).interactive(), in: Capsule())
+                } else {
+                    self.glassEffect(.regular.tint(tint), in: Capsule())
+                }
+            } else {
+                if interactive {
+                    self.glassEffect(.regular.interactive(), in: Capsule())
+                } else {
+                    self.glassEffect(.regular, in: Capsule())
+                }
+            }
         } else {
             self
                 .background(
@@ -3031,50 +3386,38 @@ private extension View {
         }
     }
 
-    /// Apple 原生 Liquid Glass 液态水滴形变选中滑块（全区域可点击 + glassEffectID 流体过渡）
+    /// 分段标签选中滑块（高光水晶胶囊，100% 全区域点击零吞事件）
     @ViewBuilder
     func liquidGlassMorphThumb(active: Bool, id: String, in namespace: Namespace.ID, isDark: Bool) -> some View {
-        if #available(macOS 26.0, *) {
-            self
-                .contentShape(Capsule())
-                .background {
-                    if active {
-                        Capsule()
-                            .fill(.clear)
-                            .glassEffect(.regular.interactive(), in: Capsule())
-                            .overlay(
-                                Capsule()
-                                    .stroke(
-                                        LinearGradient(
-                                            colors: [Color.white.opacity(isDark ? 0.42 : 0.9), Color.white.opacity(0.05)],
-                                            startPoint: .top,
-                                            endPoint: .bottom
-                                        ),
-                                        lineWidth: 0.55
-                                    )
-                                    .allowsHitTesting(false)
-                            )
-                            .glassEffectID(id, in: namespace)
-                            .allowsHitTesting(false)
-                    } else {
-                        Color.white.opacity(0.001)
-                            .allowsHitTesting(false)
-                    }
+        self
+            .background {
+                if active {
+                    Capsule()
+                        .fill(
+                            isDark
+                            ? LinearGradient(colors: [Color.white.opacity(0.28), Color.white.opacity(0.14)], startPoint: .top, endPoint: .bottom)
+                            : LinearGradient(colors: [Color.white, Color.white.opacity(0.92)], startPoint: .top, endPoint: .bottom)
+                        )
+                        .overlay(
+                            Capsule()
+                                .stroke(
+                                    LinearGradient(
+                                        colors: [Color.white.opacity(isDark ? 0.48 : 0.9), Color.white.opacity(0.06)],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    ),
+                                    lineWidth: 0.65
+                                )
+                                .allowsHitTesting(false)
+                        )
+                        .shadow(color: .black.opacity(isDark ? 0.30 : 0.10), radius: 5, y: 1.5)
+                        .matchedGeometryEffect(id: id, in: namespace)
+                        .allowsHitTesting(false)
+                } else {
+                    Color.white.opacity(0.001)
                 }
-        } else {
-            self
-                .contentShape(Capsule())
-                .background {
-                    if active {
-                        Capsule().fill(isDark ? Color.white.opacity(0.22) : Color.white)
-                            .shadow(color: .black.opacity(0.18), radius: 4, y: 1)
-                            .allowsHitTesting(false)
-                    } else {
-                        Color.white.opacity(0.001)
-                            .allowsHitTesting(false)
-                    }
-                }
-        }
+            }
+            .contentShape(Capsule())
     }
 }
 
