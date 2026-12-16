@@ -905,23 +905,33 @@ final class SystemActions: ObservableObject {
 
     func refreshListeningPorts() {
         DispatchQueue.global(qos: .utility).async {
-            let out = ShellRunner.run("/usr/sbin/lsof", args: ["-nP", "-iTCP", "-sTCP:LISTEN"])
+            // -F pcn 极速机器可读格式，完美支持含空格进程名且速度提升数倍
+            let out = ShellRunner.run("/usr/sbin/lsof", args: ["-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pcn"], timeout: 10.0)
             var seen = Set<String>()
             var result: [ListeningPort] = []
-            for (idx, line) in out.split(separator: "\n").enumerated() {
-                if idx == 0 { continue }
-                let cols = line.split(omittingEmptySubsequences: true, whereSeparator: { $0 == " " || $0 == "\t" })
-                guard cols.count >= 9, let pid = Int32(cols[1]) else { continue }
-                let proc = String(cols[0])
-                let nameCol = String(cols[cols.count - 2])
-                if let colonIdx = nameCol.lastIndex(of: ":"),
-                   let port = Int(nameCol[nameCol.index(after: colonIdx)...]) {
-                    let addr = String(nameCol[..<colonIdx])
-                    let key = "\(pid)-\(port)"
+            var curPid: Int32 = 0
+            var curProc: String = ""
+
+            for rawLine in out.split(separator: "\n") {
+                guard let prefix = rawLine.first else { continue }
+                let val = String(rawLine.dropFirst())
+                switch prefix {
+                case "p":
+                    curPid = Int32(val) ?? 0
+                    curProc = ""
+                case "c":
+                    curProc = val
+                case "n":
+                    guard curPid > 0, let colonIdx = val.lastIndex(of: ":"),
+                          let port = Int(val[val.index(after: colonIdx)...]) else { continue }
+                    let addr = String(val[..<colonIdx])
+                    let key = "\(curPid)-\(port)"
                     if !seen.contains(key) {
                         seen.insert(key)
-                        result.append(ListeningPort(pid: pid, process: proc, port: port, address: addr))
+                        result.append(ListeningPort(pid: curPid, process: curProc.isEmpty ? "PID \(curPid)" : curProc, port: port, address: addr))
                     }
+                default:
+                    break
                 }
             }
             result.sort { $0.port < $1.port }

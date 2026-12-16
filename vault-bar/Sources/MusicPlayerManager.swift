@@ -452,10 +452,10 @@ final class MusicPlayerManager: ObservableObject {
             }
         }
 
-        // Apple Music / 网易云 / QQ 音乐：通过 iTunes 公开元数据自动补全高清封面与专辑名
+        // Apple Music / 网易云 / QQ 音乐：通过 iTunes 公开元数据自动补全高清封面与专辑名（全球检索兼容华语与外文曲目）
         let term = "\(title) \(artist)".trimmingCharacters(in: .whitespacesAndNewlines)
         guard let encoded = term.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-              let url = URL(string: "https://itunes.apple.com/search?term=\(encoded)&entity=song&limit=1&country=CN") else {
+              let url = URL(string: "https://itunes.apple.com/search?term=\(encoded)&entity=song&limit=1") else {
             return
         }
 

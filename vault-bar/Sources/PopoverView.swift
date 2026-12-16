@@ -56,6 +56,7 @@ struct VisualEffectBackdrop: NSViewRepresentable {
         v.blendingMode = .behindWindow
         v.state = .active
         v.material = isDark ? .hudWindow : .popover
+        v.appearance = NSAppearance(named: isDark ? .vibrantDark : .vibrantLight)
         return v
     }
 
@@ -63,6 +64,7 @@ struct VisualEffectBackdrop: NSViewRepresentable {
         nsView.material = isDark ? .hudWindow : .popover
         nsView.blendingMode = .behindWindow
         nsView.state = .active
+        nsView.appearance = NSAppearance(named: isDark ? .vibrantDark : .vibrantLight)
     }
 }
 
@@ -259,57 +261,56 @@ struct PopoverView: View {
             .padding(.horizontal, 16)
     }
 
-    // Apple macOS 26/27 原生 Liquid Glass 底层容器：
-    // macOS 26+ 直接透出 NSPopover 原生液态玻璃（零遮挡、含顶角箭头一体化折射）；低版本回退 NSVisualEffectView
+    // 统一锁定 NSVisualEffectView(state: .active, blendingMode: .behindWindow) + 曜石磨砂玻璃滤镜：
+    // 无论 Vault 主窗口是否打开、应用处于 .regular 还是 .accessory 状态，顶栏弹窗磨砂玻璃底色 100% 保持完全一致，且绝不发白
     @ViewBuilder
     private var liquidPopoverBackdrop: some View {
-        if #available(macOS 26.0, *) {
-            ZStack {
-                Color.clear
-                if isDark {
-                    // 极轻顶部天光折射 + 四角柔和深邃光晕，增强玻璃立体通透感而不发灰
-                    LinearGradient(
-                        colors: [Color.white.opacity(0.065), Color.clear, Color.black.opacity(0.09)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    RadialGradient(
-                        colors: [Color(red: 0.45, green: 0.70, blue: 1.0).opacity(0.055), Color.clear],
-                        center: UnitPoint(x: 0.85, y: 0.04),
-                        startRadius: 4,
-                        endRadius: 210
-                    )
-                }
-            }
-        } else {
-            ZStack {
-                VisualEffectBackdrop(isDark: isDark)
-                frostedBackdropOverlay
+        ZStack {
+            VisualEffectBackdrop(isDark: isDark)
+            if isDark {
+                Color(red: 0.042, green: 0.048, blue: 0.072).opacity(0.62)
+                LinearGradient(
+                    colors: [Color(red: 0.10, green: 0.12, blue: 0.18).opacity(0.26), Color.clear, Color.black.opacity(0.30)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                RadialGradient(
+                    colors: [Color(red: 0.34, green: 0.56, blue: 1.0).opacity(0.10), Color.clear],
+                    center: UnitPoint(x: 0.86, y: 0.05),
+                    startRadius: 4,
+                    endRadius: 230
+                )
+            } else {
+                Color(red: 0.96, green: 0.97, blue: 0.99).opacity(0.55)
+                LinearGradient(
+                    colors: [Color.white.opacity(0.42), Color.white.opacity(0.10)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
             }
         }
+        .allowsHitTesting(false)
     }
 
+    // 不再用 GlassEffectContainer 包裹 ScrollView（避免 macOS 26/27 NSGlassEffectView 在 ScrollView 中溢出吞点击）
     @ViewBuilder
     private func wrapLiquidGlassContainer<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        if #available(macOS 26.0, *) {
-            // spacing 设为 2：既保留 glassEffectID 液态滑块形变，又防止网格中相邻按钮（间距 6~8pt）粘连融合
-            GlassEffectContainer(spacing: 2) {
-                content()
-            }
-        } else {
-            content()
-        }
+        content()
     }
 
     var body: some View {
         ZStack(alignment: .bottom) {
             liquidPopoverBackdrop
+                .zIndex(0)
 
             wrapLiquidGlassContainer {
                 VStack(spacing: 0) {
-                    headerBar
-                    tabBar
-                    featheredHairline
+                    VStack(spacing: 0) {
+                        headerBar
+                        tabBar
+                        featheredHairline
+                    }
+                    .zIndex(10)
 
                     ScrollView(.vertical, showsIndicators: false) {
                         VStack(spacing: 8.5) {
@@ -327,34 +328,28 @@ struct PopoverView: View {
                         .padding(.vertical, 8.5)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipShape(Rectangle())
+                    .zIndex(1)
 
-                    featheredHairline
-                    footerBar
+                    VStack(spacing: 0) {
+                        featheredHairline
+                        footerBar
+                    }
+                    .zIndex(10)
                 }
             }
+            .zIndex(1)
 
-            if let toast = actions.toastMessage {
-                HStack(spacing: 6) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundColor(Color(red: 0.22, green: 0.85, blue: 0.56))
-                    Text(toast)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundColor(.primary)
-                        .lineLimit(1)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .liquidGlassCapsule(tint: nil, interactive: false, isDark: isDark)
-                .shadow(color: .black.opacity(0.26), radius: 14, y: 6)
-                .padding(.bottom, 48)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+            // 快捷多语种翻译弹窗（zIndex 50，实感磨砂底防止穿透）
+            if ui.showTranslatorModal {
+                translatorModalOverlay
+                    .zIndex(50)
             }
 
-            // 删除 / 清理操作液态玻璃确认弹窗（不触发 NSPopover 自动关闭，安全防误删）
+            // 删除 / 清理操作确认弹窗（zIndex 60，最高交互层）
             if let confirm = ui.pendingConfirm {
                 ZStack {
-                    Color.black.opacity(isDark ? 0.42 : 0.24)
+                    Color.black.opacity(isDark ? 0.64 : 0.32)
                         .contentShape(Rectangle())
                         .onTapGesture {
                             withAnimation(.easeOut(duration: 0.16)) { ui.pendingConfirm = nil }
@@ -363,7 +358,7 @@ struct PopoverView: View {
                     VStack(spacing: 12) {
                         ZStack {
                             Circle()
-                                .fill((confirm.isDestructive ? Color.red : Color.blue).opacity(0.18))
+                                .fill((confirm.isDestructive ? Color.red : Color.blue).opacity(0.20))
                                 .frame(width: 42, height: 42)
                             Image(systemName: confirm.isDestructive ? "trash.fill" : "exclamationmark.triangle.fill")
                                 .symbolRenderingMode(.hierarchical)
@@ -392,7 +387,6 @@ struct PopoverView: View {
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 7.5)
                                     .foregroundColor(.primary)
-                                    .contentShape(Capsule())
                                     .liquidGlassCapsule(tint: nil, clear: true, interactive: true, isDark: isDark)
                             }
                             .buttonStyle(TactilePressStyle())
@@ -407,11 +401,10 @@ struct PopoverView: View {
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 7.5)
                                     .foregroundColor(.white)
-                                    .contentShape(Capsule())
                                     .liquidGlassCapsule(
                                         tint: confirm.isDestructive
-                                            ? Color(red: 0.96, green: 0.28, blue: 0.26).opacity(0.86)
-                                            : Color(red: 0.16, green: 0.56, blue: 1.0).opacity(0.86),
+                                            ? Color(red: 0.96, green: 0.28, blue: 0.26).opacity(0.90)
+                                            : Color(red: 0.16, green: 0.56, blue: 1.0).opacity(0.90),
                                         interactive: true,
                                         isDark: isDark
                                     )
@@ -421,23 +414,60 @@ struct PopoverView: View {
                     }
                     .padding(18)
                     .frame(width: 316)
-                    .liquidGlassCard(cornerRadius: 20, isDark: isDark)
-                    .shadow(color: .black.opacity(0.42), radius: 24, y: 10)
+                    .background(
+                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                            .fill(isDark ? Color(red: 0.095, green: 0.105, blue: 0.145).opacity(0.985) : Color.white.opacity(0.98))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                            .stroke(
+                                LinearGradient(
+                                    colors: isDark ? [Color.white.opacity(0.28), Color.white.opacity(0.06)] : [Color.white, Color.black.opacity(0.08)],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                ),
+                                lineWidth: 0.75
+                            )
+                            .allowsHitTesting(false)
+                    )
+                    .shadow(color: .black.opacity(0.50), radius: 26, y: 12)
                     .transition(.scale(scale: 0.92).combined(with: .opacity))
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .transition(.opacity)
+                .zIndex(60)
             }
 
-            // 快捷多语种翻译液态玻璃面板
-            if ui.showTranslatorModal {
-                translatorModalOverlay
+            // 顶部浮动 Toast 提示（zIndex 100，始终位于弹窗之上且不拦截点击）
+            if let toast = actions.toastMessage {
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundColor(Color(red: 0.22, green: 0.85, blue: 0.56))
+                    Text(toast)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundColor(isDark ? .white : .primary)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(
+                    Capsule().fill(isDark ? Color(red: 0.10, green: 0.115, blue: 0.16).opacity(0.95) : Color.white.opacity(0.96))
+                )
+                .overlay(Capsule().stroke(isDark ? Color.white.opacity(0.20) : Color.black.opacity(0.08), lineWidth: 0.65))
+                .shadow(color: .black.opacity(0.36), radius: 14, y: 6)
+                .padding(.bottom, 48)
+                .allowsHitTesting(false)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .zIndex(100)
             }
         }
         .frame(width: 448, height: 676)
         .clipped()
         .animation(.easeOut(duration: 0.18), value: actions.toastMessage)
         .onChange(of: ui.selectedTab) { _, tab in
+            ui.showTranslatorModal = false
+            ui.pendingConfirm = nil
             if tab == .processes { monitor.refreshTopProcesses() }
             if tab == .tools { actions.refreshListeningPorts() }
             if tab == .vault { vault.refresh() }
@@ -574,7 +604,7 @@ struct PopoverView: View {
                 .padding(.horizontal, 11)
                 .padding(.vertical, 6)
                 .foregroundColor(.primary)
-                .liquidGlassCapsule(tint: isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.06), interactive: true, isDark: isDark)
+                .liquidGlassCapsule(tint: isDark ? Color(red: 0.14, green: 0.16, blue: 0.24).opacity(0.65) : Color.black.opacity(0.06), interactive: true, isDark: isDark)
             }
             .buttonStyle(TactilePressStyle())
         }
@@ -618,7 +648,7 @@ struct PopoverView: View {
         )
         .overlay(
             Capsule()
-                .stroke(
+                .strokeBorder(
                     LinearGradient(
                         colors: isDark
                         ? [Color.white.opacity(0.18), Color.white.opacity(0.05)]
@@ -815,11 +845,12 @@ struct PopoverView: View {
                 }
                 .padding(3)
                 .background(
-                    Capsule().fill(isDark ? Color.black.opacity(0.22) : Color.black.opacity(0.055))
+                    Capsule().fill(isDark ? Color.black.opacity(0.28) : Color.black.opacity(0.055))
                 )
+                .clipShape(Capsule())
                 .overlay(
                     Capsule()
-                        .stroke(Color.white.opacity(isDark ? 0.14 : 0.55), lineWidth: 0.55)
+                        .strokeBorder(Color.white.opacity(isDark ? 0.14 : 0.55), lineWidth: 0.55)
                         .allowsHitTesting(false)
                 )
 
@@ -1378,10 +1409,10 @@ struct PopoverView: View {
         .buttonStyle(TactilePressStyle())
     }
 
-    // MARK: - 快捷多语种翻译液态玻璃弹窗（支持中/英/日/韩/法/德/西/俄智能互译）
+    // MARK: - 快捷多语种翻译弹窗（高对比曜石磨砂底，杜绝穿透遮挡异常）
     private var translatorModalOverlay: some View {
         ZStack {
-            Color.black.opacity(isDark ? 0.46 : 0.24)
+            Color.black.opacity(isDark ? 0.64 : 0.32)
                 .contentShape(Rectangle())
                 .onTapGesture {
                     withAnimation(.easeOut(duration: 0.16)) { ui.showTranslatorModal = false }
@@ -1588,8 +1619,23 @@ struct PopoverView: View {
             }
             .padding(16)
             .frame(width: 386)
-            .liquidGlassCard(cornerRadius: 20, isDark: isDark)
-            .shadow(color: .black.opacity(0.45), radius: 26, y: 10)
+            .background(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(isDark ? Color(red: 0.09, green: 0.10, blue: 0.14).opacity(0.985) : Color.white.opacity(0.98))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .stroke(
+                        LinearGradient(
+                            colors: isDark ? [Color.white.opacity(0.28), Color.white.opacity(0.06)] : [Color.white, Color.black.opacity(0.08)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 0.75
+                    )
+                    .allowsHitTesting(false)
+            )
+            .shadow(color: .black.opacity(0.52), radius: 28, y: 12)
             .transition(.scale(scale: 0.94).combined(with: .opacity))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -2078,11 +2124,12 @@ struct PopoverView: View {
             }
             .padding(3)
             .background(
-                Capsule().fill(isDark ? Color.black.opacity(0.24) : Color.black.opacity(0.06))
+                Capsule().fill(isDark ? Color.black.opacity(0.28) : Color.black.opacity(0.06))
             )
+            .clipShape(Capsule())
             .overlay(
                 Capsule()
-                    .stroke(Color.white.opacity(isDark ? 0.16 : 0.55), lineWidth: 0.55)
+                    .strokeBorder(Color.white.opacity(isDark ? 0.16 : 0.55), lineWidth: 0.55)
                     .allowsHitTesting(false)
             )
 
@@ -3454,88 +3501,110 @@ struct PopoverView: View {
 }
 
 private extension View {
-    /// Apple 原生 Liquid Glass 浮动玻璃卡片（直接挂载原生 .glassEffect，保持最纯正折射与布局）
+    /// 曜石熏黑液态玻璃浮动卡片（透出外层 NSPopover 原生液态玻璃折射，彻底解决发白与 ScrollView 吞点击问题）
     @ViewBuilder
     func liquidGlassCard(cornerRadius: CGFloat = 17, isDark: Bool) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        if #available(macOS 26.0, *) {
-            self
-                .glassEffect(.regular, in: shape)
-                .overlay(
-                    shape.stroke(
-                        LinearGradient(
-                            colors: isDark
-                            ? [Color.white.opacity(0.32), Color.white.opacity(0.04), Color.white.opacity(0.14)]
-                            : [Color.white.opacity(0.85), Color.white.opacity(0.15), Color.white.opacity(0.55)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 0.55
-                    )
-                    .allowsHitTesting(false)
-                )
-        } else {
-            self
-                .background(.ultraThinMaterial, in: shape)
-                .overlay(
-                    shape.stroke(
-                        LinearGradient(
-                            colors: [Color.white.opacity(isDark ? 0.30 : 0.85), Color.white.opacity(0.04)],
+        self
+            .background {
+                ZStack {
+                    shape.fill(
+                        isDark
+                        ? LinearGradient(
+                            colors: [
+                                Color(red: 0.10, green: 0.115, blue: 0.165).opacity(0.54),
+                                Color(red: 0.045, green: 0.052, blue: 0.082).opacity(0.48)
+                            ],
                             startPoint: .top,
                             endPoint: .bottom
-                        ),
-                        lineWidth: 0.7
+                        )
+                        : LinearGradient(
+                            colors: [Color.white.opacity(0.76), Color.white.opacity(0.60)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
                     )
-                    .allowsHitTesting(false)
+                    // 顶部极细柔和玻璃折光弧
+                    shape.fill(
+                        LinearGradient(
+                            colors: [Color.white.opacity(isDark ? 0.075 : 0.35), Color.clear],
+                            startPoint: .top,
+                            endPoint: .center
+                        )
+                    )
+                }
+                .allowsHitTesting(false)
+            }
+            .overlay(
+                shape.stroke(
+                    LinearGradient(
+                        colors: isDark
+                        ? [Color.white.opacity(0.24), Color.white.opacity(0.04), Color.white.opacity(0.10)]
+                        : [Color.white.opacity(0.88), Color.black.opacity(0.06)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 0.65
                 )
-        }
+                .allowsHitTesting(false)
+            )
+            .shadow(color: .black.opacity(isDark ? 0.30 : 0.06), radius: 10, y: 3)
     }
 
-    /// Apple 原生 Liquid Glass 透明玻璃托盘（.clear 玻璃层，避免“玻璃叠玻璃”发灰，让内部交互磁贴通透悬浮）
+    /// 轻透玻璃分组托盘（与内部悬浮磁贴形成清晰层次，绝不发白、绝不遮挡点击）
     @ViewBuilder
     func liquidGlassTray(cornerRadius: CGFloat = 17, isDark: Bool) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        if #available(macOS 26.0, *) {
-            self
-                .glassEffect(.clear, in: shape)
-                .overlay(
-                    shape.stroke(
-                        LinearGradient(
-                            colors: isDark
-                            ? [Color.white.opacity(0.22), Color.white.opacity(0.03), Color.white.opacity(0.10)]
-                            : [Color.white.opacity(0.75), Color.black.opacity(0.04)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 0.5
+        self
+            .background {
+                shape.fill(
+                    isDark
+                    ? LinearGradient(
+                        colors: [
+                            Color(red: 0.075, green: 0.088, blue: 0.13).opacity(0.42),
+                            Color(red: 0.035, green: 0.042, blue: 0.068).opacity(0.38)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
                     )
-                    .allowsHitTesting(false)
+                    : LinearGradient(
+                        colors: [Color.white.opacity(0.66), Color.white.opacity(0.50)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
                 )
-        } else {
-            self
-                .background(.ultraThinMaterial, in: shape)
-                .overlay(
-                    shape.stroke(Color.white.opacity(isDark ? 0.16 : 0.65), lineWidth: 0.6)
-                        .allowsHitTesting(false)
+                .allowsHitTesting(false)
+            }
+            .overlay(
+                shape.stroke(
+                    LinearGradient(
+                        colors: isDark
+                        ? [Color.white.opacity(0.18), Color.white.opacity(0.03), Color.white.opacity(0.08)]
+                        : [Color.white.opacity(0.80), Color.black.opacity(0.05)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 0.6
                 )
-        }
+                .allowsHitTesting(false)
+            )
     }
 
-    /// 轻盈水晶玻璃列表槽（用于进程/剪贴板/文件列表项，保持干净层次不厚重）
+    /// 轻盈水晶玻璃列表槽（用于进程/剪贴板/文件/清理列表项）
     @ViewBuilder
     func liquidGlassWell(cornerRadius: CGFloat = 10, isDark: Bool) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         self
             .background(
-                shape.fill(isDark ? Color.white.opacity(0.058) : Color.white.opacity(0.45))
+                shape.fill(isDark ? Color.white.opacity(0.062) : Color.white.opacity(0.52))
                     .allowsHitTesting(false)
             )
             .overlay(
                 shape.stroke(
                     LinearGradient(
                         colors: isDark
-                        ? [Color.white.opacity(0.16), Color.white.opacity(0.02)]
-                        : [Color.white.opacity(0.70), Color.black.opacity(0.04)],
+                        ? [Color.white.opacity(0.15), Color.white.opacity(0.02)]
+                        : [Color.white.opacity(0.75), Color.black.opacity(0.05)],
                         startPoint: .top,
                         endPoint: .bottom
                     ),
@@ -3545,91 +3614,107 @@ private extension View {
             )
     }
 
-    /// Apple 原生 Liquid Glass 磁贴（使用非拦截型 .regular 液态玻璃，保留真实光学折射且 100% 不吞 Button 点击）
+    /// 悬浮交互式液态玻璃磁贴（与大卡片一致的深邃曜石玻璃质感，全区域 100% 灵敏可点，绝不发白）
     @ViewBuilder
     func liquidGlassInteractiveCard(cornerRadius: CGFloat = 12, tint: Color? = nil, isDark: Bool) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        if #available(macOS 26.0, *) {
-            if let tint = tint {
-                self
-                    .glassEffect(.regular.tint(tint), in: shape)
-                    .overlay(
-                        shape.stroke(
-                            LinearGradient(
-                                colors: [Color.white.opacity(isDark ? 0.34 : 0.8), Color.white.opacity(0.04)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            lineWidth: 0.5
+        self
+            .background {
+                ZStack {
+                    if let tint = tint {
+                        shape.fill(
+                            isDark
+                            ? Color(red: 0.08, green: 0.09, blue: 0.13).opacity(0.70)
+                            : Color.white.opacity(0.72)
                         )
-                        .allowsHitTesting(false)
-                    )
-                    .contentShape(shape)
-            } else {
-                self
-                    .glassEffect(.regular, in: shape)
-                    .overlay(
-                        shape.stroke(
-                            LinearGradient(
-                                colors: [Color.white.opacity(isDark ? 0.24 : 0.72), Color.white.opacity(0.03), Color.white.opacity(isDark ? 0.10 : 0.3)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            lineWidth: 0.5
+                        shape.fill(tint.opacity(isDark ? 0.44 : 0.28))
+                    } else {
+                        shape.fill(
+                            isDark
+                            ? LinearGradient(
+                                colors: [
+                                    Color(red: 0.12, green: 0.135, blue: 0.19).opacity(0.68),
+                                    Color(red: 0.065, green: 0.075, blue: 0.112).opacity(0.62)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                            : LinearGradient(
+                                colors: [Color.white.opacity(0.82), Color.white.opacity(0.64)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
                         )
-                        .allowsHitTesting(false)
-                    )
-                    .contentShape(shape)
-            }
-        } else {
-            self
-                .background(
-                    shape.fill(tint ?? (isDark ? Color.white.opacity(0.07) : Color.black.opacity(0.04)))
-                        .allowsHitTesting(false)
-                )
-                .overlay(
-                    shape.stroke(
+                    }
+                    shape.fill(
                         LinearGradient(
-                            colors: [Color.white.opacity(isDark ? 0.18 : 0.75), Color.white.opacity(0.03)],
+                            colors: [Color.white.opacity(isDark ? 0.055 : 0.28), Color.clear],
+                            startPoint: .top,
+                            endPoint: .center
+                        )
+                    )
+                }
+                .allowsHitTesting(false)
+            }
+            .overlay(
+                shape.stroke(
+                    LinearGradient(
+                        colors: tint != nil
+                        ? [Color.white.opacity(isDark ? 0.30 : 0.78), Color.white.opacity(0.05)]
+                        : [Color.white.opacity(isDark ? 0.22 : 0.78), Color.white.opacity(0.03), Color.white.opacity(isDark ? 0.08 : 0.25)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 0.55
+                )
+                .allowsHitTesting(false)
+            )
+            .shadow(color: .black.opacity(isDark ? 0.26 : 0.045), radius: 6, y: 2)
+            .contentShape(shape)
+    }
+
+    /// 晶透玻璃胶囊按钮（全区域 100% 灵敏可点，深色模式沉稳曜石感不发白）
+    @ViewBuilder
+    func liquidGlassCapsule(tint: Color? = nil, clear: Bool = false, interactive: Bool = true, isDark: Bool) -> some View {
+        self
+            .background {
+                if let tint = tint {
+                    Capsule().fill(tint)
+                        .allowsHitTesting(false)
+                } else if clear {
+                    Capsule().fill(isDark ? Color.black.opacity(0.32) : Color.black.opacity(0.055))
+                        .allowsHitTesting(false)
+                } else {
+                    Capsule().fill(
+                        isDark
+                        ? LinearGradient(
+                            colors: [Color(red: 0.14, green: 0.155, blue: 0.215).opacity(0.75), Color(red: 0.08, green: 0.09, blue: 0.13).opacity(0.70)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        : LinearGradient(colors: [Color.white.opacity(0.84), Color.white.opacity(0.66)], startPoint: .top, endPoint: .bottom)
+                    )
+                    .allowsHitTesting(false)
+                }
+            }
+            .overlay(
+                Capsule()
+                    .stroke(
+                        LinearGradient(
+                            colors: isDark
+                            ? [Color.white.opacity(tint != nil ? 0.30 : 0.20), Color.white.opacity(0.04)]
+                            : [Color.white.opacity(0.85), Color.black.opacity(0.07)],
                             startPoint: .top,
                             endPoint: .bottom
                         ),
                         lineWidth: 0.55
                     )
                     .allowsHitTesting(false)
-                )
-                .contentShape(shape)
-        }
+            )
+            .contentShape(Capsule())
     }
 
-    /// Apple 原生 Liquid Glass 胶囊（禁用 .interactive() 防止 macOS 26/27 ScrollView 内吞点击，视觉质感 100% 保留）
-    @ViewBuilder
-    func liquidGlassCapsule(tint: Color? = nil, clear: Bool = false, interactive: Bool = true, isDark: Bool) -> some View {
-        if #available(macOS 26.0, *) {
-            if clear {
-                self
-                    .glassEffect(.clear, in: Capsule())
-                    .contentShape(Capsule())
-            } else if let tint = tint {
-                self
-                    .glassEffect(.regular.tint(tint), in: Capsule())
-                    .contentShape(Capsule())
-            } else {
-                self
-                    .glassEffect(.regular, in: Capsule())
-                    .contentShape(Capsule())
-            }
-        } else {
-            self
-                .background(
-                    Capsule().fill(tint ?? (clear ? (isDark ? Color.black.opacity(0.24) : Color.black.opacity(0.055)) : (isDark ? Color.white.opacity(0.09) : Color.white.opacity(0.8))))
-                        .allowsHitTesting(false)
-                )
-                .contentShape(Capsule())
-        }
-    }
-
-    /// 分段标签选中滑块（高光水晶胶囊，100% 全区域点击零吞事件）
+    /// 分段标签选中滑块（沉稳熏黑高光水晶胶囊，全区域可点且胶囊边缘纯净无竖线）
     @ViewBuilder
     func liquidGlassMorphThumb(active: Bool, id: String, in namespace: Namespace.ID, isDark: Bool) -> some View {
         self
@@ -3638,18 +3723,18 @@ private extension View {
                     Capsule()
                         .fill(
                             isDark
-                            ? LinearGradient(colors: [Color.white.opacity(0.28), Color.white.opacity(0.14)], startPoint: .top, endPoint: .bottom)
+                            ? LinearGradient(colors: [Color.white.opacity(0.20), Color.white.opacity(0.10)], startPoint: .top, endPoint: .bottom)
                             : LinearGradient(colors: [Color.white, Color.white.opacity(0.92)], startPoint: .top, endPoint: .bottom)
                         )
                         .overlay(
                             Capsule()
                                 .stroke(
                                     LinearGradient(
-                                        colors: [Color.white.opacity(isDark ? 0.48 : 0.9), Color.white.opacity(0.06)],
+                                        colors: [Color.white.opacity(isDark ? 0.34 : 0.9), Color.white.opacity(0.05)],
                                         startPoint: .top,
                                         endPoint: .bottom
                                     ),
-                                    lineWidth: 0.65
+                                    lineWidth: 0.6
                                 )
                                 .allowsHitTesting(false)
                         )
@@ -3657,7 +3742,7 @@ private extension View {
                         .matchedGeometryEffect(id: id, in: namespace)
                         .allowsHitTesting(false)
                 } else {
-                    Color.white.opacity(0.001)
+                    Capsule().fill(Color.clear)
                 }
             }
             .contentShape(Capsule())

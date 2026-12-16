@@ -217,6 +217,7 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
         actions.refreshStates()
         vault.refresh()
 
+        popover.appearance = NSApp.effectiveAppearance
         NSApp.activate(ignoringOtherApps: true)
         popover.show(relativeTo: btn.bounds, of: btn, preferredEdge: .minY)
 
