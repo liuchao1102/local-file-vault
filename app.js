@@ -178,8 +178,15 @@
     ttf: 1, otf: 1, woff: 1, woff2: 1
   };
 
+  function isWindowsHost() {
+    if (state.status && state.status.platform) return state.status.platform === 'win32';
+    return /Windows/i.test(navigator.userAgent || '');
+  }
+
   function isAppItem(item) {
-    return !!(item && (item.isApp || item.kind === 'app' || (item.ext || '').toLowerCase() === 'app'));
+    if (!item) return false;
+    var ext = (item.ext || '').toLowerCase();
+    return !!(item.isApp || item.kind === 'app' || ext === 'app' || ext === 'lnk');
   }
 
   function supportsRealThumb(item) {
@@ -586,6 +593,9 @@
   function resolveFolderVisualTheme(name) {
     var raw = String(name || '').trim();
     var leaf = raw.indexOf('/') !== -1 ? (raw.split('/').filter(Boolean).pop() || raw) : raw;
+    if (/应用|软件|程序|(?:^|[^a-z])apps?(?:[^a-z]|$)/i.test(leaf)) {
+      return { color: '#6366f1', emblemKey: '应用程序', badge: 'APP', motif: 'grid', label: '应用程序样式' };
+    }
     if (/女声|女性|(?:^|[^a-z])female(?:[^a-z]|$)/i.test(leaf)) {
       return { color: '#ec4899', emblemKey: 'female', badge: 'FEMALE', motif: 'wave', label: '女声 / 女性人物样式' };
     }
@@ -1291,7 +1301,9 @@
     '7z':     { color: '#14b8a6', sub: '7Z 压缩归档', emblemKey: '压缩包' },
     tar:      { color: '#2dd4bf', sub: 'TAR 归档包', emblemKey: '压缩包' },
     gz:       { color: '#2dd4bf', sub: 'GZ 压缩归档', emblemKey: '压缩包' },
-    app:      { color: '#6366f1', sub: 'macOS 应用程序', emblemKey: '应用程序' }
+    app:      { color: '#6366f1', sub: 'macOS 应用程序', emblemKey: '应用程序' },
+    exe:      { color: '#6366f1', sub: 'Windows 应用程序', emblemKey: '应用程序' },
+    lnk:      { color: '#818cf8', sub: 'Windows 应用快捷方式', emblemKey: '应用程序' }
   };
 
   function getFileExtKey(item) {
@@ -2623,7 +2635,7 @@
 
     var isAppDock = isAppItem(item);
     var dockSubText = isAppDock
-      ? ('macOS 应用程序' + (item.appVersion ? (' · v' + item.appVersion) : '') + ' · 点击启动')
+      ? ('应用程序' + (item.appVersion ? (' · v' + item.appVersion) : '') + ' · 点击启动')
       : (formatSize(item.size) + ' · ' + formatTime(item.updatedAt || item.createdAt) + ((item.versions || 1) > 1 ? (' · v' + item.versions) : ''));
 
     if (changed && els.ringFocusMeta) {
@@ -3650,7 +3662,7 @@
               buildObsidianArtifactCardHtml(item, idx, kw) +
             '</div>' +
             '<div class="card-3d-footer">' +
-              '<span style="font-size:11px;color:#787c8a">' + (isAppTile ? 'macOS 应用' : (item.from === 'desktop' ? '桌面副本' : '本地导入')) + '</span>' +
+              '<span style="font-size:11px;color:#787c8a">' + (isAppTile ? '应用程序' : (item.from === 'desktop' ? '桌面副本' : '本地导入')) + '</span>' +
               footerActions +
             '</div>' +
           '</div>'
@@ -3865,10 +3877,10 @@
       if (x && x.isAppDrop && x.appName) {
         droppedAppNames.push(x.appName);
       } else if (x && x.file) {
-        if (x.file.name && /\.app$/i.test(x.file.name)) droppedAppNames.push(x.file.name);
+        if (x.file.name && /\.(app|lnk|exe)$/i.test(x.file.name)) droppedAppNames.push(x.file.name);
         else entries.push(x);
       } else if (x) {
-        if (x.name && /\.app$/i.test(x.name)) droppedAppNames.push(x.name);
+        if (x.name && /\.(app|lnk|exe)$/i.test(x.name)) droppedAppNames.push(x.name);
         else entries.push({ file: x, relDir: '' });
       }
     });
@@ -4305,6 +4317,10 @@
   function setDesktopModalTab(tab) {
     state.desktopModalTab = tab === 'apps' ? 'apps' : 'desktop';
     if (els.desktopModeTabs) {
+      var appsTabBtn = els.desktopModeTabs.querySelector('[data-desktop-tab="apps"]');
+      if (appsTabBtn) {
+        appsTabBtn.textContent = isWindowsHost() ? '本机应用程序（桌面 / 开始菜单）' : '本机应用程序（/Applications）';
+      }
       els.desktopModeTabs.querySelectorAll('[data-desktop-tab]').forEach(function (btn) {
         btn.classList.toggle('active', btn.getAttribute('data-desktop-tab') === state.desktopModalTab);
       });
@@ -4316,8 +4332,10 @@
     }
     if (els.desktopModalSub) {
       els.desktopModalSub.textContent = state.desktopModalTab === 'apps'
-        ? '扫描桌面、/Applications 与系统应用，仅创建快捷启动项并自动提取真实图标，不占用磁盘空间。'
-        : '支持桌面文件与 macOS 应用程序（.app 仅建立轻量启动快捷方式，绝不复制或改动原应用）。';
+        ? (isWindowsHost()
+          ? '扫描桌面与开始菜单中的 Windows 应用（.lnk / .exe），自动归入「应用程序」文件夹并提取原生图标。'
+          : '扫描桌面、/Applications 与系统应用，自动归入「应用程序」文件夹并提取原生图标，不占用磁盘空间。')
+        : '支持桌面文件与本机应用程序（自动归入「应用程序」文件夹，绝不复制或改动原应用）。';
     }
     if (els.desktopFilterInput) {
       els.desktopFilterInput.placeholder = state.desktopModalTab === 'apps'
@@ -4363,7 +4381,7 @@
   }
 
   function fetchMacAppsList() {
-    els.desktopList.innerHTML = '<div class="loading-state-inline"><span class="spinner-sm"></span><span>正在扫描本机 macOS 应用程序…</span></div>';
+    els.desktopList.innerHTML = '<div class="loading-state-inline"><span class="spinner-sm"></span><span>正在扫描本机应用程序…</span></div>';
     apiJson('/api/apps').then(function (data) {
       state.macApps = data.apps || [];
       if (state.desktopModalTab === 'apps') renderDesktopList();
@@ -7870,10 +7888,11 @@
           return;
         }
 
+        var revealLabel = isWindowsHost() ? '在资源管理器中显示' : '在访达中显示';
         var isAppCtx = isAppItem(item);
         var extUpper = isAppCtx ? 'APP' : ((item.ext || '').replace(/^\./, '').toUpperCase() || 'FILE');
         var fileSub = isAppCtx
-          ? ('macOS 应用程序' + (item.appVersion ? (' · v' + item.appVersion) : '') + (item.starred ? ' · ★ 已收藏' : ''))
+          ? ('应用程序' + (item.appVersion ? (' · v' + item.appVersion) : '') + (item.starred ? ' · ★ 已收藏' : ''))
           : (extUpper + ' · ' + formatSize(item.size || 0) + (item.starred ? ' · ★ 已收藏' : ''));
         openContextMenu(e.clientX, e.clientY, {
           kind: 'file',
@@ -7894,7 +7913,7 @@
                   { action: 'file-rename', icon: 'rename', label: '重命名' },
                   { action: 'file-move', icon: 'move', label: '移动到文件夹…' },
                   { sep: true },
-                  { action: 'file-reveal', icon: 'finder', label: '在访达中显示' },
+                  { action: 'file-reveal', icon: 'finder', label: revealLabel },
                   { sep: true },
                   { action: 'file-trash', icon: 'trash', label: '移入回收站', cls: 'danger', hint: 'Del' }
                 ]
@@ -7905,7 +7924,7 @@
                   { action: 'file-move', icon: 'move', label: '移动到文件夹…' },
                   { sep: true },
                   { action: 'file-open-sys', icon: 'external', label: '系统默认打开' },
-                  { action: 'file-reveal', icon: 'finder', label: '在访达中显示' },
+                  { action: 'file-reveal', icon: 'finder', label: revealLabel },
                   { action: 'file-sync', icon: 'sync', label: '同步到桌面' },
                   { sep: true },
                   { action: 'file-trash', icon: 'trash', label: '移入回收站', cls: 'danger', hint: 'Del' }

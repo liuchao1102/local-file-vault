@@ -7,31 +7,39 @@
 
 ## 核心特性
 
-- **开箱即用，零依赖**：纯 Node.js 内置模块 + 原生 HTML/CSS/JS，无需 `npm install`，克隆后一条命令即可启动，支持 macOS / Linux / Windows。
-- **3D 光学磨砂玻璃文件夹**：每个目录卡片自带实时 `backdrop-filter` 光学磨砂质感、陀螺仪 3D 倾角光影与内页扇开动效，按文件夹名称与格式自动匹配配色与专属图标。
+- **开箱即用，macOS / Windows 双端适配**：纯 Node.js 内置模块 + 原生 HTML/CSS/JS，零第三方 npm 依赖，支持 macOS 独立 `.dmg` 与 Windows 独立便携 `.zip` 双端免安装直接运行。
+- **桌面/本机应用程序管理与一键启动**：
+  - **macOS**：支持拖入桌面或 `/Applications` 中的 `.app` 应用，或在「从桌面导入 → 本机应用程序」批量勾选，自动创建 **「应用程序」** 文件夹并提取原生 `.icns` 高清图标。
+  - **Windows**：支持拖入或导入桌面与开始菜单中的 `.lnk` / `.exe` 应用，自动创建 **「应用程序」** 文件夹并提取原生图标，点击卡片即启动，支持星标收藏常用软件。
+- **3D 光学磨砂玻璃文件夹与毛玻璃右键菜单**：支持文件与文件夹右键快捷操作（打开/启动、收藏、重命名、移动、上传、访达/资源管理器定位、删除），搭配圆角 L 形树状分级目录与吸顶侧边栏。
 - **四大维度自动归类**：
-  - **嵌套文件夹**：支持无限层级自建目录，直接拖入本地文件夹自动保留原始多级嵌套结构。
-  - **文件类型分类**：自动按文档、表格、演示、PDF、图片、视频、音频、压缩包、代码、字体等 11 大类归档。
-  - **按后缀名分类**：实时识别库内所有扩展名（`.md`、`.docx`、`.xlsx`、`.csv`、`.png`、`.mp4`、`.mp3`、`.html` 等）自动生成后缀目录。
+  - **嵌套文件夹**：支持无限层级自建目录，直接拖入本地文件夹自动保留原始多级嵌套结构；导入应用时自动归入 **「应用程序」** 目录。
+  - **文件类型分类**：自动按应用程序、文档、表格、演示、PDF、图片、视频、音频、压缩包、代码、字体等 12 大类归档。
+  - **按后缀名分类**：实时识别库内所有扩展名（`.app`、`.exe`、`.lnk`、`.md`、`.docx`、`.xlsx`、`.csv`、`.png`、`.mp4` 等）自动生成后缀目录。
   - **测试专题分类**：自动识别测试计划 / 测试点 / 测试用例 / 测试报告，并支持同批次 4 阶段关联互跳。
-- **沉浸式 3D 环形轮播舞台**：点击任意文件夹即可进入专属空间，支持 **3D 环形轮播 / 全部铺开 / 列表** 三视图切换、滚轮与拖拽旋转、自动公转与主色调环境弥散光。
-- **全格式真实缩略图与在线编辑**：支持图片、视频首帧、PDF、Office 文档、大体积 HTML 报告、Markdown 与代码真实缩略图预览；支持在线编辑 Markdown/文本/代码（含历史版本回溯）及 `.xlsx` 单元格直接编辑。
+- **沉浸式 3D 环形轮播舞台**：默认开启 **3D 轮播**，支持 **3D 轮播 / 卡片平铺 / 列表** 统一三视图切换、滚轮与拖拽旋转、自动公转与主色调环境弥散光。
+- **全格式真实缩略图与在线编辑**：支持图片、视频首帧、PDF、Office 文档、大体积 HTML 报告、Markdown 与代码真实缩略图预览；支持在线编辑 Markdown/文本/代码（含历史版本回溯）及 `.xlsx` 单元格直接编辑（macOS / Windows 均支持）。
 - **本地电脑双向实时同步**：支持关联本机原文件，无论在 Vault 内重命名/改内容，还是在电脑上修改原文件，均可自动双向实时同步。
-- **全局模糊聚光搜索（`⌘K`）与双色主题**：全屏毛玻璃聚光灯检索文件、分类、后缀与智能标签；支持深色 / 浅色模式一键切换与 72px 极简收缩侧边栏。
-- **原生 macOS 桌面端（可选）**：附带纯 Swift `AppKit + WKWebView` 源码与一键打包脚本，带 Apple 质感液态玻璃图标与发布会级开屏动画。
+- **全局模糊聚光搜索（`⌘K` / `Ctrl+K`）与双色主题**：全屏毛玻璃聚光灯检索文件、应用、分类、后缀与智能标签；支持深色 / 浅色模式一键切换与 72px 极简收缩侧边栏。
 
 ---
 
 ## 快速开始
 
-### 方式一：直接下载 macOS `.dmg` 独立安装包（推荐，零脚本、免装 Node.js）
+### 方式一：macOS 下载 `.dmg` 独立安装包（推荐，免装 Node.js）
 
-1. 前往本仓库右侧 [**Releases**](https://github.com/liuchao1102/local-file-vault/releases) 页面下载最新的 `Vault-2.0.0-macOS-arm64.dmg`（适用于 Apple Silicon M1/M2/M3/M4 Mac，内置独立运行环境）。
+1. 前往 [**Releases**](https://github.com/liuchao1102/local-file-vault/releases) 下载 `Vault-2.0.0-macOS-arm64.dmg`（适用于 Apple Silicon M1/M2/M3/M4 Mac，内置独立 Node 运行时）。
 2. 双击打开 `.dmg`，将 **「Vault 文件库.app」** 拖入 **Applications（应用程序）**。
-3. 双击图标即可直接打开使用，把任意文件或整个文件夹拖进窗口自动归类（数据默认持久化保存在 `~/Library/Application Support/Vault 文件库/vault-store`）。
+3. 双击图标即可直接打开使用（数据持久化保存在 `~/Library/Application Support/Vault 文件库/vault-store`）。
    > 若首次打开提示“无法验证开发者”（开源自签名软件），右键图标点击「打开」→「仍要打开」即可。
 
-### 方式二：源码直接启动（macOS / Windows / Linux 通用，需 Node.js >= 16）
+### 方式二：Windows 下载 `.zip` 便携版安装包（推荐，免装 Node.js）
+
+1. 前往 [**Releases**](https://github.com/liuchao1102/local-file-vault/releases) 下载 `Vault-2.0.0-Windows-x64.zip`（内置便携版 `node.exe` 运行时，无需安装任何环境）。
+2. 解压到任意文件夹，双击 **`Start-Vault.vbs`**（或 `Start-Vault.bat`）即可无黑框以原生独立窗口（Edge / Chrome App 模式）直接打开使用（数据持久化保存在 `%APPDATA%\LocalFileVault\vault-store`）。
+3. 如需在本地生成独立 `.exe` 图标启动器，可在 Windows PowerShell 中执行 `powershell -ExecutionPolicy Bypass -File windows-app\build-win.ps1`。
+
+### 方式三：源码直接启动（macOS / Windows / Linux 通用，需 Node.js >= 16）
 
 ```bash
 git clone https://github.com/liuchao1102/local-file-vault.git
@@ -39,15 +47,12 @@ cd local-file-vault
 node server.js
 ```
 
-启动后在浏览器访问 `http://127.0.0.1:7788` 即可使用（macOS 也可直接双击 `启动.command`）。
+启动后在浏览器访问 `http://127.0.0.1:7788` 即可使用（macOS 可双击 `启动.command`，Windows 可双击 `windows-app\Start-Vault.vbs`）。
 
-### 方式三：从源码自行打包 `.app` 与 `.dmg` 安装包（macOS）
+### 方式四：从源码自行打包桌面端
 
-```bash
-bash macos-app/build-app.sh
-```
-
-脚本会自动编译原生 Swift 桌面端、内置当前机器的 `node` 运行时与前端服务资源，生成签名后的 `Vault 文件库.app` 以及可直接分发的 `dist/Vault-2.0.0-macOS-arm64.dmg`。
+- **macOS**：`bash macos-app/build-app.sh` → 生成 `Vault 文件库.app` 与 `dist/Vault-2.0.0-macOS-arm64.dmg`
+- **Windows**：`powershell -ExecutionPolicy Bypass -File windows-app\build-win.ps1` → 生成 `Vault 文件库.exe` 与 `dist/Vault-2.0.0-Windows-x64.zip`
 
 ---
 

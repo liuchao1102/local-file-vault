@@ -5,9 +5,11 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
-const { execFile } = require('child_process');
+const { execFile, spawn } = require('child_process');
 
 // ==================== 配置常量 ====================
+const IS_MAC = process.platform === 'darwin';
+const IS_WIN = process.platform === 'win32';
 const HOST = '127.0.0.1';
 const PORT = Number(process.env.PORT) || 7788;
 const APP_DIR = __dirname;
@@ -17,7 +19,21 @@ const STORE_DIR = process.env.VAULT_STORE_DIR
 const FILES_DIR = path.join(STORE_DIR, 'files');
 const THUMBS_DIR = path.join(STORE_DIR, '.thumbs');
 const INDEX_PATH = path.join(STORE_DIR, 'index.json');
-const DESKTOP_DIR = path.join(os.homedir(), 'Desktop');
+function resolveDesktopDir() {
+  const std = path.join(os.homedir(), 'Desktop');
+  if (!IS_WIN) return std;
+  const oneDrive = path.join(os.homedir(), 'OneDrive', 'Desktop');
+  if (fs.existsSync(std)) {
+    try {
+      if (fs.readdirSync(std).length > 0 || !fs.existsSync(oneDrive)) return std;
+    } catch (_) {
+      return std;
+    }
+  }
+  if (fs.existsSync(oneDrive)) return oneDrive;
+  return std;
+}
+const DESKTOP_DIR = resolveDesktopDir();
 
 const MAX_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024; // 2GB
 const MAX_EDIT_BYTES = 4 * 1024 * 1024;          // 4MB
@@ -31,7 +47,7 @@ const CATEGORIES = [
 ];
 
 const CATEGORY_EXT_MAP = {
-  '应用程序': new Set(['app']),
+  '应用程序': new Set(['app', 'exe', 'lnk', 'url', 'msi']),
   '文档': new Set(['doc', 'docx', 'rtf', 'odt', 'pages', 'txt', 'md', 'markdown', 'tex', 'epub', 'mobi', 'log', 'rst']),
   '表格': new Set(['xls', 'xlsx', 'xlsm', 'csv', 'tsv', 'ods', 'numbers']),
   '演示': new Set(['ppt', 'pptx', 'key', 'odp']),
@@ -853,6 +869,7 @@ function isDescendantFolder(candidateParentId, folderId) {
 function inferFolderColorByName(name) {
   const s = String(name || '').trim();
   if (!s) return '#818cf8';
+  if (/应用|软件|程序|(?:^|[^a-z])apps?(?:[^a-z]|$)/i.test(s)) return '#6366f1';
   if (/女声|女性|(?:^|[^a-z])female(?:[^a-z]|$)/i.test(s)) return '#ec4899';
   if (/男声|男性|(?:^|[^a-z])male(?:[^a-z]|$)/i.test(s)) return '#3b82f6';
   if (/视频|影片|录屏|剪辑|video|mp4|mov|mkv|avi|webm/i.test(s)) return '#f43f5e';
@@ -918,7 +935,7 @@ const MAX_XLSX_EDIT_BYTES = 20 * 1024 * 1024;
 
 function enrichItem(item) {
   const isApp = item.kind === 'app';
-  const ext = isApp ? 'app' : (item.ext || getExt(item.name));
+  const ext = isApp ? (item.ext || (IS_WIN ? 'exe' : 'app')) : (item.ext || getExt(item.name));
   const linked = isApp ? null : resolveLinkedDesktopPath(item);
   return {
     ...item,
@@ -1777,16 +1794,18 @@ async function ensureQlPreviewDir(item) {
       }
 
       // Office 文档优先用 macOS QuickLook 保留 100% 原始底色/合并单元格/工作表标签
-      try {
-        await execFileAsync('/usr/bin/qlmanage', ['-p', '-o', tmpDir, srcPath], { timeout: 25000 });
-        const entries = fs.readdirSync(tmpDir);
-        const bundle = entries.find((e) => e.endsWith('.qlpreview'));
-        if (bundle && fs.existsSync(path.join(tmpDir, bundle, 'Preview.html'))) {
-          if (fs.existsSync(targetDir)) fs.rmSync(targetDir, { recursive: true, force: true });
-          fs.renameSync(path.join(tmpDir, bundle), targetDir);
-          return targetDir;
-        }
-      } catch (_) {}
+      if (IS_MAC) {
+        try {
+          await execFileAsync('/usr/bin/qlmanage', ['-p', '-o', tmpDir, srcPath], { timeout: 25000 });
+          const entries = fs.readdirSync(tmpDir);
+          const bundle = entries.find((e) => e.endsWith('.qlpreview'));
+          if (bundle && fs.existsSync(path.join(tmpDir, bundle, 'Preview.html'))) {
+            if (fs.existsSync(targetDir)) fs.rmSync(targetDir, { recursive: true, force: true });
+            fs.renameSync(path.join(tmpDir, bundle), targetDir);
+            return targetDir;
+          }
+        } catch (_) {}
+      }
 
       // 若 QuickLook 不可用，对 xlsx/xlsm 自动兜底生成 WPS 表格原样式 HTML
       if (ext === 'xlsx' || ext === 'xlsm') {
@@ -2508,17 +2527,35 @@ const RICH_TEXT_SVG_EXTS = new Set([
   'sh', 'bash', 'zsh', 'java', 'c', 'cpp', 'h', 'go', 'rs', 'rb', 'php', 'swift', 'kt', 'vue', 'svelte'
 ]);
 
-// ==================== macOS 应用程序扫描、真实图标提取与一键启动 ====================
-const APP_SCAN_ROOTS = [
-  { dir: DESKTOP_DIR, sourceLabel: '桌面应用', priority: 0 },
-  { dir: '/Applications', sourceLabel: '应用程序', priority: 1 },
-  { dir: path.join(os.homedir(), 'Applications'), sourceLabel: '用户应用', priority: 2 },
-  { dir: '/System/Applications', sourceLabel: '系统应用', priority: 3 },
-  { dir: '/System/Applications/Utilities', sourceLabel: '实用工具', priority: 4 }
-];
+// ==================== 双端应用程序扫描（macOS .app + Windows .lnk/.exe）、真实图标提取与一键启动 ====================
+const APP_SCAN_ROOTS = IS_WIN
+  ? [
+      { dir: DESKTOP_DIR, sourceLabel: '桌面应用', priority: 0, maxDepth: 1 },
+      { dir: path.join(process.env.PUBLIC || 'C:\\Users\\Public', 'Desktop'), sourceLabel: '公共桌面', priority: 1, maxDepth: 1 },
+      { dir: path.join(process.env.ProgramData || 'C:\\ProgramData', 'Microsoft', 'Windows', 'Start Menu', 'Programs'), sourceLabel: '开始菜单', priority: 2, maxDepth: 2 },
+      { dir: path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'Microsoft', 'Windows', 'Start Menu', 'Programs'), sourceLabel: '用户应用', priority: 3, maxDepth: 2 }
+    ]
+  : [
+      { dir: DESKTOP_DIR, sourceLabel: '桌面应用', priority: 0, maxDepth: 1 },
+      { dir: '/Applications', sourceLabel: '应用程序', priority: 1, maxDepth: 1 },
+      { dir: path.join(os.homedir(), 'Applications'), sourceLabel: '用户应用', priority: 2, maxDepth: 1 },
+      { dir: '/System/Applications', sourceLabel: '系统应用', priority: 3, maxDepth: 1 },
+      { dir: '/System/Applications/Utilities', sourceLabel: '实用工具', priority: 4, maxDepth: 1 }
+    ];
+
+function isWinAppFile(name) {
+  return /\.(lnk|exe|url)$/i.test(String(name || ''));
+}
 
 function resolveAppBundleFromEntry(fullPath) {
   try {
+    if (IS_WIN) {
+      const resolved = path.resolve(fullPath);
+      if (!isWinAppFile(resolved)) return null;
+      const st = fs.statSync(resolved);
+      if (!st.isFile()) return null;
+      return resolved;
+    }
     const real = fs.realpathSync(fullPath);
     if (!real.toLowerCase().endsWith('.app')) return null;
     const st = fs.statSync(real);
@@ -2532,7 +2569,19 @@ function resolveAppBundleFromEntry(fullPath) {
 function findMacAppByName(appName) {
   const clean = path.basename(String(appName || '').trim());
   if (!clean) return null;
-  const withExt = clean.toLowerCase().endsWith('.app') ? clean : `${clean}.app`;
+  const lowerRaw = clean.toLowerCase();
+
+  if (IS_WIN) {
+    const baseNoExt = clean.replace(/\.(lnk|exe|url)$/i, '').toLowerCase();
+    const candidates = scanMacApps();
+    const exact = candidates.find((a) =>
+      a.fileName.toLowerCase() === lowerRaw || a.name.toLowerCase() === baseNoExt
+    );
+    if (exact) return { appPath: exact.appPath, sourceLabel: exact.sourceLabel };
+    return null;
+  }
+
+  const withExt = lowerRaw.endsWith('.app') ? clean : `${clean}.app`;
   const lowerTarget = withExt.toLowerCase();
 
   for (const root of APP_SCAN_ROOTS) {
@@ -2554,13 +2603,31 @@ function findMacAppByName(appName) {
 }
 
 async function readAppBundleInfo(appPath) {
-  const fallbackName = path.basename(appPath).replace(/\.app$/i, '');
+  const fallbackName = path.basename(appPath).replace(/\.(app|lnk|exe|url)$/i, '');
   const info = {
     displayName: fallbackName,
     bundleId: '',
     appVersion: '',
-    iconFile: ''
+    iconFile: '',
+    targetPath: appPath
   };
+  if (IS_WIN) {
+    if (/\.lnk$/i.test(appPath)) {
+      try {
+        const ps = [
+          '$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:VAULT_LNK_PATH)',
+          'Write-Output ($s.TargetPath)'
+        ].join(';');
+        const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], {
+          env: { ...process.env, VAULT_LNK_PATH: appPath },
+          timeout: 8000
+        });
+        const t = String(stdout || '').trim();
+        if (t) info.targetPath = t;
+      } catch (_) {}
+    }
+    return info;
+  }
   const plistPath = path.join(appPath, 'Contents', 'Info.plist');
   if (!fs.existsSync(plistPath)) return info;
   try {
@@ -2569,7 +2636,6 @@ async function readAppBundleInfo(appPath) {
     info.bundleId = String(data.CFBundleIdentifier || '');
     info.appVersion = String(data.CFBundleShortVersionString || data.CFBundleVersion || '');
     info.iconFile = String(data.CFBundleIconFile || data.CFBundleIconName || '');
-    // 优先使用文件展示名（更贴合 macOS 中文系统显示，如「微信」「钉钉」「Vault 文件库」）
     if (fallbackName) {
       info.displayName = fallbackName;
     } else if (data.CFBundleDisplayName || data.CFBundleName) {
@@ -2594,6 +2660,28 @@ async function generateAppIconThumb(item) {
   const job = runThumbTask(async () => {
     try {
       fs.mkdirSync(THUMBS_DIR, { recursive: true });
+      if (IS_WIN) {
+        const tmpOut = resolveInside(THUMBS_DIR, `${pngName}.tmp.${process.pid}.${Date.now()}.png`);
+        const ps = [
+          'Add-Type -AssemblyName System.Drawing',
+          '$p=$env:VAULT_APP_PATH',
+          'if ($p -match "\\.lnk$") { try { $t=(New-Object -ComObject WScript.Shell).CreateShortcut($p).TargetPath; if ($t -and (Test-Path $t)) { $p=$t } } catch {} }',
+          '$ic=[System.Drawing.Icon]::ExtractAssociatedIcon($p)',
+          'if ($ic) { $bmp=$ic.ToBitmap(); $bmp.Save($env:VAULT_OUT_PNG, [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose(); $ic.Dispose() }'
+        ].join(';');
+        await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], {
+          env: { ...process.env, VAULT_APP_PATH: appPath, VAULT_OUT_PNG: tmpOut },
+          timeout: 12000
+        });
+        if (fs.existsSync(tmpOut)) {
+          fs.renameSync(tmpOut, pngPath);
+          return { path: pngPath, mime: 'image/png' };
+        }
+        return null;
+      }
+
+      if (!IS_MAC) return null;
+
       const resDir = path.join(appPath, 'Contents', 'Resources');
       let icnsPath = '';
       const info = await readAppBundleInfo(appPath);
@@ -2614,7 +2702,6 @@ async function generateAppIconThumb(item) {
         try {
           const icnsFiles = fs.readdirSync(resDir).filter((f) => f.toLowerCase().endsWith('.icns'));
           if (icnsFiles.length > 0) {
-            // 优先选 AppIcon.icns 或文件名包含 icon 的
             icnsFiles.sort((a, b) => {
               const sa = /appicon/i.test(a) ? 0 : /icon/i.test(a) ? 1 : 2;
               const sb = /appicon/i.test(b) ? 0 : /icon/i.test(b) ? 1 : 2;
@@ -2634,7 +2721,6 @@ async function generateAppIconThumb(item) {
         }
       }
 
-      // 兜底：使用 macOS QuickLook 提取系统内置应用图标（如 Assets.car 中的图标）
       const tmpDir = path.join(os.tmpdir(), `vault-app-icon-${item.id}-${Date.now()}`);
       fs.mkdirSync(tmpDir, { recursive: true });
       try {
@@ -2663,39 +2749,70 @@ function scanMacApps() {
   const activeByAppPath = new Set();
   for (const it of libraryItems) {
     if (!it.trashed && it.kind === 'app' && it.appPath) {
-      activeByAppPath.add(it.appPath);
+      activeByAppPath.add(it.appPath.toLowerCase());
     }
   }
   const seenReal = new Set();
   const list = [];
 
-  for (const root of APP_SCAN_ROOTS) {
-    if (!fs.existsSync(root.dir)) continue;
+  function walkRoot(dir, root, depth) {
+    if (!fs.existsSync(dir) || depth > (root.maxDepth || 1)) return;
     let ents;
     try {
-      ents = fs.readdirSync(root.dir, { withFileTypes: true });
+      ents = fs.readdirSync(dir, { withFileTypes: true });
     } catch (_) {
-      continue;
+      return;
     }
     for (const ent of ents) {
       if (ent.name.startsWith('.')) continue;
-      if (!ent.name.toLowerCase().endsWith('.app')) continue;
-      const fullPath = path.join(root.dir, ent.name);
-      const real = resolveAppBundleFromEntry(fullPath);
-      if (!real || seenReal.has(real)) continue;
-      seenReal.add(real);
-      let mtime = 0;
-      try { mtime = fs.statSync(real).mtimeMs; } catch (_) {}
-      list.push({
-        name: ent.name.replace(/\.app$/i, ''),
-        fileName: ent.name,
-        appPath: real,
-        sourceLabel: root.sourceLabel,
-        priority: root.priority,
-        mtime,
-        imported: activeByAppPath.has(real)
-      });
+      const fullPath = path.join(dir, ent.name);
+      if (IS_WIN) {
+        if (ent.isDirectory() && depth < (root.maxDepth || 1)) {
+          walkRoot(fullPath, root, depth + 1);
+          continue;
+        }
+        if (!isWinAppFile(ent.name)) continue;
+        if (/uninstall|卸载|readme|帮助|help/i.test(ent.name)) continue;
+        const real = resolveAppBundleFromEntry(fullPath);
+        if (!real) continue;
+        const key = real.toLowerCase();
+        if (seenReal.has(key)) continue;
+        seenReal.add(key);
+        let mtime = 0;
+        try { mtime = fs.statSync(real).mtimeMs; } catch (_) {}
+        list.push({
+          name: ent.name.replace(/\.(lnk|exe|url)$/i, ''),
+          fileName: ent.name,
+          appPath: real,
+          sourceLabel: root.sourceLabel,
+          priority: root.priority,
+          mtime,
+          imported: activeByAppPath.has(key)
+        });
+      } else {
+        if (!ent.name.toLowerCase().endsWith('.app')) continue;
+        const real = resolveAppBundleFromEntry(fullPath);
+        if (!real) continue;
+        const key = real.toLowerCase();
+        if (seenReal.has(key)) continue;
+        seenReal.add(key);
+        let mtime = 0;
+        try { mtime = fs.statSync(real).mtimeMs; } catch (_) {}
+        list.push({
+          name: ent.name.replace(/\.app$/i, ''),
+          fileName: ent.name,
+          appPath: real,
+          sourceLabel: root.sourceLabel,
+          priority: root.priority,
+          mtime,
+          imported: activeByAppPath.has(key)
+        });
+      }
     }
+  }
+
+  for (const root of APP_SCAN_ROOTS) {
+    walkRoot(root.dir, root, 1);
   }
 
   list.sort((a, b) => {
@@ -2708,21 +2825,27 @@ function scanMacApps() {
 async function importMacAppByPath(rawAppPath, opts = {}) {
   const resolved = resolveAppBundleFromEntry(rawAppPath);
   if (!resolved) {
-    throw new Error('无效的 macOS 应用程序包（.app）');
+    throw new Error(IS_WIN ? '无效的 Windows 应用程序或快捷方式（.exe / .lnk）' : '无效的 macOS 应用程序包（.app）');
   }
-  const existing = libraryItems.find((it) => !it.trashed && it.kind === 'app' && it.appPath === resolved);
+  const existing = libraryItems.find((it) => !it.trashed && it.kind === 'app' && String(it.appPath || '').toLowerCase() === resolved.toLowerCase());
   if (existing) {
     return { skipped: true, existing };
   }
   const info = await readAppBundleInfo(resolved);
   const now = Date.now();
   const id = generateId();
-  const folderId = opts.folderId && findFolderById(opts.folderId) ? opts.folderId : null;
+  // 若未指定目标嵌套目录，自动创建并归入「应用程序」文件夹
+  let folderId = opts.folderId && findFolderById(opts.folderId) ? opts.folderId : null;
+  if (!folderId) {
+    const appFolder = ensureFolderPath('应用程序', null);
+    if (appFolder) folderId = appFolder.id;
+  }
+  const appExt = IS_WIN ? (getExt(resolved) || 'exe') : 'app';
   const item = {
     id,
     kind: 'app',
     name: info.displayName,
-    ext: 'app',
+    ext: appExt,
     appPath: resolved,
     bundleId: info.bundleId,
     appVersion: info.appVersion,
@@ -2834,6 +2957,13 @@ async function getOrCreateThumb(item) {
     try {
       fs.mkdirSync(THUMBS_DIR, { recursive: true });
       if (isImage) {
+        if (!IS_MAC) {
+          // Windows / Linux 直接返回浏览器原生支持的图片文件，零外部依赖
+          if (['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'ico', 'avif'].includes(ext)) {
+            return { path: srcPath, mime: getMime(item.name) };
+          }
+          return null;
+        }
         const tmpOut = resolveInside(THUMBS_DIR, `${thumbName}.tmp.${process.pid}.${Date.now()}.jpg`);
         await execFileAsync('/usr/bin/sips', ['-Z', '600', '-s', 'format', 'jpeg', srcPath, '--out', tmpOut]);
         if (fs.existsSync(tmpOut)) {
@@ -2844,8 +2974,10 @@ async function getOrCreateThumb(item) {
       }
 
       if (isQL) {
-        const qlRes = await generateQuickLookThumb(srcPath, thumbPath, thumbName, keepPng);
-        if (qlRes) return qlRes;
+        if (IS_MAC) {
+          const qlRes = await generateQuickLookThumb(srcPath, thumbPath, thumbName, keepPng);
+          if (qlRes) return qlRes;
+        }
         if (ext === 'html' || ext === 'htm') {
           const fallbackSvgPath = resolveInside(THUMBS_DIR, `v4_htmlfb_${item.id}_${hashPart}.svg`);
           return generateHtmlReportSvg(item, srcPath, fallbackSvgPath);
@@ -2954,6 +3086,21 @@ function scanDesktopFiles() {
         try {
           const stat = fs.statSync(fullPath);
           const ext = getExt(ent.name);
+          if (IS_WIN && isWinAppFile(ent.name)) {
+            const imported = libraryItems.some((it) => !it.trashed && it.kind === 'app' && String(it.appPath || '').toLowerCase() === fullPath.toLowerCase());
+            results.push({
+              rel,
+              name: ent.name,
+              ext,
+              kind: 'app',
+              appPath: fullPath,
+              size: 0,
+              mtime: stat.mtimeMs,
+              category: '应用程序',
+              imported
+            });
+            continue;
+          }
           const imported = activeBySrc.has(rel) || activeByNameSize.has(`${ent.name}::${stat.size}`);
           results.push({
             rel,
@@ -3042,6 +3189,7 @@ function handleStatus(req, res) {
     syncEventSeq,
     recentSyncEvents: recentSyncEvents.slice(-15),
     linkedDesktopCount,
+    platform: process.platform,
     storePath: STORE_DIR,
     desktopPath: DESKTOP_DIR
   });
@@ -3341,8 +3489,11 @@ async function handleImportDesktop(req, res) {
     }
 
     const lstat = fs.lstatSync(srcPath);
-    // 桌面上的 .app 应用程序（目录或指向 .app 的符号链接）按应用快捷方式轻量导入
-    if (srcPath.toLowerCase().endsWith('.app') && (lstat.isDirectory() || lstat.isSymbolicLink())) {
+    // 桌面上的应用程序（macOS .app 包/符号链接，或 Windows .lnk / .exe / .url）按应用快捷方式轻量导入并归入「应用程序」文件夹
+    const isDesktopApp = IS_WIN
+      ? (lstat.isFile() && isWinAppFile(srcPath))
+      : (srcPath.toLowerCase().endsWith('.app') && (lstat.isDirectory() || lstat.isSymbolicLink()));
+    if (isDesktopApp) {
       try {
         const resApp = await importMacAppByPath(srcPath, {
           from: 'desktop',
@@ -3360,7 +3511,7 @@ async function handleImportDesktop(req, res) {
     }
 
     if (lstat.isSymbolicLink() || !lstat.isFile()) {
-      errors.push({ rel, error: '仅支持导入普通文件或 .app 应用程序' });
+      errors.push({ rel, error: '仅支持导入普通文件或应用程序' });
       continue;
     }
     if (lstat.size > MAX_UPLOAD_BYTES) {
@@ -3698,7 +3849,17 @@ async function handleSaveXlsx(req, res, urlObj) {
   const outXlsx = `${workDir}.xlsx`;
   try {
     fs.mkdirSync(workDir, { recursive: true });
-    await execFileAsync('/usr/bin/unzip', ['-oq', filePath, '-d', workDir], { timeout: 15000 });
+    if (IS_WIN) {
+      const zipCopy = `${workDir}_src.zip`;
+      fs.copyFileSync(filePath, zipCopy);
+      await execFileAsync('powershell.exe', [
+        '-NoProfile', '-NonInteractive', '-Command',
+        'Expand-Archive -LiteralPath $env:VAULT_ZIP_IN -DestinationPath $env:VAULT_ZIP_OUT -Force'
+      ], { env: { ...process.env, VAULT_ZIP_IN: zipCopy, VAULT_ZIP_OUT: workDir }, timeout: 20000 });
+      try { fs.rmSync(zipCopy, { force: true }); } catch (_) {}
+    } else {
+      await execFileAsync('/usr/bin/unzip', ['-oq', filePath, '-d', workDir], { timeout: 15000 });
+    }
 
     for (const [relTarget, sheetEdits] of editsBySheetTarget.entries()) {
       const sheetFullPath = resolveInside(workDir, relTarget);
@@ -3708,7 +3869,16 @@ async function handleSaveXlsx(req, res, urlObj) {
       fs.writeFileSync(sheetFullPath, nextXml, 'utf8');
     }
 
-    await execFileAsync('/usr/bin/zip', ['-qr', outXlsx, '.'], { cwd: workDir, timeout: 20000 });
+    if (IS_WIN) {
+      const outZip = `${workDir}_out.zip`;
+      await execFileAsync('powershell.exe', [
+        '-NoProfile', '-NonInteractive', '-Command',
+        'Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::CreateFromDirectory($env:VAULT_ZIP_SRC, $env:VAULT_ZIP_DST)'
+      ], { env: { ...process.env, VAULT_ZIP_SRC: workDir, VAULT_ZIP_DST: outZip }, timeout: 25000 });
+      fs.renameSync(outZip, outXlsx);
+    } else {
+      await execFileAsync('/usr/bin/zip', ['-qr', outXlsx, '.'], { cwd: workDir, timeout: 20000 });
+    }
 
     // 落盘前完整性自检：重新解析确认生成的工作簿 100% 合法可读
     const verified = await parseXlsxFile(outXlsx);
@@ -4193,6 +4363,37 @@ async function handleSyncToDesktop(req, res) {
   });
 }
 
+async function launchTargetOS(targetPath) {
+  if (IS_MAC) {
+    await execFileAsync('open', [targetPath]);
+  } else if (IS_WIN) {
+    const child = spawn('cmd.exe', ['/c', 'start', '""', targetPath], {
+      detached: true,
+      windowsHide: true,
+      stdio: 'ignore'
+    });
+    child.unref();
+  } else {
+    const child = spawn('xdg-open', [targetPath], { detached: true, stdio: 'ignore' });
+    child.unref();
+  }
+}
+
+async function revealTargetOS(targetPath) {
+  if (IS_MAC) {
+    await execFileAsync('open', ['-R', targetPath]);
+  } else if (IS_WIN) {
+    const child = spawn('explorer.exe', [`/select,${targetPath}`], {
+      detached: true,
+      stdio: 'ignore'
+    });
+    child.unref();
+  } else {
+    const child = spawn('xdg-open', [path.dirname(targetPath)], { detached: true, stdio: 'ignore' });
+    child.unref();
+  }
+}
+
 // 19. POST /api/open
 async function handleOpen(req, res, urlObj) {
   const body = await readJsonBody(req);
@@ -4202,7 +4403,7 @@ async function handleOpen(req, res, urlObj) {
     if (!item.appPath || !fs.existsSync(item.appPath)) {
       throw new HttpError(404, '应用程序已移动或不存在：' + (item.appPath || item.name));
     }
-    await execFileAsync('open', [item.appPath]);
+    await launchTargetOS(item.appPath);
     sendJson(res, 200, { ok: true, id: item.id, launched: true, appName: item.name });
     return;
   }
@@ -4210,7 +4411,7 @@ async function handleOpen(req, res, urlObj) {
   if (!fs.existsSync(filePath)) {
     throw new HttpError(404, '文件不存在');
   }
-  await execFileAsync('open', [filePath]);
+  await launchTargetOS(filePath);
   sendJson(res, 200, { ok: true, id: item.id });
 }
 
@@ -4223,7 +4424,7 @@ async function handleReveal(req, res, urlObj) {
     if (!item.appPath || !fs.existsSync(item.appPath)) {
       throw new HttpError(404, '应用程序不存在');
     }
-    await execFileAsync('open', ['-R', item.appPath]);
+    await revealTargetOS(item.appPath);
     sendJson(res, 200, { ok: true, id: item.id });
     return;
   }
@@ -4231,7 +4432,7 @@ async function handleReveal(req, res, urlObj) {
   if (!fs.existsSync(filePath)) {
     throw new HttpError(404, '文件不存在');
   }
-  await execFileAsync('open', ['-R', filePath]);
+  await revealTargetOS(filePath);
   sendJson(res, 200, { ok: true, id: item.id });
 }
 
