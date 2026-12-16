@@ -454,15 +454,19 @@ body.sidebar-collapsed .footer-btn:hover {
 
 body.sidebar-collapsed .footer-btn.primary-subtle {
   height: 36px;
-  background: rgba(255, 255, 255, 0.055);
+  background-color: rgba(255, 255, 255, 0.055);
+  background-image: none;
   border-color: rgba(255, 255, 255, 0.085);
   box-shadow: none;
   color: #e6e9f2;
 }
 
 body.sidebar-collapsed .footer-btn.primary-subtle:hover {
-  background: rgba(255, 255, 255, 0.11);
+  background-color: rgba(255, 255, 255, 0.11);
+  background-image: none;
   border-color: rgba(255, 255, 255, 0.16);
+  box-shadow: none;
+  transform: none;
   color: #ffffff;
 }
 
@@ -2259,18 +2263,19 @@ html[data-theme="light"] .f3d-ext-wordmark {
   transform: scale(0.985);
 }
 
-/* 主 CTA：极简纯白高定主按钮，与顶栏「+ 导入文件」统一语言 */
+/* 主 CTA：极简纯白高定主按钮，与顶栏「+ 导入文件」统一语言（纯 background-color 过渡，永不闪黑影） */
 .footer-btn.primary-subtle {
   height: 38px;
   border-radius: 10px;
-  background: linear-gradient(180deg, #f2f4f8 0%, #dfe4ed 100%);
+  background-color: #e4e8f0;
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.55) 0%, rgba(255, 255, 255, 0) 100%);
   border: 1px solid rgba(255, 255, 255, 0.72);
   box-shadow: 0 1px 0 rgba(255, 255, 255, 0.9) inset, 0 4px 12px rgba(0, 0, 0, 0.32);
   color: #0e1015;
   font-size: 12.5px;
   font-weight: 580;
   letter-spacing: 0.005em;
-  transition: background 0.18s ease, border-color 0.18s ease, box-shadow 0.2s ease, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), color 0.15s ease;
+  transition: background-color 0.18s ease, border-color 0.18s ease, box-shadow 0.2s ease, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), color 0.15s ease;
 }
 
 .footer-btn.primary-subtle svg {
@@ -2278,7 +2283,7 @@ html[data-theme="light"] .f3d-ext-wordmark {
 }
 
 .footer-btn.primary-subtle:hover {
-  background: linear-gradient(180deg, #ffffff 0%, #f5f7fb 100%);
+  background-color: #ffffff;
   border-color: #ffffff;
   box-shadow:
     0 1px 0 #ffffff inset,
@@ -2705,7 +2710,7 @@ button {
   cursor: pointer;
   white-space: nowrap;
   outline: none;
-  transition: background 0.16s, border-color 0.16s, transform 0.12s, box-shadow 0.16s, color 0.16s, opacity 0.16s;
+  transition: background-color 0.16s ease, border-color 0.16s ease, transform 0.15s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s ease, color 0.15s ease, opacity 0.16s ease;
 }
 
 .btn:active:not(:disabled) {
@@ -2724,16 +2729,19 @@ button {
 }
 
 .btn-primary {
-  background: linear-gradient(180deg, #ffffff 0%, #e9ebf0 100%);
+  background-color: #e9ecf2;
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.58) 0%, rgba(255, 255, 255, 0) 100%);
   color: #111216;
   font-weight: 600;
-  border-color: rgba(255, 255, 255, 0.6);
+  border-color: rgba(255, 255, 255, 0.72);
   box-shadow: 0 1px 0 rgba(255, 255, 255, 0.9) inset, 0 4px 14px rgba(0, 0, 0, 0.34);
 }
 
 .btn-primary:hover:not(:disabled) {
-  background: #ffffff;
-  box-shadow: 0 1px 0 #ffffff inset, 0 6px 20px rgba(255, 255, 255, 0.16);
+  background-color: #ffffff;
+  border-color: #ffffff;
+  box-shadow: 0 1px 0 #ffffff inset, 0 0 18px rgba(255, 255, 255, 0.2), 0 6px 18px rgba(0, 0, 0, 0.38);
+  transform: translateY(-1px);
 }
 
 .btn-success {
@@ -2749,14 +2757,15 @@ button {
 }
 
 .btn-secondary {
-  background: linear-gradient(180deg, rgba(35, 36, 42, 0.95), rgba(24, 25, 30, 0.98));
+  background-color: #1b1c22;
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.055) 0%, rgba(255, 255, 255, 0) 100%);
   border-color: rgba(255, 255, 255, 0.11);
   color: var(--text-primary);
   box-shadow: 0 1px 0 rgba(255, 255, 255, 0.06) inset;
 }
 
 .btn-secondary:hover:not(:disabled) {
-  background: linear-gradient(180deg, rgba(44, 45, 53, 0.98), rgba(31, 32, 39, 0.98));
+  background-color: #262832;
   border-color: rgba(255, 255, 255, 0.2);
 }
 
@@ -8381,13 +8390,14 @@ html[data-theme="light"] .footer-btn:hover {
   color: #0f172a;
 }
 html[data-theme="light"] .footer-btn.primary-subtle {
-  background: linear-gradient(180deg, #222733 0%, #111318 100%);
+  background-color: #14171f;
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.1) 0%, rgba(255, 255, 255, 0) 100%);
   border-color: #111318;
   box-shadow: 0 1px 0 rgba(255, 255, 255, 0.14) inset, 0 4px 12px rgba(15, 23, 42, 0.16);
   color: #ffffff;
 }
 html[data-theme="light"] .footer-btn.primary-subtle:hover {
-  background: linear-gradient(180deg, #323a4b 0%, #1c222e 100%);
+  background-color: #252b38;
   border-color: #1c222e;
   box-shadow: 0 1px 0 rgba(255, 255, 255, 0.2) inset, 0 8px 20px rgba(15, 23, 42, 0.28);
   color: #ffffff;
@@ -8459,7 +8469,8 @@ html[data-theme="light"] .custom-select-option.active {
 }
 
 html[data-theme="light"] .btn-primary {
-  background: linear-gradient(180deg, #27272d 0%, #14151a 100%);
+  background-color: #181a21;
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.1) 0%, rgba(255, 255, 255, 0) 100%);
   color: #ffffff;
   border-color: #14151a;
   box-shadow:
@@ -8467,19 +8478,21 @@ html[data-theme="light"] .btn-primary {
     0 2px 8px rgba(15, 23, 42, 0.16);
 }
 html[data-theme="light"] .btn-primary:hover:not(:disabled) {
-  background: linear-gradient(180deg, #32333b 0%, #1c1d24 100%);
+  background-color: #2a2e3a;
   border-color: #1c1d24;
   box-shadow:
     0 1px 0 rgba(255, 255, 255, 0.18) inset,
-    0 4px 12px rgba(15, 23, 42, 0.24);
+    0 6px 16px rgba(15, 23, 42, 0.24);
+  transform: translateY(-1px);
 }
 html[data-theme="light"] .btn-secondary {
-  background: #ffffff;
+  background-color: #ffffff;
+  background-image: none;
   border-color: rgba(15, 23, 42, 0.12);
   color: #1f2937;
 }
 html[data-theme="light"] .btn-secondary:hover {
-  background: #f3f5f9;
+  background-color: #f3f5f9;
   border-color: rgba(15, 23, 42, 0.2);
 }
 html[data-theme="light"] .btn-ghost {
