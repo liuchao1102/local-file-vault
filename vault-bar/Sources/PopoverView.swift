@@ -39,6 +39,7 @@ enum StatusDisplayMode: String, CaseIterable {
 struct TactilePressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
+            .contentShape(Rectangle())
             .scaleEffect(configuration.isPressed ? 0.968 : 1.0)
             .opacity(configuration.isPressed ? 0.86 : 1.0)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
@@ -318,20 +319,17 @@ struct PopoverView: View {
                             .lineLimit(1)
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
+                    .padding(.vertical, 7)
                     .background(
-                        Group {
-                            if active {
+                        RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+                            .fill(active ? (isDark ? Color.white.opacity(0.15) : Color.white) : Color.white.opacity(0.001))
+                            .overlay(
                                 RoundedRectangle(cornerRadius: 7.5, style: .continuous)
-                                    .fill(isDark ? Color.white.opacity(0.15) : Color.white)
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 7.5, style: .continuous)
-                                            .stroke(isDark ? Color.white.opacity(0.16) : Color.black.opacity(0.06), lineWidth: 0.6)
-                                    )
-                                    .shadow(color: .black.opacity(isDark ? 0.25 : 0.07), radius: 3, y: 1)
-                            }
-                        }
+                                    .stroke(active ? (isDark ? Color.white.opacity(0.16) : Color.black.opacity(0.06)) : Color.clear, lineWidth: 0.6)
+                            )
+                            .shadow(color: active ? .black.opacity(isDark ? 0.25 : 0.07) : .clear, radius: 3, y: 1)
                     )
+                    .contentShape(RoundedRectangle(cornerRadius: 7.5, style: .continuous))
                     .foregroundColor(active ? .primary : .secondary)
                 }
                 .buttonStyle(TactilePressStyle())

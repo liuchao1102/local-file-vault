@@ -1,7 +1,7 @@
-# Vault · 3D 本地空间文件库 (Local File Vault)
+# Vault Bar · macOS 顶部菜单栏全能管家 & 3D 本地空间文件库
 
-> **零第三方 npm 依赖 · 零外部 CDN · 100% 本地隐私优先**
-> 一款集 **3D 磨砂玻璃文件夹、3D 环形轮播检视台、多级目录拖拽、实时双向同步、在线预览编辑（Markdown / 代码 / HTML / XLSX）与 macOS 原生客户端** 于一体的轻量级本地文件管理系统。
+> **一个软件，双重体验 · 零第三方 npm 依赖 · 零外部 CDN · 100% 本地隐私优先**
+> macOS 只需下载安装 **一个 `Vault Bar.app`**，即可同时拥有 **顶部菜单栏全能效率管家（系统监控 / 全部应用启动与编辑 / 剪贴板 / 离线 OCR / 屏幕取色 / 防休眠 / 端口速查 / 手机扫码快传）** 与 **完整 3D 磨砂玻璃本地文件库（3D 环形轮播、嵌套文件夹、双向实时同步、在线编辑）**；Windows 同步提供免安装独立便携包。
 
 ---
 
@@ -26,11 +26,14 @@
 
 ## 快速开始
 
-### 方式一：macOS 下载 `.dmg` 独立安装包（推荐，免装 Node.js）
+### 方式一：macOS 下载二合一 `Vault Bar` `.dmg` 安装包（推荐，免装 Node.js）
 
-1. 前往 [**Releases**](https://github.com/liuchao1102/local-file-vault/releases) 下载 `Vault-2.0.0-macOS-arm64.dmg`（适用于 Apple Silicon M1/M2/M3/M4 Mac，内置独立 Node 运行时）。
-2. 双击打开 `.dmg`，将 **「Vault 文件库.app」** 拖入 **Applications（应用程序）**。
-3. 双击图标即可直接打开使用（数据持久化保存在 `~/Library/Application Support/Vault 文件库/vault-store`）。
+1. 前往 [**Releases**](https://github.com/liuchao1102/local-file-vault/releases) 下载 **`Vault-Bar-2.0.0-macOS-arm64.dmg`**（适用于 Apple Silicon M1/M2/M3/M4 Mac，内置独立 Node 运行时与完整 3D Vault 文件库）。
+2. 双击打开 `.dmg`，将 **「Vault Bar.app」** 拖入 **Applications（应用程序）**。
+3. 双击启动后自动常驻 **macOS 顶部菜单栏**（不占 Dock、极低内存）：
+   - 点击顶部 `V` 图标展开 **6 大控制中心面板**（总览监控 & 离线 OCR & 取色 & 防休眠 / 本机全部应用单击启动与右键编辑 / 剪贴板历史 / Vault 快捷入口 / 进程清理 / 端口与二维码快传）；
+   - 点击右上角 **「打开 Vault」**（或直接把文件拖到顶部 `V` 图标上）即可随时呼出完整 3D Vault 文件库主窗口，关闭主窗口后自动释放渲染内存并保持菜单栏常驻；
+   - 数据持久化保存在 `~/Library/Application Support/Vault 文件库/vault-store`。
    > 若首次打开提示“无法验证开发者”（开源自签名软件），右键图标点击「打开」→「仍要打开」即可。
 
 ### 方式二：Windows 下载 `.zip` 便携版安装包（推荐，免装 Node.js）
@@ -51,7 +54,7 @@ node server.js
 
 ### 方式四：从源码自行打包桌面端
 
-- **macOS**：`bash macos-app/build-app.sh` → 生成 `Vault 文件库.app` 与 `dist/Vault-2.0.0-macOS-arm64.dmg`
+- **macOS（二合一 Vault Bar + 完整 3D Vault）**：`bash vault-bar/build.sh` → 生成 `Vault Bar.app`
 - **Windows**：`powershell -ExecutionPolicy Bypass -File windows-app\build-win.ps1` → 生成 `Vault 文件库.exe` 与 `dist/Vault-2.0.0-Windows-x64.zip`
 
 ---

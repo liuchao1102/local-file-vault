@@ -68,6 +68,12 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
         actions.disableKeepAwake()
         monitor.stop()
         clipboard.stop()
+        VaultWindowController.shared.shutdownOwnedServer()
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        VaultWindowController.shared.openVaultWindow()
+        return true
     }
 
     private func setupStatusItem() {

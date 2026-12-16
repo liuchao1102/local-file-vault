@@ -31,15 +31,6 @@ final class VaultBridge: ObservableObject {
 
     private let baseURL = "http://127.0.0.1:7788"
 
-    private var candidateVaultAppPaths: [String] {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        return [
-            "/Applications/Vault 文件库.app",
-            "\(home)/Applications/Vault 文件库.app",
-            "\(home)/.gemini/antigravity/scratch/local-file-vault/Vault 文件库.app"
-        ]
-    }
-
     private var candidateStoreDirs: [String] {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         return [
@@ -49,11 +40,13 @@ final class VaultBridge: ObservableObject {
     }
 
     private var candidateImportScripts: [String] {
+        var list: [String] = []
+        if let res = Bundle.main.resourcePath {
+            list.append("\(res)/server/vault-import.js")
+        }
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        return [
-            "\(home)/.gemini/antigravity/scratch/local-file-vault/vault-import.js",
-            "/Applications/Vault 文件库.app/Contents/Resources/server/vault-import.js"
-        ]
+        list.append("\(home)/.gemini/antigravity/scratch/local-file-vault/vault-import.js")
+        return list
     }
 
     func refresh() {
@@ -144,15 +137,8 @@ final class VaultBridge: ObservableObject {
     }
 
     func openVaultApp() {
-        for path in candidateVaultAppPaths {
-            if FileManager.default.fileExists(atPath: path) {
-                NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: path), configuration: NSWorkspace.OpenConfiguration())
-                return
-            }
-        }
-        if let url = URL(string: baseURL) {
-            NSWorkspace.shared.open(url)
-        }
+        // 直接在同一个 Vault Bar.app 内部呼出完整 3D Vault 文件库主窗口（无需安装第二个软件）
+        VaultWindowController.shared.openVaultWindow()
     }
 
     func openItem(_ item: VaultQuickItem) {
@@ -207,6 +193,10 @@ final class VaultBridge: ObservableObject {
         guard !validFiles.isEmpty else { return }
 
         DispatchQueue.global(qos: .userInitiated).async {
+            let bootSem = DispatchSemaphore(value: 0)
+            VaultWindowController.shared.ensureServerRunning { _ in bootSem.signal() }
+            _ = bootSem.wait(timeout: .now() + 8)
+
             var imported = 0
             var failed = 0
             for fileURL in validFiles {
@@ -260,12 +250,14 @@ final class VaultBridge: ObservableObject {
 
     private func importFileOffline(_ fileURL: URL) -> Bool {
         for script in candidateImportScripts where FileManager.default.fileExists(atPath: script) {
-            let nodeCandidates = [
-                "/Applications/Vault 文件库.app/Contents/Resources/runtime/node",
-                "\(FileManager.default.homeDirectoryForCurrentUser.path)/.gemini/antigravity/scratch/local-file-vault/Vault 文件库.app/Contents/Resources/runtime/node",
+            var nodeCandidates: [String] = []
+            if let res = Bundle.main.resourcePath {
+                nodeCandidates.append("\(res)/runtime/node")
+            }
+            nodeCandidates.append(contentsOf: [
                 "/opt/homebrew/bin/node",
                 "/usr/local/bin/node"
-            ]
+            ])
             if let node = nodeCandidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) {
                 let out = ShellRunner.run(node, args: [script, fileURL.path], timeout: 15)
                 if !out.isEmpty { return true }
