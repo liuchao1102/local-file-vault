@@ -75,6 +75,7 @@ swiftc -O -swift-version 5 \
   "$ROOT_DIR/Sources/MusicPlayerManager.swift" \
   "$ROOT_DIR/Sources/PermissionManager.swift" \
   "$ROOT_DIR/Sources/ScrollingCaptureManager.swift" \
+  "$ROOT_DIR/Sources/StickyNotesManager.swift" \
   "$ROOT_DIR/Sources/AppLauncherManager.swift" \
   "$ROOT_DIR/Sources/VaultWindowController.swift" \
   "$ROOT_DIR/Sources/VaultBridge.swift" \
