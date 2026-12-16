@@ -2263,20 +2263,39 @@ html[data-theme="light"] .f3d-ext-wordmark {
 .footer-btn.primary-subtle {
   height: 38px;
   border-radius: 10px;
-  background: linear-gradient(180deg, #ffffff 0%, #eceff4 100%);
-  border: 1px solid rgba(255, 255, 255, 0.9);
-  box-shadow: 0 1px 0 #ffffff inset, 0 4px 14px rgba(0, 0, 0, 0.34);
+  background: linear-gradient(180deg, #f2f4f8 0%, #dfe4ed 100%);
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.9) inset, 0 4px 12px rgba(0, 0, 0, 0.32);
   color: #0e1015;
   font-size: 12.5px;
   font-weight: 580;
   letter-spacing: 0.005em;
+  transition: background 0.18s ease, border-color 0.18s ease, box-shadow 0.2s ease, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), color 0.15s ease;
+}
+
+.footer-btn.primary-subtle svg {
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .footer-btn.primary-subtle:hover {
-  background: linear-gradient(180deg, #ffffff 0%, #f6f8fb 100%);
+  background: linear-gradient(180deg, #ffffff 0%, #f5f7fb 100%);
   border-color: #ffffff;
-  box-shadow: 0 1px 0 #ffffff inset, 0 6px 18px rgba(0, 0, 0, 0.42);
-  color: #090a0d;
+  box-shadow:
+    0 1px 0 #ffffff inset,
+    0 0 0 1px rgba(255, 255, 255, 0.35),
+    0 0 20px rgba(255, 255, 255, 0.22),
+    0 8px 20px rgba(0, 0, 0, 0.44);
+  color: #050608;
+  transform: translateY(-1.5px);
+}
+
+.footer-btn.primary-subtle:hover svg {
+  transform: translateY(-1.5px);
+}
+
+.footer-btn.primary-subtle:active {
+  transform: translateY(0) scale(0.98);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.7) inset, 0 2px 8px rgba(0, 0, 0, 0.35);
 }
 
 /* 危险弱按钮：无实框降权隔离，防止与「导出清单」等权误触 */
@@ -8362,15 +8381,17 @@ html[data-theme="light"] .footer-btn:hover {
   color: #0f172a;
 }
 html[data-theme="light"] .footer-btn.primary-subtle {
-  background: linear-gradient(180deg, #1f2430 0%, #111318 100%);
+  background: linear-gradient(180deg, #222733 0%, #111318 100%);
   border-color: #111318;
   box-shadow: 0 1px 0 rgba(255, 255, 255, 0.14) inset, 0 4px 12px rgba(15, 23, 42, 0.16);
   color: #ffffff;
 }
 html[data-theme="light"] .footer-btn.primary-subtle:hover {
-  background: linear-gradient(180deg, #2b3140 0%, #181c24 100%);
-  border-color: #181c24;
+  background: linear-gradient(180deg, #323a4b 0%, #1c222e 100%);
+  border-color: #1c222e;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.2) inset, 0 8px 20px rgba(15, 23, 42, 0.28);
   color: #ffffff;
+  transform: translateY(-1.5px);
 }
 html[data-theme="light"] .footer-btn.danger-subtle {
   color: #9e6b74;
