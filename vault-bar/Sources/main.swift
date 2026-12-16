@@ -65,6 +65,14 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
             }
             .store(in: &cancellables)
 
+        // 实时同步深浅色外观到 NSPopover 外壳（含顶角箭头），点击切换立即生效
+        actions.$isDarkAppearance
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] dark in
+                self?.popover.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            }
+            .store(in: &cancellables)
+
         // 首次安装启动时自动弹出原生权限引导界面，一次性开启全部所需权限
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) { [weak self] in
             PermissionManager.shared.showOnboardingWindowIfNeeded { [weak self] in
@@ -217,7 +225,7 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
         actions.refreshStates()
         vault.refresh()
 
-        popover.appearance = NSApp.effectiveAppearance
+        popover.appearance = NSAppearance(named: actions.isDarkAppearance ? .darkAqua : .aqua)
         NSApp.activate(ignoringOtherApps: true)
         popover.show(relativeTo: btn.bounds, of: btn, preferredEdge: .minY)
 

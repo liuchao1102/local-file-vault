@@ -139,7 +139,7 @@ struct PopoverView: View {
     var onStatusModeChanged: (StatusDisplayMode) -> Void
     var onQuit: () -> Void
 
-    private var isDark: Bool { colorScheme == .dark }
+    private var isDark: Bool { actions.isDarkAppearance }
 
     // 深色模式：真正通透的 Apple 曜石磨砂玻璃底（极低不透明度，让背后壁纸/窗口自然透出柔光，杜绝发灰）
     private var frostedBackdropOverlay: some View {
@@ -261,29 +261,29 @@ struct PopoverView: View {
             .padding(.horizontal, 16)
     }
 
-    // 统一锁定 NSVisualEffectView(state: .active, blendingMode: .behindWindow) + 曜石磨砂玻璃滤镜：
-    // 无论 Vault 主窗口是否打开、应用处于 .regular 还是 .accessory 状态，顶栏弹窗磨砂玻璃底色 100% 保持完全一致，且绝不发白
+    // 统一锁定 NSVisualEffectView(state: .active, blendingMode: .behindWindow) + 轻盈通透玻璃滤镜：
+    // 深色通透不发黑、浅色清透如冰，且打开/关闭 Vault 主窗时底色 100% 一致
     @ViewBuilder
     private var liquidPopoverBackdrop: some View {
         ZStack {
             VisualEffectBackdrop(isDark: isDark)
             if isDark {
-                Color(red: 0.042, green: 0.048, blue: 0.072).opacity(0.62)
+                Color(red: 0.08, green: 0.095, blue: 0.135).opacity(0.26)
                 LinearGradient(
-                    colors: [Color(red: 0.10, green: 0.12, blue: 0.18).opacity(0.26), Color.clear, Color.black.opacity(0.30)],
+                    colors: [Color.white.opacity(0.06), Color.clear, Color.black.opacity(0.16)],
                     startPoint: .top,
                     endPoint: .bottom
                 )
                 RadialGradient(
-                    colors: [Color(red: 0.34, green: 0.56, blue: 1.0).opacity(0.10), Color.clear],
+                    colors: [Color(red: 0.36, green: 0.58, blue: 1.0).opacity(0.09), Color.clear],
                     center: UnitPoint(x: 0.86, y: 0.05),
                     startRadius: 4,
                     endRadius: 230
                 )
             } else {
-                Color(red: 0.96, green: 0.97, blue: 0.99).opacity(0.55)
+                Color(red: 0.95, green: 0.965, blue: 0.99).opacity(0.42)
                 LinearGradient(
-                    colors: [Color.white.opacity(0.42), Color.white.opacity(0.10)],
+                    colors: [Color.white.opacity(0.48), Color.white.opacity(0.14)],
                     startPoint: .top,
                     endPoint: .bottom
                 )
@@ -464,6 +464,8 @@ struct PopoverView: View {
         }
         .frame(width: 448, height: 676)
         .clipped()
+        .preferredColorScheme(actions.isDarkAppearance ? .dark : .light)
+        .animation(.easeInOut(duration: 0.22), value: actions.isDarkAppearance)
         .animation(.easeOut(duration: 0.18), value: actions.toastMessage)
         .onChange(of: ui.selectedTab) { _, tab in
             ui.showTranslatorModal = false
@@ -3501,7 +3503,7 @@ struct PopoverView: View {
 }
 
 private extension View {
-    /// 曜石熏黑液态玻璃浮动卡片（透出外层 NSPopover 原生液态玻璃折射，彻底解决发白与 ScrollView 吞点击问题）
+    /// 通透磨砂玻璃浮动卡片（深色通透有层次不发黑，浅色晶莹如冰）
     @ViewBuilder
     func liquidGlassCard(cornerRadius: CGFloat = 17, isDark: Bool) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
@@ -3512,14 +3514,14 @@ private extension View {
                         isDark
                         ? LinearGradient(
                             colors: [
-                                Color(red: 0.10, green: 0.115, blue: 0.165).opacity(0.54),
-                                Color(red: 0.045, green: 0.052, blue: 0.082).opacity(0.48)
+                                Color(red: 0.16, green: 0.175, blue: 0.225).opacity(0.42),
+                                Color(red: 0.10, green: 0.115, blue: 0.155).opacity(0.36)
                             ],
                             startPoint: .top,
                             endPoint: .bottom
                         )
                         : LinearGradient(
-                            colors: [Color.white.opacity(0.76), Color.white.opacity(0.60)],
+                            colors: [Color.white.opacity(0.80), Color.white.opacity(0.64)],
                             startPoint: .top,
                             endPoint: .bottom
                         )
@@ -3539,8 +3541,8 @@ private extension View {
                 shape.stroke(
                     LinearGradient(
                         colors: isDark
-                        ? [Color.white.opacity(0.24), Color.white.opacity(0.04), Color.white.opacity(0.10)]
-                        : [Color.white.opacity(0.88), Color.black.opacity(0.06)],
+                        ? [Color.white.opacity(0.24), Color.white.opacity(0.05), Color.white.opacity(0.10)]
+                        : [Color.white.opacity(0.92), Color.black.opacity(0.07)],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     ),
@@ -3548,10 +3550,10 @@ private extension View {
                 )
                 .allowsHitTesting(false)
             )
-            .shadow(color: .black.opacity(isDark ? 0.30 : 0.06), radius: 10, y: 3)
+            .shadow(color: .black.opacity(isDark ? 0.24 : 0.06), radius: 9, y: 2.5)
     }
 
-    /// 轻透玻璃分组托盘（与内部悬浮磁贴形成清晰层次，绝不发白、绝不遮挡点击）
+    /// 轻透玻璃分组托盘（深色轻盈通透，与内部悬浮磁贴形成自然层次）
     @ViewBuilder
     func liquidGlassTray(cornerRadius: CGFloat = 17, isDark: Bool) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
@@ -3561,14 +3563,14 @@ private extension View {
                     isDark
                     ? LinearGradient(
                         colors: [
-                            Color(red: 0.075, green: 0.088, blue: 0.13).opacity(0.42),
-                            Color(red: 0.035, green: 0.042, blue: 0.068).opacity(0.38)
+                            Color(red: 0.13, green: 0.145, blue: 0.19).opacity(0.32),
+                            Color(red: 0.085, green: 0.095, blue: 0.13).opacity(0.28)
                         ],
                         startPoint: .top,
                         endPoint: .bottom
                     )
                     : LinearGradient(
-                        colors: [Color.white.opacity(0.66), Color.white.opacity(0.50)],
+                        colors: [Color.white.opacity(0.68), Color.white.opacity(0.52)],
                         startPoint: .top,
                         endPoint: .bottom
                     )
@@ -3579,8 +3581,8 @@ private extension View {
                 shape.stroke(
                     LinearGradient(
                         colors: isDark
-                        ? [Color.white.opacity(0.18), Color.white.opacity(0.03), Color.white.opacity(0.08)]
-                        : [Color.white.opacity(0.80), Color.black.opacity(0.05)],
+                        ? [Color.white.opacity(0.20), Color.white.opacity(0.04), Color.white.opacity(0.08)]
+                        : [Color.white.opacity(0.84), Color.black.opacity(0.06)],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     ),
@@ -3596,15 +3598,15 @@ private extension View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         self
             .background(
-                shape.fill(isDark ? Color.white.opacity(0.062) : Color.white.opacity(0.52))
+                shape.fill(isDark ? Color.white.opacity(0.075) : Color.white.opacity(0.60))
                     .allowsHitTesting(false)
             )
             .overlay(
                 shape.stroke(
                     LinearGradient(
                         colors: isDark
-                        ? [Color.white.opacity(0.15), Color.white.opacity(0.02)]
-                        : [Color.white.opacity(0.75), Color.black.opacity(0.05)],
+                        ? [Color.white.opacity(0.16), Color.white.opacity(0.03)]
+                        : [Color.white.opacity(0.80), Color.black.opacity(0.06)],
                         startPoint: .top,
                         endPoint: .bottom
                     ),
@@ -3614,7 +3616,7 @@ private extension View {
             )
     }
 
-    /// 悬浮交互式液态玻璃磁贴（与大卡片一致的深邃曜石玻璃质感，全区域 100% 灵敏可点，绝不发白）
+    /// 悬浮交互式液态玻璃磁贴（平衡深透磨砂质感，既不发黑也不发白，全区域 100% 灵敏可点）
     @ViewBuilder
     func liquidGlassInteractiveCard(cornerRadius: CGFloat = 12, tint: Color? = nil, isDark: Bool) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
@@ -3624,23 +3626,23 @@ private extension View {
                     if let tint = tint {
                         shape.fill(
                             isDark
-                            ? Color(red: 0.08, green: 0.09, blue: 0.13).opacity(0.70)
-                            : Color.white.opacity(0.72)
+                            ? Color(red: 0.14, green: 0.155, blue: 0.21).opacity(0.46)
+                            : Color.white.opacity(0.76)
                         )
-                        shape.fill(tint.opacity(isDark ? 0.44 : 0.28))
+                        shape.fill(tint.opacity(isDark ? 0.42 : 0.24))
                     } else {
                         shape.fill(
                             isDark
                             ? LinearGradient(
                                 colors: [
-                                    Color(red: 0.12, green: 0.135, blue: 0.19).opacity(0.68),
-                                    Color(red: 0.065, green: 0.075, blue: 0.112).opacity(0.62)
+                                    Color(red: 0.18, green: 0.20, blue: 0.26).opacity(0.44),
+                                    Color(red: 0.12, green: 0.135, blue: 0.18).opacity(0.38)
                                 ],
                                 startPoint: .top,
                                 endPoint: .bottom
                             )
                             : LinearGradient(
-                                colors: [Color.white.opacity(0.82), Color.white.opacity(0.64)],
+                                colors: [Color.white.opacity(0.86), Color.white.opacity(0.68)],
                                 startPoint: .top,
                                 endPoint: .bottom
                             )
@@ -3648,7 +3650,7 @@ private extension View {
                     }
                     shape.fill(
                         LinearGradient(
-                            colors: [Color.white.opacity(isDark ? 0.055 : 0.28), Color.clear],
+                            colors: [Color.white.opacity(isDark ? 0.065 : 0.30), Color.clear],
                             startPoint: .top,
                             endPoint: .center
                         )
@@ -3660,8 +3662,8 @@ private extension View {
                 shape.stroke(
                     LinearGradient(
                         colors: tint != nil
-                        ? [Color.white.opacity(isDark ? 0.30 : 0.78), Color.white.opacity(0.05)]
-                        : [Color.white.opacity(isDark ? 0.22 : 0.78), Color.white.opacity(0.03), Color.white.opacity(isDark ? 0.08 : 0.25)],
+                        ? [Color.white.opacity(isDark ? 0.30 : 0.80), Color.white.opacity(0.05)]
+                        : [Color.white.opacity(isDark ? 0.22 : 0.85), Color.white.opacity(0.04), Color.white.opacity(isDark ? 0.09 : 0.30)],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     ),
@@ -3669,11 +3671,11 @@ private extension View {
                 )
                 .allowsHitTesting(false)
             )
-            .shadow(color: .black.opacity(isDark ? 0.26 : 0.045), radius: 6, y: 2)
+            .shadow(color: .black.opacity(isDark ? 0.20 : 0.05), radius: 5, y: 1.5)
             .contentShape(shape)
     }
 
-    /// 晶透玻璃胶囊按钮（全区域 100% 灵敏可点，深色模式沉稳曜石感不发白）
+    /// 晶透玻璃胶囊按钮（平衡通透磨砂质感，深浅双模式自适应）
     @ViewBuilder
     func liquidGlassCapsule(tint: Color? = nil, clear: Bool = false, interactive: Bool = true, isDark: Bool) -> some View {
         self
@@ -3682,17 +3684,17 @@ private extension View {
                     Capsule().fill(tint)
                         .allowsHitTesting(false)
                 } else if clear {
-                    Capsule().fill(isDark ? Color.black.opacity(0.32) : Color.black.opacity(0.055))
+                    Capsule().fill(isDark ? Color.black.opacity(0.24) : Color.black.opacity(0.06))
                         .allowsHitTesting(false)
                 } else {
                     Capsule().fill(
                         isDark
                         ? LinearGradient(
-                            colors: [Color(red: 0.14, green: 0.155, blue: 0.215).opacity(0.75), Color(red: 0.08, green: 0.09, blue: 0.13).opacity(0.70)],
+                            colors: [Color(red: 0.20, green: 0.22, blue: 0.28).opacity(0.56), Color(red: 0.13, green: 0.145, blue: 0.195).opacity(0.50)],
                             startPoint: .top,
                             endPoint: .bottom
                         )
-                        : LinearGradient(colors: [Color.white.opacity(0.84), Color.white.opacity(0.66)], startPoint: .top, endPoint: .bottom)
+                        : LinearGradient(colors: [Color.white.opacity(0.88), Color.white.opacity(0.72)], startPoint: .top, endPoint: .bottom)
                     )
                     .allowsHitTesting(false)
                 }
@@ -3702,8 +3704,8 @@ private extension View {
                     .stroke(
                         LinearGradient(
                             colors: isDark
-                            ? [Color.white.opacity(tint != nil ? 0.30 : 0.20), Color.white.opacity(0.04)]
-                            : [Color.white.opacity(0.85), Color.black.opacity(0.07)],
+                            ? [Color.white.opacity(tint != nil ? 0.30 : 0.22), Color.white.opacity(0.04)]
+                            : [Color.white.opacity(0.90), Color.black.opacity(0.08)],
                             startPoint: .top,
                             endPoint: .bottom
                         ),
