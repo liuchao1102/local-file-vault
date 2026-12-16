@@ -39,6 +39,7 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
     private let clipboard = ClipboardManager()
     private let actions = SystemActions()
     private let vault = VaultBridge()
+    private let appLauncher = AppLauncherManager()
     private let uiState = PopoverUIState()
 
     private var statusMode: StatusDisplayMode = StatusDisplayMode(rawValue: UserDefaults.standard.string(forKey: "VaultBarStatusMode") ?? "cpumem") ?? .cpuMem
@@ -140,7 +141,7 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
     }
 
     private func setupPopover() {
-        let size = NSSize(width: 404, height: 584)
+        let size = NSSize(width: 444, height: 604)
         popover = NSPopover()
         popover.contentSize = size
         popover.behavior = .transient
@@ -152,6 +153,7 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
             clipboard: clipboard,
             actions: actions,
             vault: vault,
+            appLauncher: appLauncher,
             ui: uiState,
             onClosePopover: { [weak self] in
                 self?.closePopover()

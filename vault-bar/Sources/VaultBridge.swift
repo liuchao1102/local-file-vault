@@ -91,7 +91,9 @@ final class VaultBridge: ObservableObject {
             let starred = (f["starred"] as? Bool) ?? false
             let appPath = f["appPath"] as? String
             let localPath = f["localPath"] as? String
-            let isApp = (f["isApp"] as? Bool) ?? (cat == "应用程序")
+            let extStr = (f["ext"] as? String)?.lowercased() ?? ""
+            let kindStr = (f["kind"] as? String)?.lowercased() ?? ""
+            let isApp = (f["isApp"] as? Bool) ?? (kindStr == "app" || cat == "应用程序" || extStr == "app")
             let updated = (f["updatedAt"] as? Double) ?? (f["createdAt"] as? Double) ?? 0
             items.append(VaultQuickItem(id: id, name: name, category: cat, size: sz, starred: starred, isApp: isApp, appPath: appPath, localPath: localPath, updatedAt: updated))
         }

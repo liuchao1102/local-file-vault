@@ -2,6 +2,7 @@ import Foundation
 import AppKit
 import Vision
 import IOKit.pwr_mgt
+import CoreImage
 import Darwin
 
 enum ShellRunner {
@@ -15,13 +16,18 @@ enum ShellRunner {
         proc.standardError = Pipe()
         do {
             try proc.run()
-            let deadline = Date().addingTimeInterval(timeout)
-            while proc.isRunning && Date() < deadline {
-                Thread.sleep(forTimeInterval: 0.02)
+            var outputData = Data()
+            let readGroup = DispatchGroup()
+            readGroup.enter()
+            DispatchQueue.global(qos: .utility).async {
+                outputData = pipe.fileHandleForReading.readDataToEndOfFile()
+                readGroup.leave()
             }
-            if proc.isRunning { proc.terminate() }
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            return String(data: data, encoding: .utf8) ?? ""
+            if readGroup.wait(timeout: .now() + timeout) == .timedOut {
+                if proc.isRunning { proc.terminate() }
+            }
+            if proc.isRunning { proc.waitUntilExit() }
+            return String(data: outputData, encoding: .utf8) ?? ""
         } catch {
             return ""
         }
@@ -386,7 +392,27 @@ final class SystemActions: ObservableObject {
         }
     }
 
-    // MARK: - 迷你开发工具
+    // MARK: - 迷你开发工具（二维码生成 / 强密码 / JSON 美化）
+    func makeQRCodeImage(from text: String) -> NSImage? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let data = trimmed.data(using: .utf8),
+              let filter = CIFilter(name: "CIQRCodeGenerator") else { return nil }
+        filter.setValue(data, forKey: "inputMessage")
+        filter.setValue("M", forKey: "inputCorrectionLevel")
+        guard let output = filter.outputImage else { return nil }
+        let scaled = output.transformed(by: CGAffineTransform(scaleX: 8, y: 8))
+        let ciCtx = CIContext(options: nil)
+        guard let cgImg = ciCtx.createCGImage(scaled, from: scaled.extent) else { return nil }
+        return NSImage(cgImage: cgImg, size: NSSize(width: scaled.extent.width, height: scaled.extent.height))
+    }
+
+    func copyImageToPasteboard(_ img: NSImage) {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.writeObjects([img])
+        showToast("已复制二维码图片，可直接 ⌘V 发送")
+    }
+
     func generateStrongPassword(length: Int = 18) -> String {
         let chars = Array("ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*-_")
         return String((0..<length).map { _ in chars.randomElement()! })

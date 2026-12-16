@@ -51,11 +51,13 @@ swiftc -O -swift-version 5 \
   "$ROOT_DIR/Sources/ClipboardManager.swift" \
   "$ROOT_DIR/Sources/SystemActions.swift" \
   "$ROOT_DIR/Sources/VaultBridge.swift" \
+  "$ROOT_DIR/Sources/AppLauncherManager.swift" \
   "$ROOT_DIR/Sources/PopoverView.swift" \
   "$ROOT_DIR/Sources/main.swift" \
   -framework Cocoa \
   -framework SwiftUI \
   -framework Vision \
+  -framework CoreImage \
   -framework IOKit \
   -framework Combine \
   -o "$APP_DIR/Contents/MacOS/VaultBar"
