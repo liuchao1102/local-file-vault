@@ -2236,6 +2236,8 @@
         ag = Math.round(avg + (ag - avg) * 0.78);
         ab = Math.round(avg + (ab - avg) * 0.78);
         var ambient = 'rgba(' + ar + ', ' + ag + ', ' + ab + ', 0.21)';
+        var cacheKeys = Object.keys(ringColorCache);
+        if (cacheKeys.length >= 60) delete ringColorCache[cacheKeys[0]];
         ringColorCache[item.id] = ambient;
         els.ringStageWrap.style.setProperty('--stage-ambient', ambient);
         return;
@@ -5928,6 +5930,23 @@
     });
   }
 
+  function releasePreviewMediaMemory() {
+    if (!els.previewBody) return;
+    els.previewBody.querySelectorAll('video, audio').forEach(function (media) {
+      try {
+        media.pause();
+        media.removeAttribute('src');
+        media.load();
+      } catch (_) {}
+    });
+    els.previewBody.querySelectorAll('iframe').forEach(function (frame) {
+      try { frame.src = 'about:blank'; } catch (_) {}
+    });
+    els.previewBody.querySelectorAll('img').forEach(function (img) {
+      try { img.removeAttribute('src'); } catch (_) {}
+    });
+  }
+
   function closePreview() {
     guardUnsaved(function () {
       state.previewId = null;
@@ -5935,6 +5954,7 @@
       state.editorDirty = false;
       state.viewingVersion = null;
       state.versionsOpen = false;
+      releasePreviewMediaMemory();
       els.previewBody.innerHTML = '';
       els.editorContainer.classList.add('hidden');
       els.versionsPanel.classList.add('hidden');
@@ -6677,8 +6697,46 @@
       }).catch(function () {});
     }
 
+    var idleHibernateTimer = null;
+    function releaseIdleGpuMemory() {
+      if (ambientSampleCanvas) {
+        ambientSampleCanvas.width = 0;
+        ambientSampleCanvas.height = 0;
+        ambientSampleCanvas = null;
+        ambientSampleCtx = null;
+      }
+      if (els.ringTrack) {
+        els.ringTrack.querySelectorAll('img').forEach(function (img) {
+          try { img.removeAttribute('src'); } catch (_) {}
+        });
+      }
+      clearRingNodes();
+    }
+
     document.addEventListener('visibilitychange', function () {
-      if (document.visibilityState === 'visible') pollSyncStatusOnly();
+      if (document.visibilityState === 'hidden') {
+        document.body.classList.add('app-hidden');
+        stopRingAutoOrbit();
+        stopRingLoop();
+        if (ambientSampleCanvas) {
+          ambientSampleCanvas.width = 0;
+          ambientSampleCanvas.height = 0;
+          ambientSampleCanvas = null;
+          ambientSampleCtx = null;
+        }
+        if (idleHibernateTimer) clearTimeout(idleHibernateTimer);
+        idleHibernateTimer = setTimeout(function () {
+          if (document.visibilityState === 'hidden') releaseIdleGpuMemory();
+        }, 20000);
+      } else {
+        document.body.classList.remove('app-hidden');
+        if (idleHibernateTimer) { clearTimeout(idleHibernateTimer); idleHibernateTimer = null; }
+        if (isRingViewActive() && state.filtered.length > 0 && Object.keys(ringCardNodes).length === 0) {
+          measureRingMetrics();
+          layoutRingFrame();
+        }
+        pollSyncStatusOnly();
+      }
     });
     window.addEventListener('focus', pollSyncStatusOnly);
     setInterval(pollSyncStatusOnly, 4000);
@@ -8721,6 +8779,12 @@
       overlay.classList.add('hidden');
       overlay.classList.remove('is-exiting');
       if (appShell) appShell.classList.remove('splash-entering');
+      // 立即释放全屏 Retina Canvas 后备缓冲（省下约 15–20MB GPU/RAM）
+      var splashCanvas = document.getElementById('vsp-cinema-canvas');
+      if (splashCanvas) {
+        splashCanvas.width = 0;
+        splashCanvas.height = 0;
+      }
     }, 720);
   }
 

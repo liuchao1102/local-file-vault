@@ -353,6 +353,67 @@ let indexDirty = false;
 let foldersDirty = false;
 let twoWaySyncEnabled = true;
 let syncRevision = 1;
+function copyFileSmart(src, dest) {
+  try {
+    fs.copyFileSync(src, dest, fs.constants.COPYFILE_FICLONE);
+  } catch (_) {
+    fs.copyFileSync(src, dest);
+  }
+}
+
+let cachedThumbCount = 0;
+let cachedThumbCountAt = 0;
+function getCachedThumbCount(forceRefresh) {
+  const now = Date.now();
+  if (!forceRefresh && now - cachedThumbCountAt < 30000) return cachedThumbCount;
+  try {
+    cachedThumbCount = fs.existsSync(THUMBS_DIR) ? fs.readdirSync(THUMBS_DIR).length : 0;
+  } catch (_) {
+    cachedThumbCount = 0;
+  }
+  cachedThumbCountAt = now;
+  return cachedThumbCount;
+}
+
+function pruneThumbCacheBudget() {
+  try {
+    if (!fs.existsSync(THUMBS_DIR)) return;
+    const MAX_CACHE_BYTES = 64 * 1024 * 1024;
+    const MAX_AGE_MS = 14 * 24 * 3600 * 1000;
+    const now = Date.now();
+    const entries = [];
+    let totalBytes = 0;
+    for (const name of fs.readdirSync(THUMBS_DIR)) {
+      const full = resolveInside(THUMBS_DIR, name);
+      try {
+        const st = fs.statSync(full);
+        if (st.isFile()) {
+          entries.push({ full, size: st.size, mtimeMs: st.mtimeMs });
+          totalBytes += st.size;
+        } else if (st.isDirectory() && name === 'qlpreview') {
+          for (const sub of fs.readdirSync(full)) {
+            const subPath = resolveInside(full, sub);
+            const sst = fs.statSync(subPath);
+            if (now - sst.mtimeMs > MAX_AGE_MS) {
+              fs.rmSync(subPath, { recursive: true, force: true });
+            }
+          }
+        }
+      } catch (_) {}
+    }
+    entries.sort((a, b) => a.mtimeMs - b.mtimeMs);
+    for (const ent of entries) {
+      if (now - ent.mtimeMs > MAX_AGE_MS || totalBytes > MAX_CACHE_BYTES) {
+        try {
+          fs.rmSync(ent.full, { force: true });
+          totalBytes -= ent.size;
+        } catch (_) {}
+      }
+    }
+    cachedThumbCountAt = 0;
+  } catch (_) {}
+}
+
 let syncEventSeq = 0;
 const recentSyncEvents = []; // 最新 30 条电脑端 -> Vault 实时同步事件
 const selfSyncWriteAt = new Map(); // id -> timestamp，避免写入电脑原文件后触发自身回环
@@ -623,6 +684,11 @@ function runDesktopToVaultSyncPass() {
   let changedAny = false;
   const now = Date.now();
 
+  if (selfSyncWriteAt.size > 32) {
+    for (const [k, ts] of selfSyncWriteAt.entries()) {
+      if (now - ts > 60000) selfSyncWriteAt.delete(k);
+    }
+  }
   for (const item of libraryItems) {
     if (item.trashed) continue;
     const lastSelf = selfSyncWriteAt.get(item.id) || 0;
@@ -648,13 +714,13 @@ function runDesktopToVaultSyncPass() {
         const vaultPath = getItemFilePath(item);
         ensureInitialSnapshot(item, vaultPath);
         fs.mkdirSync(path.dirname(vaultPath), { recursive: true });
-        fs.copyFileSync(target.fullPath, vaultPath);
+        copyFileSmart(target.fullPath, vaultPath);
 
         const nextV = (Number(item.versions) || 1) + 1;
         const ext = (item.ext || getExt(item.name)).toLowerCase();
         if ((isEditableExt(ext) && lstat.size <= MAX_EDIT_BYTES) || (isXlsxEditable(ext) && lstat.size <= MAX_XLSX_EDIT_BYTES)) {
           fs.mkdirSync(getVersionsDir(item.id), { recursive: true });
-          fs.copyFileSync(vaultPath, getVersionPath(item.id, nextV));
+          copyFileSmart(vaultPath, getVersionPath(item.id, nextV));
         }
 
         item.size = lstat.size;
@@ -1909,7 +1975,7 @@ function ensureInitialSnapshot(item, filePath) {
   const latest = item.history[item.history.length - 1];
   const latestPath = getVersionPath(item.id, latest.v);
   if (!fs.existsSync(latestPath) && fs.existsSync(filePath)) {
-    fs.copyFileSync(filePath, latestPath);
+    copyFileSmart(filePath, latestPath);
   }
 }
 
@@ -2727,7 +2793,8 @@ async function generateAppIconThumb(item) {
         await execFileAsync('/usr/bin/qlmanage', ['-t', '-s', '256', '-o', tmpDir, appPath]);
         const gen = fs.readdirSync(tmpDir).find((f) => f.toLowerCase().endsWith('.png'));
         if (gen) {
-          fs.copyFileSync(path.join(tmpDir, gen), pngPath);
+          copyFileSmart(path.join(tmpDir, gen), pngPath);
+          cachedThumbCountAt = 0;
           return { path: pngPath, mime: 'image/png' };
         }
       } catch (_) {
@@ -3164,10 +3231,7 @@ function handleStatus(req, res) {
       activeSize += it.size || 0;
     }
   }
-  let thumbCount = 0;
-  try {
-    thumbCount = fs.existsSync(THUMBS_DIR) ? fs.readdirSync(THUMBS_DIR).length : 0;
-  } catch (_) {}
+  const thumbCount = getCachedThumbCount(false);
 
   let linkedDesktopCount = 0;
   for (const it of libraryItems) {
@@ -3417,7 +3481,7 @@ function handleImport(req, res) {
           if (isEditableExt(ext) && bytes <= MAX_EDIT_BYTES) {
             const vDir = getVersionsDir(id);
             fs.mkdirSync(vDir, { recursive: true });
-            fs.copyFileSync(finalPath, getVersionPath(id, 1));
+            copyFileSmart(finalPath, getVersionPath(id, 1));
           }
 
           libraryItems.unshift(item);
@@ -3532,8 +3596,8 @@ async function handleImportDesktop(req, res) {
       fs.mkdirSync(itemDir, { recursive: true });
       const destPath = resolveInside(itemDir, fileName);
 
-      // 只读取并复制副本，绝不修改或移动桌面原文件
-      fs.copyFileSync(srcPath, destPath);
+      // 只读取并复制副本（macOS APFS 自动走零拷贝写时复制，绝不修改或移动桌面原文件）
+      copyFileSmart(srcPath, destPath);
       const digest = hashFileSync(destPath);
       const ext = getExt(fileName);
       const now = Date.now();
@@ -3571,7 +3635,7 @@ async function handleImportDesktop(req, res) {
       if (isEditableExt(ext) && lstat.size <= MAX_EDIT_BYTES) {
         const vDir = getVersionsDir(id);
         fs.mkdirSync(vDir, { recursive: true });
-        fs.copyFileSync(destPath, getVersionPath(id, 1));
+        copyFileSmart(destPath, getVersionPath(id, 1));
       }
 
       libraryItems.unshift(item);
@@ -3851,7 +3915,7 @@ async function handleSaveXlsx(req, res, urlObj) {
     fs.mkdirSync(workDir, { recursive: true });
     if (IS_WIN) {
       const zipCopy = `${workDir}_src.zip`;
-      fs.copyFileSync(filePath, zipCopy);
+      copyFileSmart(filePath, zipCopy);
       await execFileAsync('powershell.exe', [
         '-NoProfile', '-NonInteractive', '-Command',
         'Expand-Archive -LiteralPath $env:VAULT_ZIP_IN -DestinationPath $env:VAULT_ZIP_OUT -Force'
@@ -4330,7 +4394,7 @@ async function handleSyncToDesktop(req, res) {
         }
       }
 
-      fs.copyFileSync(srcPath, destPath);
+      copyFileSmart(srcPath, destPath);
       const relOut = path.relative(DESKTOP_DIR, destPath).replace(/\\/g, '/');
       const dStat = fs.statSync(destPath);
       item.syncedAt = Date.now();
@@ -4439,6 +4503,7 @@ async function handleReveal(req, res, urlObj) {
 // 21. POST /api/clean-thumbs
 function handleCleanThumbs(req, res) {
   let removedCount = 0;
+  cachedThumbCountAt = 0;
   if (fs.existsSync(THUMBS_DIR)) {
     for (const ent of fs.readdirSync(THUMBS_DIR)) {
       const target = resolveInside(THUMBS_DIR, ent);
@@ -4998,8 +5063,10 @@ async function requestHandler(req, res) {
 
 // ==================== 启动服务 ====================
 loadIndex();
-const desktopSyncTimer = setInterval(runDesktopToVaultSyncPass, 2000);
+const desktopSyncTimer = setInterval(runDesktopToVaultSyncPass, 3500);
 if (desktopSyncTimer.unref) desktopSyncTimer.unref();
+const cachePruneTimer = setTimeout(pruneThumbCacheBudget, 5000);
+if (cachePruneTimer.unref) cachePruneTimer.unref();
 
 const server = http.createServer((req, res) => {
   requestHandler(req, res);

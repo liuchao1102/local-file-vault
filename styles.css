@@ -5411,6 +5411,8 @@ button {
   --card-glow: rgba(59, 130, 246, 0.24);
   position: relative;
   border-radius: 18px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 296px;
   background: linear-gradient(175deg, rgba(29, 29, 34, 0.94) 0%, rgba(20, 20, 24, 0.98) 100%);
   border: 1px solid rgba(255, 255, 255, 0.085);
   padding: 0;
@@ -5791,9 +5793,18 @@ button {
   padding-top: 8px;
   padding-bottom: 8px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 58px;
   cursor: pointer;
   transition: background 0.13s;
   user-select: none;
+}
+
+/* 窗口隐藏或最小化时彻底暂停所有 CSS 动画，后台 GPU/CPU 占用降至 0% */
+body.app-hidden *,
+body.app-hidden *::before,
+body.app-hidden *::after {
+  animation-play-state: paused !important;
 }
 
 .file-row:last-child {

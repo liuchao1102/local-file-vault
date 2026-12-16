@@ -41,11 +41,21 @@ final class VaultAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
   private let launchURLString = "http://127.0.0.1:7788/?app=1"
 
   func applicationDidFinishLaunching(_ notification: Notification) {
+    // 本地 127.0.0.1 直连无需大内存 HTTP 缓存，限制 URLCache 仅 2MB 显著降低常驻内存
+    URLCache.shared = URLCache(memoryCapacity: 2 * 1024 * 1024, diskCapacity: 0, diskPath: nil)
     NSApp.setActivationPolicy(.regular)
     setupMainMenu()
     setupWindow()
     NSApp.activate(ignoringOtherApps: true)
     bootServerAndLoad()
+  }
+
+  func applicationDidHide(_ notification: Notification) {
+    URLCache.shared.removeAllCachedResponses()
+  }
+
+  func windowDidMiniaturize(_ notification: Notification) {
+    URLCache.shared.removeAllCachedResponses()
   }
 
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -223,7 +233,8 @@ final class VaultAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     let config = WKWebViewConfiguration()
     config.userContentController = userContent
-    config.preferences.setValue(true, forKey: "developerExtrasEnabled")
+    let debugEnabled = ProcessInfo.processInfo.environment["VAULT_DEBUG"] == "1"
+    config.preferences.setValue(debugEnabled, forKey: "developerExtrasEnabled")
     config.websiteDataStore = .default()
 
     guard let contentView = window.contentView else { return }
@@ -394,7 +405,8 @@ final class VaultAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     let scriptPath = resolved.path
     let proc = Process()
     proc.executableURL = URL(fileURLWithPath: nodePath)
-    proc.arguments = [scriptPath]
+    // V8 极低内存模式：限制老生代上限并优先压缩堆体积（大文件上传已全程流式落盘，不受影响）
+    proc.arguments = ["--max-old-space-size=64", "--optimize-for-size", "--no-compilation-cache", scriptPath]
     proc.currentDirectoryURL = URL(fileURLWithPath: scriptPath).deletingLastPathComponent()
 
     var env = ProcessInfo.processInfo.environment
