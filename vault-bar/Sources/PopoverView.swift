@@ -13,11 +13,11 @@ enum BarTab: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .overview:  return "square.grid.2x2.fill"
-        case .apps:      return "app.badge.checkmark.fill"
+        case .apps:      return "square.stack.3d.up.fill"
         case .clipboard: return "doc.on.clipboard.fill"
-        case .vault:     return "folder.fill"
-        case .processes: return "cpu.fill"
-        case .tools:     return "wrench.and.screwdriver.fill"
+        case .vault:     return "archivebox.fill"
+        case .processes: return "waveform.path.ecg"
+        case .tools:     return "slider.horizontal.3"
         }
     }
 }
@@ -47,14 +47,21 @@ struct TactilePressStyle: ButtonStyle {
 }
 
 struct VisualEffectBackdrop: NSViewRepresentable {
+    var isDark: Bool
+
     func makeNSView(context: Context) -> NSVisualEffectView {
         let v = NSVisualEffectView()
-        v.material = .hudWindow
         v.blendingMode = .behindWindow
         v.state = .active
+        v.material = isDark ? .hudWindow : .popover
         return v
     }
-    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
+        nsView.material = isDark ? .hudWindow : .popover
+        nsView.blendingMode = .behindWindow
+        nsView.state = .active
+    }
 }
 
 struct VaultVMarkShape: Shape {
@@ -114,36 +121,73 @@ struct PopoverView: View {
 
     private var isDark: Bool { colorScheme == .dark }
 
-    private var surfaceFill: Color {
-        isDark ? Color(red: 0.085, green: 0.092, blue: 0.118).opacity(0.68) : Color(red: 0.96, green: 0.965, blue: 0.98).opacity(0.76)
+    // 深色模式：真正通透的 Apple 曜石磨砂玻璃底（极低不透明度，让背后壁纸/窗口自然透出柔光，杜绝发灰）
+    private var frostedBackdropOverlay: some View {
+        ZStack {
+            if isDark {
+                // 极薄曜石底膜（0.18 透明度），让原生 NSVisualEffectView 实时背景磨砂通透显现，绝不发灰
+                Color(red: 0.025, green: 0.032, blue: 0.055).opacity(0.18)
+                // 顶部冷白玻璃折射柔光 + 底部深邃曜石压暗
+                LinearGradient(
+                    colors: [Color.white.opacity(0.095), Color.white.opacity(0.01), Color.black.opacity(0.24)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                // 右上与左下极柔和冰蓝/星紫光学漫反射，营造苹果级磨砂玻璃层次感
+                RadialGradient(
+                    colors: [Color(red: 0.42, green: 0.64, blue: 1.0).opacity(0.11), Color.clear],
+                    center: UnitPoint(x: 0.88, y: 0.05),
+                    startRadius: 8,
+                    endRadius: 230
+                )
+                RadialGradient(
+                    colors: [Color(red: 0.54, green: 0.44, blue: 1.0).opacity(0.08), Color.clear],
+                    center: UnitPoint(x: 0.12, y: 0.95),
+                    startRadius: 8,
+                    endRadius: 210
+                )
+            } else {
+                Color(red: 0.96, green: 0.97, blue: 0.99).opacity(0.52)
+                LinearGradient(
+                    colors: [Color.white.opacity(0.45), Color.white.opacity(0.12)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            }
+        }
     }
 
+    // 卡片层：熏黑磨砂水晶玻璃（通透感 + 顶部高光倒影，彻底去除平淡灰块）
     private var cardBg: LinearGradient {
         if isDark {
             return LinearGradient(
-                colors: [Color.white.opacity(0.085), Color.white.opacity(0.038)],
+                colors: [
+                    Color.white.opacity(0.105),
+                    Color(red: 0.04, green: 0.048, blue: 0.075).opacity(0.32)
+                ],
                 startPoint: .top,
                 endPoint: .bottom
             )
         } else {
             return LinearGradient(
-                colors: [Color.white.opacity(0.94), Color.white.opacity(0.80)],
+                colors: [Color.white.opacity(0.84), Color.white.opacity(0.68)],
                 startPoint: .top,
                 endPoint: .bottom
             )
         }
     }
 
+    // 顶部锐利镜面高光玻璃描边（Liquid Glass 核心质感）
     private var cardSpecularRim: LinearGradient {
         if isDark {
             return LinearGradient(
-                colors: [Color.white.opacity(0.22), Color.white.opacity(0.06), Color.white.opacity(0.03)],
+                colors: [Color.white.opacity(0.34), Color.white.opacity(0.10), Color.white.opacity(0.035)],
                 startPoint: .top,
                 endPoint: .bottom
             )
         } else {
             return LinearGradient(
-                colors: [Color.white.opacity(0.95), Color.black.opacity(0.06)],
+                colors: [Color.white.opacity(0.95), Color.black.opacity(0.07)],
                 startPoint: .top,
                 endPoint: .bottom
             )
@@ -153,35 +197,36 @@ struct PopoverView: View {
     private var tileSpecularRim: LinearGradient {
         if isDark {
             return LinearGradient(
-                colors: [Color.white.opacity(0.13), Color.white.opacity(0.02)],
+                colors: [Color.white.opacity(0.18), Color.white.opacity(0.03)],
                 startPoint: .top,
                 endPoint: .bottom
             )
         } else {
             return LinearGradient(
-                colors: [Color.white.opacity(0.8), Color.black.opacity(0.045)],
+                colors: [Color.white.opacity(0.85), Color.black.opacity(0.05)],
                 startPoint: .top,
                 endPoint: .bottom
             )
         }
     }
 
+    // 内部磁贴：清透晶面玻璃槽
     private var subCardBg: Color {
-        isDark ? Color.white.opacity(0.055) : Color.black.opacity(0.036)
+        isDark ? Color.white.opacity(0.068) : Color.black.opacity(0.036)
     }
 
     private var cardStroke: Color {
-        isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.07)
+        isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.075)
     }
 
     private var hairline: Color {
-        isDark ? Color.white.opacity(0.075) : Color.black.opacity(0.065)
+        isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.065)
     }
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            VisualEffectBackdrop()
-            surfaceFill
+            VisualEffectBackdrop(isDark: isDark)
+            frostedBackdropOverlay
 
             VStack(spacing: 0) {
                 headerBar
@@ -252,22 +297,47 @@ struct PopoverView: View {
     // MARK: - Header
     private var headerBar: some View {
         HStack(spacing: 10) {
+            // Apple 钛金磨砂玻璃徽章图标
             ZStack {
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(LinearGradient(colors: [Color(red: 0.22, green: 0.24, blue: 0.30), Color(red: 0.08, green: 0.09, blue: 0.12)], startPoint: .top, endPoint: .bottom))
-                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(Color.white.opacity(0.28), lineWidth: 0.8))
-                    .shadow(color: .black.opacity(0.32), radius: 5, y: 2)
+                RoundedRectangle(cornerRadius: 9.5, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [Color(red: 0.24, green: 0.28, blue: 0.38), Color(red: 0.07, green: 0.085, blue: 0.125)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                // 顶部玻璃弧形高光
+                RoundedRectangle(cornerRadius: 9.5, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.28), Color.white.opacity(0.02), Color.clear],
+                            startPoint: .top,
+                            endPoint: .center
+                        )
+                    )
+                RoundedRectangle(cornerRadius: 9.5, style: .continuous)
+                    .stroke(
+                        LinearGradient(colors: [Color.white.opacity(0.50), Color.white.opacity(0.10)], startPoint: .top, endPoint: .bottom),
+                        lineWidth: 0.75
+                    )
 
                 VaultVMarkShape()
-                    .stroke(Color.white, style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
-                    .frame(width: 15, height: 15)
+                    .stroke(
+                        LinearGradient(colors: [Color.white, Color(red: 0.80, green: 0.88, blue: 1.0)], startPoint: .top, endPoint: .bottom),
+                        style: StrokeStyle(lineWidth: 2.25, lineCap: .round, lineJoin: .round)
+                    )
+                    .frame(width: 14.5, height: 14.5)
+                    .shadow(color: Color(red: 0.45, green: 0.72, blue: 1.0).opacity(0.55), radius: 3, y: 0.5)
 
                 Circle()
                     .fill(Color.white)
-                    .frame(width: 2.5, height: 2.5)
+                    .frame(width: 2.6, height: 2.6)
                     .offset(y: -4.2)
+                    .shadow(color: .white.opacity(0.8), radius: 2)
             }
-            .frame(width: 28, height: 28)
+            .frame(width: 30, height: 30)
+            .shadow(color: .black.opacity(0.38), radius: 6, y: 2.5)
 
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 5) {
@@ -367,8 +437,9 @@ struct PopoverView: View {
                 } label: {
                     HStack(spacing: 3.5) {
                         Image(systemName: tab.symbol)
-                            .font(.system(size: 10, weight: active ? .semibold : .medium))
-                            .foregroundColor(active ? (isDark ? .white : .primary) : .secondary.opacity(0.85))
+                            .symbolRenderingMode(.hierarchical)
+                            .font(.system(size: 10.5, weight: active ? .semibold : .medium))
+                            .foregroundColor(active ? (isDark ? .white : .primary) : .secondary.opacity(0.82))
                         Text(tab.rawValue)
                             .font(.system(size: 11, weight: active ? .semibold : .medium))
                             .tracking(-0.15)
@@ -383,7 +454,7 @@ struct PopoverView: View {
                                     .fill(
                                         isDark
                                         ? LinearGradient(
-                                            colors: [Color.white.opacity(0.22), Color.white.opacity(0.11)],
+                                            colors: [Color.white.opacity(0.28), Color.white.opacity(0.13)],
                                             startPoint: .top,
                                             endPoint: .bottom
                                         )
@@ -397,12 +468,12 @@ struct PopoverView: View {
                                         RoundedRectangle(cornerRadius: 8, style: .continuous)
                                             .stroke(
                                                 isDark
-                                                ? LinearGradient(colors: [Color.white.opacity(0.38), Color.white.opacity(0.06)], startPoint: .top, endPoint: .bottom)
+                                                ? LinearGradient(colors: [Color.white.opacity(0.48), Color.white.opacity(0.08)], startPoint: .top, endPoint: .bottom)
                                                 : LinearGradient(colors: [Color.black.opacity(0.04), Color.black.opacity(0.08)], startPoint: .top, endPoint: .bottom),
-                                                lineWidth: 0.65
+                                                lineWidth: 0.7
                                             )
                                     )
-                                    .shadow(color: .black.opacity(isDark ? 0.32 : 0.08), radius: 4, y: 1.5)
+                                    .shadow(color: .black.opacity(isDark ? 0.36 : 0.08), radius: 5, y: 1.5)
                             } else {
                                 Color.white.opacity(0.001)
                             }
@@ -417,15 +488,15 @@ struct PopoverView: View {
         .padding(3)
         .background(
             RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .fill(isDark ? Color.black.opacity(0.30) : Color.black.opacity(0.055))
+                .fill(isDark ? Color.black.opacity(0.26) : Color.black.opacity(0.055))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 11, style: .continuous)
                 .stroke(
                     isDark
-                    ? LinearGradient(colors: [Color.black.opacity(0.35), Color.white.opacity(0.10)], startPoint: .top, endPoint: .bottom)
+                    ? LinearGradient(colors: [Color.black.opacity(0.25), Color.white.opacity(0.16)], startPoint: .top, endPoint: .bottom)
                     : LinearGradient(colors: [Color.black.opacity(0.07), Color.white.opacity(0.5)], startPoint: .top, endPoint: .bottom),
-                    lineWidth: 0.65
+                    lineWidth: 0.7
                 )
         )
         .padding(.horizontal, 13)
@@ -475,9 +546,17 @@ struct PopoverView: View {
             }
             .padding(.vertical, 8.5)
             .padding(.horizontal, 4)
-            .background(cardBg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(cardSpecularRim, lineWidth: 0.7))
-            .shadow(color: .black.opacity(isDark ? 0.22 : 0.045), radius: 8, y: 2.5)
+            .background(
+                ZStack {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(.ultraThinMaterial)
+                        .opacity(isDark ? 0.45 : 0.7)
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(cardBg)
+                }
+            )
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(cardSpecularRim, lineWidth: 0.75))
+            .shadow(color: .black.opacity(isDark ? 0.28 : 0.045), radius: 10, y: 3)
 
             // 2. 屏幕与效率快手 2x2
             sectionCard(title: "屏幕与效率快手", icon: "sparkles") {
@@ -811,9 +890,17 @@ struct PopoverView: View {
                 }
             }
             .padding(9.5)
-            .background(cardBg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(cardSpecularRim, lineWidth: 0.7))
-            .shadow(color: .black.opacity(isDark ? 0.22 : 0.045), radius: 8, y: 2.5)
+            .background(
+                ZStack {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(.ultraThinMaterial)
+                        .opacity(isDark ? 0.45 : 0.7)
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(cardBg)
+                }
+            )
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(cardSpecularRim, lineWidth: 0.75))
+            .shadow(color: .black.opacity(isDark ? 0.28 : 0.045), radius: 10, y: 3)
 
             if !actions.pickedColors.isEmpty {
                 sectionCard(title: "最近取色记录", icon: "paintpalette.fill") {
@@ -1911,10 +1998,16 @@ struct PopoverView: View {
     // MARK: - Components (Apple Control Center Liquid Glass)
     private func compactMetricCell(icon: String, title: String, value: String, sub: String, progress: Double, tint: Color) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 4) {
-                Image(systemName: icon)
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundColor(tint)
+            HStack(spacing: 4.5) {
+                ZStack {
+                    Circle()
+                        .fill(tint.opacity(isDark ? 0.22 : 0.14))
+                    Image(systemName: icon)
+                        .symbolRenderingMode(.hierarchical)
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundColor(tint)
+                }
+                .frame(width: 16, height: 16)
                 Text(title)
                     .font(.system(size: 10, weight: .medium))
                     .foregroundColor(.secondary)
@@ -1970,30 +2063,55 @@ struct PopoverView: View {
             content()
         }
         .padding(9.5)
-        .background(cardBg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(cardSpecularRim, lineWidth: 0.7))
-        .shadow(color: .black.opacity(isDark ? 0.22 : 0.045), radius: 8, y: 2.5)
+        .background(
+            ZStack {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(.ultraThinMaterial)
+                    .opacity(isDark ? 0.45 : 0.7)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(cardBg)
+            }
+        )
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(cardSpecularRim, lineWidth: 0.75))
+        .shadow(color: .black.opacity(isDark ? 0.28 : 0.045), radius: 10, y: 3)
     }
 
     private func actionTile(icon: String, title: String, sub: String, tint: Color, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 9) {
-                // Apple macOS 原生色块圆角图标（白字 + 微高光顶边）
+            HStack(spacing: 9.5) {
+                // Apple 晶透立体圆角图标（双层宝石渐变 + 玻璃弧面高光 + 分层白字）
                 ZStack {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(LinearGradient(colors: [tint.opacity(0.96), tint.opacity(0.72)], startPoint: .top, endPoint: .bottom))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .stroke(LinearGradient(colors: [Color.white.opacity(0.42), Color.clear], startPoint: .top, endPoint: .bottom), lineWidth: 0.6)
+                    RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [tint.opacity(1.0), tint.opacity(0.70)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
                         )
-                        .shadow(color: tint.opacity(isDark ? 0.34 : 0.24), radius: 5, y: 2)
+                    RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [Color.white.opacity(0.36), Color.white.opacity(0.04), Color.clear],
+                                startPoint: .top,
+                                endPoint: .center
+                            )
+                        )
+                    RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                        .stroke(
+                            LinearGradient(colors: [Color.white.opacity(0.55), Color.white.opacity(0.08)], startPoint: .top, endPoint: .bottom),
+                            lineWidth: 0.7
+                        )
                     Image(systemName: icon)
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .symbolRenderingMode(.hierarchical)
+                        .font(.system(size: 13.5, weight: .semibold))
                         .foregroundColor(.white)
+                        .shadow(color: .black.opacity(0.22), radius: 1.5, y: 0.8)
                 }
-                .frame(width: 26, height: 26)
+                .frame(width: 29, height: 29)
+                .shadow(color: tint.opacity(isDark ? 0.42 : 0.25), radius: 6, y: 2.5)
 
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: 1.5) {
                     Text(title)
                         .font(.system(size: 11.5, weight: .semibold))
                         .tracking(-0.15)
@@ -2001,15 +2119,15 @@ struct PopoverView: View {
                         .lineLimit(1)
                     Text(sub)
                         .font(.system(size: 9.5))
-                        .foregroundColor(.secondary.opacity(0.85))
+                        .foregroundColor(.secondary.opacity(0.88))
                         .lineLimit(1)
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 8.5)
             .padding(.vertical, 6.5)
             .background(subCardBg, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(tileSpecularRim, lineWidth: 0.5))
+            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(tileSpecularRim, lineWidth: 0.55))
         }
         .buttonStyle(TactilePressStyle())
     }
@@ -2059,23 +2177,43 @@ struct PopoverView: View {
     private func controlCenterTile(icon: String, title: String, active: Bool, tint: Color, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 5) {
+                // Apple Control Center 立体磨砂球形图标
                 ZStack {
                     Circle()
                         .fill(
                             active
-                            ? AnyShapeStyle(LinearGradient(colors: [tint.opacity(0.95), tint], startPoint: .top, endPoint: .bottom))
-                            : AnyShapeStyle(isDark ? Color.white.opacity(0.11) : Color.black.opacity(0.075))
+                            ? AnyShapeStyle(LinearGradient(colors: [tint.opacity(1.0), tint.opacity(0.76)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                            : AnyShapeStyle(
+                                isDark
+                                ? LinearGradient(colors: [Color.white.opacity(0.16), Color.white.opacity(0.06)], startPoint: .top, endPoint: .bottom)
+                                : LinearGradient(colors: [Color.black.opacity(0.09), Color.black.opacity(0.045)], startPoint: .top, endPoint: .bottom)
+                            )
                         )
-                        .overlay(
-                            Circle()
-                                .stroke(active ? Color.white.opacity(0.28) : Color.clear, lineWidth: 0.5)
+                    Circle()
+                        .fill(
+                            LinearGradient(
+                                colors: [Color.white.opacity(active ? 0.34 : (isDark ? 0.14 : 0.45)), Color.clear],
+                                startPoint: .top,
+                                endPoint: .center
+                            )
                         )
-                        .shadow(color: active ? tint.opacity(0.42) : .clear, radius: 6, y: 2)
+                    Circle()
+                        .stroke(
+                            LinearGradient(
+                                colors: [Color.white.opacity(active ? 0.52 : (isDark ? 0.24 : 0.65)), Color.white.opacity(0.04)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.65
+                        )
                     Image(systemName: icon)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(active ? .white : (isDark ? Color.white.opacity(0.76) : .secondary))
+                        .symbolRenderingMode(.hierarchical)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundColor(active ? .white : (isDark ? Color.white.opacity(0.88) : .primary.opacity(0.78)))
+                        .shadow(color: active ? .black.opacity(0.22) : .clear, radius: 1.5, y: 0.5)
                 }
-                .frame(width: 27, height: 27)
+                .frame(width: 28, height: 28)
+                .shadow(color: active ? tint.opacity(0.48) : .black.opacity(isDark ? 0.22 : 0.04), radius: active ? 7 : 3, y: 2)
 
                 Text(title)
                     .font(.system(size: 10, weight: active ? .semibold : .medium))
@@ -2087,13 +2225,13 @@ struct PopoverView: View {
             .padding(.vertical, 6.5)
             .background(
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(active ? tint.opacity(isDark ? 0.14 : 0.10) : subCardBg)
+                    .fill(active ? tint.opacity(isDark ? 0.16 : 0.10) : subCardBg)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
                     .stroke(
                         active
-                        ? LinearGradient(colors: [tint.opacity(0.45), tint.opacity(0.10)], startPoint: .top, endPoint: .bottom)
+                        ? LinearGradient(colors: [tint.opacity(0.50), tint.opacity(0.12)], startPoint: .top, endPoint: .bottom)
                         : tileSpecularRim,
                         lineWidth: 0.55
                     )

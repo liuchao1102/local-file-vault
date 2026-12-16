@@ -103,19 +103,24 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
     }
 
     private func makeMenuBarIcon() -> NSImage {
-        let size = NSSize(width: 17, height: 17)
-        let img = NSImage(size: size, flipped: false) { rect in
+        let size = NSSize(width: 18, height: 18)
+        let img = NSImage(size: size, flipped: false) { _ in
+            let frame = NSBezierPath(roundedRect: NSRect(x: 1.5, y: 1.5, width: 15, height: 15), xRadius: 4.2, yRadius: 4.2)
+            frame.lineWidth = 1.35
+            NSColor.labelColor.setStroke()
+            frame.stroke()
+
             let path = NSBezierPath()
-            path.move(to: NSPoint(x: 3.2, y: 13.0))
-            path.line(to: NSPoint(x: 8.5, y: 3.6))
-            path.line(to: NSPoint(x: 13.8, y: 13.0))
-            path.lineWidth = 2.0
+            path.move(to: NSPoint(x: 5.0, y: 12.2))
+            path.line(to: NSPoint(x: 9.0, y: 5.4))
+            path.line(to: NSPoint(x: 13.0, y: 12.2))
+            path.lineWidth = 1.9
             path.lineCapStyle = .round
             path.lineJoinStyle = .round
             NSColor.labelColor.setStroke()
             path.stroke()
 
-            let dot = NSBezierPath(ovalIn: NSRect(x: 7.3, y: 11.4, width: 2.4, height: 2.4))
+            let dot = NSBezierPath(ovalIn: NSRect(x: 7.9, y: 10.9, width: 2.2, height: 2.2))
             NSColor.labelColor.setFill()
             dot.fill()
             return true
