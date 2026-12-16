@@ -22,12 +22,16 @@
 
 ---
 
-## 快速开始（30 秒运行）
+## 快速开始
 
-### 环境要求
-- [Node.js](https://nodejs.org/) `>= 16.0.0`（无需安装任何 npm 包）
+### 方式一：直接下载 macOS `.dmg` 独立安装包（推荐，零脚本、免装 Node.js）
 
-### 方式一：命令行启动（macOS / Windows / Linux 通用）
+1. 前往本仓库右侧 [**Releases**](https://github.com/liuchao1102/local-file-vault/releases) 页面下载最新的 `Vault-2.0.0-macOS-arm64.dmg`（适用于 Apple Silicon M1/M2/M3/M4 Mac，内置独立运行环境）。
+2. 双击打开 `.dmg`，将 **「Vault 文件库.app」** 拖入 **Applications（应用程序）**。
+3. 双击图标即可直接打开使用，把任意文件或整个文件夹拖进窗口自动归类（数据默认持久化保存在 `~/Library/Application Support/Vault 文件库/vault-store`）。
+   > 若首次打开提示“无法验证开发者”（开源自签名软件），右键图标点击「打开」→「仍要打开」即可。
+
+### 方式二：源码直接启动（macOS / Windows / Linux 通用，需 Node.js >= 16）
 
 ```bash
 git clone https://github.com/liuchao1102/local-file-vault.git
@@ -35,27 +39,15 @@ cd local-file-vault
 node server.js
 ```
 
-启动后在浏览器访问：
+启动后在浏览器访问 `http://127.0.0.1:7788` 即可使用（macOS 也可直接双击 `启动.command`）。
 
-```text
-http://127.0.0.1:7788
-```
-
-直接把任意文件或整个文件夹**拖进窗口**即可开始管理！
-
-### 方式二：macOS 一键双击启动
-
-双击项目根目录下的 `启动.command`，会自动启动本地服务并在默认浏览器中打开 `http://127.0.0.1:7788`。
-
-### 方式三：打包为 macOS 原生桌面应用（`.app`）
-
-在 macOS（已安装 Xcode Command Line Tools）下执行：
+### 方式三：从源码自行打包 `.app` 与 `.dmg` 安装包（macOS）
 
 ```bash
 bash macos-app/build-app.sh
 ```
 
-脚本会在项目根目录自动生成带高清图标与签名的 `Vault 文件库.app`，之后双击即可作为独立桌面软件使用（自动拉起/复用本地服务）。
+脚本会自动编译原生 Swift 桌面端、内置当前机器的 `node` 运行时与前端服务资源，生成签名后的 `Vault 文件库.app` 以及可直接分发的 `dist/Vault-2.0.0-macOS-arm64.dmg`。
 
 ---
 

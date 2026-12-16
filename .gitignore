@@ -1,8 +1,9 @@
 # Private user vault data (NEVER commit personal files or index)
 vault-store/
 
-# Compiled macOS app bundle (rebuild locally via `bash macos-app/build-app.sh`)
+# Compiled macOS app bundle & distributable DMG installers (upload DMG to GitHub Releases)
 Vault 文件库.app/
+dist/
 *.app/
 *.dmg
 *.icns

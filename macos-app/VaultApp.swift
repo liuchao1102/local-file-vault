@@ -301,35 +301,45 @@ final class VaultAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     webView.loadHTMLString(html, baseURL: nil)
   }
 
-  private func resolveServerScript() -> String? {
+  private func resolveServerScript() -> (path: String, isBundled: Bool)? {
     let fm = FileManager.default
     let bundleParent = URL(fileURLWithPath: Bundle.main.bundlePath).deletingLastPathComponent().path
-    var candidates: [String] = []
+    var externalCandidates: [String] = []
     if let envDir = ProcessInfo.processInfo.environment["VAULT_PROJECT_DIR"], !envDir.isEmpty {
-      candidates.append((envDir as NSString).appendingPathComponent("server.js"))
+      externalCandidates.append((envDir as NSString).appendingPathComponent("server.js"))
     }
-    candidates.append((bundleParent as NSString).appendingPathComponent("server.js"))
-    if let resPath = Bundle.main.resourcePath {
-      candidates.append((resPath as NSString).appendingPathComponent("server/server.js"))
-    }
-    candidates.append((fm.currentDirectoryPath as NSString).appendingPathComponent("server.js"))
-    for path in candidates {
+    externalCandidates.append((bundleParent as NSString).appendingPathComponent("server.js"))
+    for path in externalCandidates {
       if fm.fileExists(atPath: path) {
-        return path
+        return (path, false)
       }
+    }
+    if let resPath = Bundle.main.resourcePath {
+      let bundled = (resPath as NSString).appendingPathComponent("server/server.js")
+      if fm.fileExists(atPath: bundled) {
+        return (bundled, true)
+      }
+    }
+    let cwdCandidate = (fm.currentDirectoryPath as NSString).appendingPathComponent("server.js")
+    if fm.fileExists(atPath: cwdCandidate) {
+      return (cwdCandidate, false)
     }
     return nil
   }
 
   private func resolveNodeBinary() -> String? {
     let fm = FileManager.default
+    var candidates: [String] = []
+    if let resPath = Bundle.main.resourcePath {
+      candidates.append((resPath as NSString).appendingPathComponent("runtime/node"))
+    }
     let home = NSHomeDirectory()
-    var candidates = [
+    candidates.append(contentsOf: [
       home + "/.local/bin/node",
       "/opt/homebrew/bin/node",
       "/usr/local/bin/node",
       "/usr/bin/node"
-    ]
+    ])
     let nvmDir = home + "/.nvm/versions/node"
     if let versions = try? fm.contentsOfDirectory(atPath: nvmDir) {
       for v in versions.sorted().reversed() {
@@ -374,14 +384,14 @@ final class VaultAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
   }
 
   private func startLocalServerAndWait() {
-    guard let scriptPath = resolveServerScript(), let nodePath = resolveNodeBinary() else {
-      let bundleParent = URL(fileURLWithPath: Bundle.main.bundlePath).deletingLastPathComponent().path
+    guard let resolved = resolveServerScript(), let nodePath = resolveNodeBinary() else {
       DispatchQueue.main.async {
-        self.showBootError("未找到 Node.js 或 server.js，请确认「Vault 文件库.app」位于项目根目录中，且已安装 Node.js：\n\(bundleParent)")
+        self.showBootError("未找到内置运行环境或 server.js，请重新下载完整的「Vault 文件库」安装包。")
       }
       return
     }
 
+    let scriptPath = resolved.path
     let proc = Process()
     proc.executableURL = URL(fileURLWithPath: nodePath)
     proc.arguments = [scriptPath]
@@ -390,6 +400,15 @@ final class VaultAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     var env = ProcessInfo.processInfo.environment
     let existingPath = env["PATH"] ?? "/usr/bin:/bin"
     env["PATH"] = "\(NSHomeDirectory())/.local/bin:/opt/homebrew/bin:/usr/local/bin:\(existingPath)"
+    // 独立安装包运行模式（例如拖入 /Applications 后）：数据持久化到 macOS 标准 Application Support 目录
+    if resolved.isBundled && (env["VAULT_STORE_DIR"] == nil || env["VAULT_STORE_DIR"]!.isEmpty) {
+      let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+      let storeURL = (appSupport ?? URL(fileURLWithPath: NSHomeDirectory() + "/Library/Application Support"))
+        .appendingPathComponent("Vault 文件库", isDirectory: true)
+        .appendingPathComponent("vault-store", isDirectory: true)
+      try? FileManager.default.createDirectory(at: storeURL, withIntermediateDirectories: true)
+      env["VAULT_STORE_DIR"] = storeURL.path
+    }
     proc.environment = env
 
     let logURL = URL(fileURLWithPath: "/tmp/vault-app-server.log")
