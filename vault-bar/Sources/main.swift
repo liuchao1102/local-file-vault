@@ -1,0 +1,241 @@
+import Cocoa
+import SwiftUI
+import Combine
+
+// 支持直接把文件拖到顶部菜单栏图标上自动入库 Vault
+final class StatusDropView: NSView {
+    var onDropFiles: (([URL]) -> Void)?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        registerForDraggedTypes([.fileURL])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        return .copy
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        guard let items = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+              !items.isEmpty else {
+            return false
+        }
+        onDropFiles?(items)
+        return true
+    }
+}
+
+final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+    private var statusItem: NSStatusItem!
+    private var popover: NSPopover!
+    private var eventMonitor: Any?
+    private var cancellables = Set<AnyCancellable>()
+
+    private let monitor = SystemMonitor()
+    private let clipboard = ClipboardManager()
+    private let actions = SystemActions()
+    private let vault = VaultBridge()
+    private let uiState = PopoverUIState()
+
+    private var statusMode: StatusDisplayMode = StatusDisplayMode(rawValue: UserDefaults.standard.string(forKey: "VaultBarStatusMode") ?? "cpumem") ?? .cpuMem
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // 极低常驻内存策略：纯原生 SwiftUI + AppKit，零大缓存
+        URLCache.shared = URLCache(memoryCapacity: 1 * 1024 * 1024, diskCapacity: 0, diskPath: nil)
+        NSApp.setActivationPolicy(.accessory)
+
+        setupStatusItem()
+        setupPopover()
+
+        monitor.start()
+        clipboard.start()
+        vault.refresh()
+
+        Publishers.CombineLatest3(monitor.$cpuUsage, monitor.$memPercent, monitor.$netDownBps)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _, _, _ in
+                self?.updateStatusButtonTitle()
+            }
+            .store(in: &cancellables)
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        actions.disableKeepAwake()
+        monitor.stop()
+        clipboard.stop()
+    }
+
+    private func setupStatusItem() {
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        guard let btn = statusItem.button else { return }
+
+        btn.image = makeMenuBarIcon()
+        btn.imagePosition = .imageLeading
+        btn.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        btn.target = self
+        btn.action = #selector(handleStatusClick(_:))
+        btn.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        btn.toolTip = "Vault Bar · 点击展开系统管家，或直接拖入文件存入 Vault"
+
+        // 挂载透明拖放接收层（支持直接把文件拖到顶部菜单栏图标上）
+        let dropOverlay = StatusDropView(frame: btn.bounds)
+        dropOverlay.autoresizingMask = [.width, .height]
+        dropOverlay.onDropFiles = { [weak self] urls in
+            guard let self = self else { return }
+            self.vault.importFiles(urls) { msg in
+                self.actions.showToast(msg)
+                self.flashMenuBarSuccess()
+            }
+        }
+        btn.addSubview(dropOverlay)
+        updateStatusButtonTitle()
+    }
+
+    private func makeMenuBarIcon() -> NSImage {
+        let size = NSSize(width: 17, height: 17)
+        let img = NSImage(size: size, flipped: false) { rect in
+            let path = NSBezierPath()
+            path.move(to: NSPoint(x: 3.2, y: 13.0))
+            path.line(to: NSPoint(x: 8.5, y: 3.6))
+            path.line(to: NSPoint(x: 13.8, y: 13.0))
+            path.lineWidth = 2.0
+            path.lineCapStyle = .round
+            path.lineJoinStyle = .round
+            NSColor.labelColor.setStroke()
+            path.stroke()
+
+            let dot = NSBezierPath(ovalIn: NSRect(x: 7.3, y: 11.4, width: 2.4, height: 2.4))
+            NSColor.labelColor.setFill()
+            dot.fill()
+            return true
+        }
+        img.isTemplate = true
+        return img
+    }
+
+    private func flashMenuBarSuccess() {
+        guard let btn = statusItem.button else { return }
+        let old = btn.title
+        btn.title = " ✓ 已入库"
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { [weak self] in
+            self?.updateStatusButtonTitle()
+            if btn.title == " ✓ 已入库" { btn.title = old }
+        }
+    }
+
+    private func updateStatusButtonTitle() {
+        guard let btn = statusItem.button else { return }
+        switch statusMode {
+        case .iconOnly:
+            btn.title = ""
+        case .cpuMem:
+            btn.title = String(format: " %.0f%% · %.0f%%", monitor.cpuUsage, monitor.memPercent)
+        case .network:
+            btn.title = " ↓\(SystemMonitor.formatSpeed(monitor.netDownBps))"
+        }
+    }
+
+    private func setupPopover() {
+        popover = NSPopover()
+        popover.behavior = .transient
+        popover.animates = true
+        popover.delegate = self
+
+        let rootView = PopoverView(
+            monitor: monitor,
+            clipboard: clipboard,
+            actions: actions,
+            vault: vault,
+            ui: uiState,
+            onClosePopover: { [weak self] in
+                self?.closePopover()
+            },
+            onStatusModeChanged: { [weak self] mode in
+                self?.statusMode = mode
+                self?.updateStatusButtonTitle()
+            },
+            onQuit: {
+                NSApp.terminate(nil)
+            }
+        )
+        popover.contentViewController = NSHostingController(rootView: rootView)
+    }
+
+    @objc private func handleStatusClick(_ sender: Any?) {
+        if let event = NSApp.currentEvent, event.type == .rightMouseUp {
+            showQuickContextMenu()
+            return
+        }
+        if popover.isShown {
+            closePopover()
+        } else {
+            openPopover()
+        }
+    }
+
+    private func openPopover() {
+        guard let btn = statusItem.button else { return }
+        monitor.onPopoverOpened()
+        actions.refreshStates()
+        vault.refresh()
+
+        NSApp.activate(ignoringOtherApps: true)
+        popover.show(relativeTo: btn.bounds, of: btn, preferredEdge: .minY)
+
+        eventMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            if let pop = self?.popover, pop.isShown {
+                self?.closePopover()
+            }
+        }
+    }
+
+    private func closePopover() {
+        popover.performClose(nil)
+        monitor.onPopoverClosed()
+        if let m = eventMonitor {
+            NSEvent.removeMonitor(m)
+            eventMonitor = nil
+        }
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        monitor.onPopoverClosed()
+        if let m = eventMonitor {
+            NSEvent.removeMonitor(m)
+            eventMonitor = nil
+        }
+    }
+
+    // 右键菜单栏图标快捷菜单
+    private func showQuickContextMenu() {
+        let menu = NSMenu()
+        menu.addItem(withTitle: "打开 Vault 文件库", action: #selector(ctxOpenVault), keyEquivalent: "")
+        menu.addItem(NSMenuItem.separator())
+        menu.addItem(withTitle: "截图识字 OCR", action: #selector(ctxOCR), keyEquivalent: "")
+        menu.addItem(withTitle: "屏幕取色器", action: #selector(ctxColor), keyEquivalent: "")
+        menu.addItem(withTitle: actions.desktopHidden ? "恢复显示桌面图标" : "隐藏桌面图标", action: #selector(ctxDesktop), keyEquivalent: "")
+        menu.addItem(withTitle: actions.keepAwakeMode == "off" ? "开启防休眠（2小时）" : "关闭防休眠", action: #selector(ctxAwake), keyEquivalent: "")
+        menu.addItem(NSMenuItem.separator())
+        menu.addItem(withTitle: "退出 Vault Bar", action: #selector(ctxQuit), keyEquivalent: "q")
+
+        statusItem.menu = menu
+        statusItem.button?.performClick(nil)
+        statusItem.menu = nil
+    }
+
+    @objc private func ctxOpenVault() { vault.openVaultApp() }
+    @objc private func ctxOCR() { actions.captureAndOCR(onClosePopover: {}, clipboard: clipboard) }
+    @objc private func ctxColor() { actions.pickScreenColor(onClosePopover: {}, clipboard: clipboard) }
+    @objc private func ctxDesktop() { actions.toggleDesktopIcons() }
+    @objc private func ctxAwake() { actions.setKeepAwake(mode: actions.keepAwakeMode == "off" ? "2h" : "off") }
+    @objc private func ctxQuit() { NSApp.terminate(nil) }
+}
+
+let app = NSApplication.shared
+let delegate = VaultBarAppDelegate()
+app.delegate = delegate
+app.run()

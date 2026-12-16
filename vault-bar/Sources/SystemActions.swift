@@ -1,0 +1,418 @@
+import Foundation
+import AppKit
+import Vision
+import IOKit.pwr_mgt
+import Darwin
+
+enum ShellRunner {
+    @discardableResult
+    static func run(_ executable: String, args: [String] = [], timeout: TimeInterval = 5.0) -> String {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: executable)
+        proc.arguments = args
+        let pipe = Pipe()
+        proc.standardOutput = pipe
+        proc.standardError = Pipe()
+        do {
+            try proc.run()
+            let deadline = Date().addingTimeInterval(timeout)
+            while proc.isRunning && Date() < deadline {
+                Thread.sleep(forTimeInterval: 0.02)
+            }
+            if proc.isRunning { proc.terminate() }
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            return String(data: data, encoding: .utf8) ?? ""
+        } catch {
+            return ""
+        }
+    }
+}
+
+struct ListeningPort: Identifiable, Hashable {
+    let pid: Int32
+    let process: String
+    let port: Int
+    let address: String
+    var id: String { "\(pid)-\(port)-\(address)" }
+}
+
+final class SystemActions: ObservableObject {
+    @Published var keepAwakeMode: String = "off" // "off" | "30m" | "2h" | "forever"
+    @Published var keepAwakeUntil: Date? = nil
+    @Published var desktopHidden: Bool = false
+    @Published var showHiddenFiles: Bool = false
+    @Published var isDarkAppearance: Bool = true
+    @Published var isMuted: Bool = false
+    @Published var launchAtLogin: Bool = false
+    @Published var pickedColors: [String] = []
+    @Published var localIP: String = "未连接"
+    @Published var proxyStatus: String = "未开启"
+    @Published var listeningPorts: [ListeningPort] = []
+    @Published var toastMessage: String? = nil
+
+    private var assertionID: IOPMAssertionID = 0
+    private var awakeTimer: Timer?
+    private var toastTimer: Timer?
+
+    private var launchAgentURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/LaunchAgents/com.vault.bar.plist")
+    }
+
+    init() {
+        refreshStates()
+    }
+
+    deinit {
+        disableKeepAwake()
+    }
+
+    func showToast(_ msg: String) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            self.toastMessage = msg
+            self.toastTimer?.invalidate()
+            self.toastTimer = Timer.scheduledTimer(withTimeInterval: 2.6, repeats: false) { [weak self] _ in
+                self?.toastMessage = nil
+            }
+        }
+    }
+
+    func refreshStates() {
+        DispatchQueue.global(qos: .utility).async {
+            let createDesk = ShellRunner.run("/usr/bin/defaults", args: ["read", "com.apple.finder", "CreateDesktop"])
+                .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let showAll = ShellRunner.run("/usr/bin/defaults", args: ["read", "com.apple.finder", "AppleShowAllFiles"])
+                .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let dark = ShellRunner.run("/usr/bin/defaults", args: ["read", "-g", "AppleInterfaceStyle"])
+                .trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "dark"
+            let muted = ShellRunner.run("/usr/bin/osascript", args: ["-e", "output muted of (get volume settings)"])
+                .trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "true"
+            let lan = self.readLocalIP()
+            let proxy = self.readProxySummary()
+            let autostart = FileManager.default.fileExists(atPath: self.launchAgentURL.path)
+
+            DispatchQueue.main.async {
+                self.desktopHidden = (createDesk == "0" || createDesk == "false")
+                self.showHiddenFiles = (showAll == "1" || showAll == "true" || showAll == "yes")
+                self.isDarkAppearance = dark
+                self.isMuted = muted
+                self.localIP = lan
+                self.proxyStatus = proxy
+                self.launchAtLogin = autostart
+            }
+        }
+    }
+
+    // MARK: - 防休眠（原生 IOKit IOPMAssertion，零子进程）
+    func setKeepAwake(mode: String) {
+        disableKeepAwake()
+        guard mode != "off" else {
+            showToast("已关闭防休眠")
+            return
+        }
+        let reason = "Vault Bar Keep Awake" as CFString
+        let res = IOPMAssertionCreateWithName(
+            kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
+            IOPMAssertionLevel(kIOPMAssertionLevelOn),
+            reason,
+            &assertionID
+        )
+        guard res == kIOReturnSuccess else {
+            showToast("开启防休眠失败")
+            return
+        }
+        keepAwakeMode = mode
+        if mode == "30m" {
+            let until = Date().addingTimeInterval(30 * 60)
+            keepAwakeUntil = until
+            scheduleAwakeStop(seconds: 30 * 60)
+            showToast("防休眠已开启：30 分钟")
+        } else if mode == "2h" {
+            let until = Date().addingTimeInterval(120 * 60)
+            keepAwakeUntil = until
+            scheduleAwakeStop(seconds: 120 * 60)
+            showToast("防休眠已开启：2 小时")
+        } else {
+            keepAwakeUntil = nil
+            showToast("防休眠已开启：持续常亮")
+        }
+    }
+
+    private func scheduleAwakeStop(seconds: TimeInterval) {
+        awakeTimer?.invalidate()
+        awakeTimer = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in
+            self?.disableKeepAwake()
+            self?.showToast("防休眠定时结束")
+        }
+    }
+
+    func disableKeepAwake() {
+        awakeTimer?.invalidate()
+        awakeTimer = nil
+        if assertionID != 0 {
+            IOPMAssertionRelease(assertionID)
+            assertionID = 0
+        }
+        keepAwakeMode = "off"
+        keepAwakeUntil = nil
+    }
+
+    // MARK: - 系统高频开关
+    func toggleDesktopIcons() {
+        let nextHidden = !desktopHidden
+        desktopHidden = nextHidden
+        DispatchQueue.global(qos: .userInitiated).async {
+            ShellRunner.run("/usr/bin/defaults", args: ["write", "com.apple.finder", "CreateDesktop", "-bool", nextHidden ? "false" : "true"])
+            ShellRunner.run("/usr/bin/killall", args: ["Finder"])
+            self.showToast(nextHidden ? "已隐藏桌面图标（演示模式）" : "已恢复显示桌面图标")
+        }
+    }
+
+    func toggleHiddenFiles() {
+        let nextShow = !showHiddenFiles
+        showHiddenFiles = nextShow
+        DispatchQueue.global(qos: .userInitiated).async {
+            ShellRunner.run("/usr/bin/defaults", args: ["write", "com.apple.finder", "AppleShowAllFiles", "-bool", nextShow ? "true" : "false"])
+            ShellRunner.run("/usr/bin/killall", args: ["Finder"])
+            self.showToast(nextShow ? "已显示隐藏文件 (.env / .git)" : "已隐藏系统隐藏文件")
+        }
+    }
+
+    func toggleAppearance() {
+        let nextDark = !isDarkAppearance
+        isDarkAppearance = nextDark
+        DispatchQueue.global(qos: .userInitiated).async {
+            ShellRunner.run("/usr/bin/osascript", args: [
+                "-e", "tell application \"System Events\" to tell appearance preferences to set dark mode to \(nextDark ? "true" : "false")"
+            ])
+            self.showToast(nextDark ? "已切换为深色外观" : "已切换为浅色外观")
+        }
+    }
+
+    func toggleMute() {
+        let nextMuted = !isMuted
+        isMuted = nextMuted
+        DispatchQueue.global(qos: .userInitiated).async {
+            ShellRunner.run("/usr/bin/osascript", args: ["-e", "set volume output muted \(nextMuted ? "true" : "false")"])
+            self.showToast(nextMuted ? "系统已静音" : "已取消静音")
+        }
+    }
+
+    func sleepDisplay() {
+        DispatchQueue.global(qos: .userInitiated).async {
+            ShellRunner.run("/usr/bin/pmset", args: ["displaysleepnow"])
+        }
+    }
+
+    func toggleLaunchAtLogin() {
+        let next = !launchAtLogin
+        if next {
+            let appPath = Bundle.main.executablePath ?? ProcessInfo.processInfo.arguments[0]
+            let plist = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+            <plist version="1.0">
+            <dict>
+              <key>Label</key>
+              <string>com.vault.bar</string>
+              <key>ProgramArguments</key>
+              <array>
+                <string>\(appPath)</string>
+              </array>
+              <key>RunAtLoad</key>
+              <true/>
+              <key>KeepAlive</key>
+              <false/>
+            </dict>
+            </plist>
+            """
+            try? FileManager.default.createDirectory(at: launchAgentURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? plist.write(to: launchAgentURL, atomically: true, encoding: .utf8)
+            launchAtLogin = true
+            showToast("已开启开机自启")
+        } else {
+            try? FileManager.default.removeItem(at: launchAgentURL)
+            launchAtLogin = false
+            showToast("已关闭开机自启")
+        }
+    }
+
+    // MARK: - 原生离线截图 OCR（macOS Vision 框架，中英精准识别）
+    func captureAndOCR(onClosePopover: () -> Void, clipboard: ClipboardManager) {
+        onClosePopover()
+        DispatchQueue.global(qos: .userInitiated).async {
+            let tmpPath = "/tmp/vaultbar_ocr_\(Int(Date().timeIntervalSince1970)).png"
+            ShellRunner.run("/usr/sbin/screencapture", args: ["-i", "-x", tmpPath], timeout: 60)
+            defer { try? FileManager.default.removeItem(atPath: tmpPath) }
+            guard FileManager.default.fileExists(atPath: tmpPath),
+                  let img = NSImage(contentsOfFile: tmpPath),
+                  let cgImage = img.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+                return
+            }
+
+            let req = VNRecognizeTextRequest()
+            req.recognitionLevel = .accurate
+            req.recognitionLanguages = ["zh-Hans", "zh-Hant", "en-US"]
+            req.usesLanguageCorrection = true
+
+            let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+            do {
+                try handler.perform([req])
+                let lines = (req.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+                let text = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+                DispatchQueue.main.async {
+                    if text.isEmpty {
+                        self.showToast("未识别到文字")
+                    } else {
+                        clipboard.copyPlain(text)
+                        clipboard.insert(content: text, kind: "text")
+                        self.showToast("OCR 完成（已复制 \(text.count) 字）")
+                        self.postSystemNotification(title: "Vault Bar 截图识字完成", body: String(text.prefix(120)))
+                    }
+                }
+            } catch {
+                self.showToast("OCR 识别失败")
+            }
+        }
+    }
+
+    // MARK: - 快捷区域截图直接存入 Vault 文件库
+    func captureToVault(onClosePopover: () -> Void, vault: VaultBridge) {
+        onClosePopover()
+        DispatchQueue.global(qos: .userInitiated).async {
+            let fmt = DateFormatter()
+            fmt.dateFormat = "yyyyMMdd_HHmmss"
+            let name = "截图_\(fmt.string(from: Date())).png"
+            let tmpURL = URL(fileURLWithPath: "/tmp/\(name)")
+            ShellRunner.run("/usr/sbin/screencapture", args: ["-i", "-x", tmpURL.path], timeout: 60)
+            guard FileManager.default.fileExists(atPath: tmpURL.path) else { return }
+            vault.importFiles([tmpURL]) { msg in
+                try? FileManager.default.removeItem(at: tmpURL)
+                self.showToast(msg)
+                self.postSystemNotification(title: "Vault Bar 截图已归档", body: msg)
+            }
+        }
+    }
+
+    // MARK: - 原生屏幕取色器（NSColorSampler）
+    func pickScreenColor(onClosePopover: () -> Void, clipboard: ClipboardManager) {
+        onClosePopover()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            NSColorSampler().show { [weak self] selected in
+                guard let self = self, let color = selected?.usingColorSpace(.sRGB) else { return }
+                let r = Int(round(color.redComponent * 255))
+                let g = Int(round(color.greenComponent * 255))
+                let b = Int(round(color.blueComponent * 255))
+                let hex = String(format: "#%02X%02X%02X", r, g, b)
+                clipboard.copyPlain(hex)
+                clipboard.insert(content: hex, kind: "text")
+                self.pickedColors.removeAll { $0 == hex }
+                self.pickedColors.insert(hex, at: 0)
+                if self.pickedColors.count > 8 { self.pickedColors.removeLast() }
+                self.showToast("已取色并复制：\(hex)")
+            }
+        }
+    }
+
+    // MARK: - 网络与端口监听速查
+    func readLocalIP() -> String {
+        var ifaddr: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return "未连接" }
+        defer { freeifaddrs(ifaddr) }
+        var fallback = "未连接"
+        var ptr: UnsafeMutablePointer<ifaddrs>? = first
+        while let current = ptr {
+            if let addr = current.pointee.ifa_addr, addr.pointee.sa_family == UInt8(AF_INET) {
+                let name = String(cString: current.pointee.ifa_name)
+                var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+                getnameinfo(addr, socklen_t(addr.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST)
+                let ip = String(cString: host)
+                if name == "en0" { return ip }
+                if name.hasPrefix("en") && ip != "127.0.0.1" { fallback = ip }
+            }
+            ptr = current.pointee.ifa_next
+        }
+        return fallback
+    }
+
+    private func readProxySummary() -> String {
+        let out = ShellRunner.run("/usr/sbin/scutil", args: ["--proxy"])
+        let httpOn = out.contains("HTTPEnable : 1")
+        let socksOn = out.contains("SOCKSEnable : 1")
+        if httpOn || socksOn {
+            if let range = out.range(of: "HTTPPort : ") {
+                let tail = out[range.upperBound...].prefix(while: { $0.isNumber })
+                if !tail.isEmpty { return "已开启 (:\(tail))" }
+            }
+            return "已开启"
+        }
+        return "直连"
+    }
+
+    func refreshListeningPorts() {
+        DispatchQueue.global(qos: .utility).async {
+            let out = ShellRunner.run("/usr/sbin/lsof", args: ["-nP", "-iTCP", "-sTCP:LISTEN"])
+            var seen = Set<String>()
+            var result: [ListeningPort] = []
+            for (idx, line) in out.split(separator: "\n").enumerated() {
+                if idx == 0 { continue }
+                let cols = line.split(omittingEmptySubsequences: true, whereSeparator: { $0 == " " || $0 == "\t" })
+                guard cols.count >= 9, let pid = Int32(cols[1]) else { continue }
+                let proc = String(cols[0])
+                let nameCol = String(cols[cols.count - 2])
+                if let colonIdx = nameCol.lastIndex(of: ":"),
+                   let port = Int(nameCol[nameCol.index(after: colonIdx)...]) {
+                    let addr = String(nameCol[..<colonIdx])
+                    let key = "\(pid)-\(port)"
+                    if !seen.contains(key) {
+                        seen.insert(key)
+                        result.append(ListeningPort(pid: pid, process: proc, port: port, address: addr))
+                    }
+                }
+            }
+            result.sort { $0.port < $1.port }
+            DispatchQueue.main.async {
+                self.listeningPorts = Array(result.prefix(24))
+            }
+        }
+    }
+
+    func killPort(pid: Int32) {
+        kill(pid, SIGTERM)
+        showToast("已终止 PID \(pid)")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+            self.refreshListeningPorts()
+        }
+    }
+
+    // MARK: - 迷你开发工具
+    func generateStrongPassword(length: Int = 18) -> String {
+        let chars = Array("ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*-_")
+        return String((0..<length).map { _ in chars.randomElement()! })
+    }
+
+    func formatClipboardJSON(clipboard: ClipboardManager) {
+        let raw = NSPasteboard.general.string(forType: .string) ?? ""
+        guard let data = raw.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]),
+              let pretty = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys]),
+              let out = String(data: pretty, encoding: .utf8) else {
+            showToast("剪贴板内容不是有效 JSON")
+            return
+        }
+        clipboard.copyPlain(out)
+        clipboard.insert(content: out, kind: "text")
+        showToast("JSON 已美化并写回剪贴板")
+    }
+
+    private func postSystemNotification(title: String, body: String) {
+        let escTitle = title.replacingOccurrences(of: "\"", with: "\\\"")
+        let escBody = body.replacingOccurrences(of: "\"", with: "\\\"").replacingOccurrences(of: "\n", with: " ")
+        DispatchQueue.global(qos: .utility).async {
+            ShellRunner.run("/usr/bin/osascript", args: [
+                "-e", "display notification \"\(escBody)\" with title \"\(escTitle)\""
+            ])
+        }
+    }
+}
