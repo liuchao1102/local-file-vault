@@ -83,7 +83,7 @@ struct PopoverView: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            VisualEffectBackdrop().ignoresSafeArea()
+            VisualEffectBackdrop()
 
             VStack(spacing: 0) {
                 headerBar
@@ -127,9 +127,10 @@ struct PopoverView: View {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .frame(width: 396, height: 556)
+        .frame(width: 404, height: 584)
+        .clipped()
         .animation(.easeOut(duration: 0.18), value: actions.toastMessage)
-        .onChange(of: ui.selectedTab) { tab in
+        .onChange(of: ui.selectedTab) { _, tab in
             if tab == .processes { monitor.refreshTopProcesses() }
             if tab == .tools { actions.refreshListeningPorts() }
             if tab == .vault { vault.refresh() }
@@ -821,7 +822,7 @@ struct PopoverView: View {
                         TextField("时间戳（秒/毫秒）", text: $ui.timestampInput)
                             .textFieldStyle(.roundedBorder)
                             .font(.system(size: 11, design: .monospaced))
-                            .onChange(of: ui.timestampInput) { _ in ui.updateTimestampConversion() }
+                            .onChange(of: ui.timestampInput) { _, _ in ui.updateTimestampConversion() }
                         Button("当前") {
                             ui.timestampInput = "\(Int(Date().timeIntervalSince1970))"
                             ui.updateTimestampConversion()

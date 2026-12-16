@@ -140,7 +140,9 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
     }
 
     private func setupPopover() {
+        let size = NSSize(width: 404, height: 584)
         popover = NSPopover()
+        popover.contentSize = size
         popover.behavior = .transient
         popover.animates = true
         popover.delegate = self
@@ -162,7 +164,12 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
                 NSApp.terminate(nil)
             }
         )
-        popover.contentViewController = NSHostingController(rootView: rootView)
+        let hc = NSHostingController(rootView: rootView)
+        hc.preferredContentSize = size
+        if #available(macOS 13.0, *) {
+            hc.sizingOptions = []
+        }
+        popover.contentViewController = hc
     }
 
     @objc private func handleStatusClick(_ sender: Any?) {
