@@ -89,6 +89,7 @@ final class PopoverUIState: ObservableObject {
     @Published var wellnessMode: String = "pomodoro" // "pomodoro" | "timer" | "water"
     @Published var cleanerSubTab: String = "caches"  // "caches" | "large" | "tools"
     @Published var showLyricsDrawer: Bool = false
+    @Published var showTranslatorModal: Bool = false
     @Published var pendingConfirm: PendingConfirmAction? = nil
     @Published var clipQuery: String = ""
     @Published var showScratchpad: Bool = false
@@ -426,6 +427,11 @@ struct PopoverView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .transition(.opacity)
             }
+
+            // 快捷多语种翻译液态玻璃面板
+            if ui.showTranslatorModal {
+                translatorModalOverlay
+            }
         }
         .frame(width: 448, height: 676)
         .clipped()
@@ -688,8 +694,18 @@ struct PopoverView: View {
                 quickMiniTile(icon: "text.viewfinder", title: "截图 OCR", tint: Color(red: 0.30, green: 0.64, blue: 1.0)) {
                     actions.captureAndOCR(onClosePopover: onClosePopover, clipboard: clipboard)
                 }
-                quickMiniTile(icon: "eyedropper.halffull", title: "屏幕取色", tint: Color(red: 0.68, green: 0.46, blue: 1.0)) {
-                    actions.pickScreenColor(onClosePopover: onClosePopover, clipboard: clipboard)
+                quickMiniTile(icon: "character.bubble.fill", title: "快捷翻译", tint: Color(red: 0.56, green: 0.44, blue: 1.0)) {
+                    if actions.translateInput.isEmpty,
+                       let clip = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                       !clip.isEmpty, clip.count <= 600 {
+                        actions.translateInput = clip
+                    }
+                    withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
+                        ui.showTranslatorModal = true
+                    }
+                    if !actions.translateInput.isEmpty && actions.translateOutput.isEmpty {
+                        actions.performTranslate()
+                    }
                 }
                 quickMiniTile(icon: "camera.viewfinder", title: "截图存库", tint: Color(red: 0.16, green: 0.82, blue: 0.74)) {
                     actions.captureToVault(onClosePopover: onClosePopover, vault: vault)
@@ -1349,6 +1365,193 @@ struct PopoverView: View {
             .liquidGlassInteractiveCard(cornerRadius: 13, tint: nil, isDark: isDark)
         }
         .buttonStyle(TactilePressStyle())
+    }
+
+    // MARK: - 快捷多语种翻译液态玻璃弹窗（支持中/英/日/韩/法/德/西/俄智能互译）
+    private var translatorModalOverlay: some View {
+        ZStack {
+            Color.black.opacity(isDark ? 0.46 : 0.24)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    withAnimation(.easeOut(duration: 0.16)) { ui.showTranslatorModal = false }
+                }
+
+            VStack(spacing: 10) {
+                HStack(spacing: 8) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(LinearGradient(colors: [Color(red: 0.58, green: 0.44, blue: 1.0), Color(red: 0.32, green: 0.56, blue: 1.0)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                        Image(systemName: "character.bubble.fill")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundColor(.white)
+                    }
+                    .frame(width: 26, height: 26)
+
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("快捷翻译")
+                            .font(.system(size: 13, weight: .semibold))
+                        Text(actions.translateDetectedLabel.isEmpty ? "支持中/英/日/韩/法/德/西/俄互译" : "已识别源语言：\(actions.translateDetectedLabel)")
+                            .font(.system(size: 9.5))
+                            .foregroundColor(.secondary)
+                    }
+
+                    Spacer()
+
+                    Button {
+                        withAnimation(.easeOut(duration: 0.16)) { ui.showTranslatorModal = false }
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 16))
+                            .foregroundColor(.secondary.opacity(0.8))
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                // 语言选择栏 + 一键互换
+                HStack(spacing: 6) {
+                    Picker("", selection: $actions.translateFromLang) {
+                        ForEach(SystemActions.translateLangs, id: \.code) { item in
+                            Text(item.name).tag(item.code)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .frame(maxWidth: .infinity)
+
+                    Button {
+                        actions.swapTranslateLanguages()
+                    } label: {
+                        Image(systemName: "arrow.left.arrow.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(.primary)
+                            .frame(width: 28, height: 24)
+                            .background(Capsule().fill(isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.06)))
+                    }
+                    .buttonStyle(TactilePressStyle())
+                    .help("互换语言")
+
+                    Picker("", selection: $actions.translateToLang) {
+                        ForEach(SystemActions.translateTargetLangs, id: \.code) { item in
+                            Text(item.name).tag(item.code)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .frame(maxWidth: .infinity)
+                    .onChange(of: actions.translateToLang) { _, _ in
+                        if !actions.translateInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            actions.performTranslate()
+                        }
+                    }
+                }
+
+                // 输入框
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("原文")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundColor(.secondary)
+                        Spacer()
+                        Button("粘贴剪贴板") {
+                            if let clip = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines), !clip.isEmpty {
+                                actions.translateInput = clip
+                                actions.performTranslate()
+                            } else {
+                                actions.showToast("剪贴板暂无文本")
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundColor(Color(red: 0.42, green: 0.72, blue: 1.0))
+
+                        if !actions.translateInput.isEmpty {
+                            Button("清空") {
+                                actions.translateInput = ""
+                                actions.translateOutput = ""
+                                actions.translateDetectedLabel = ""
+                            }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 10))
+                            .foregroundColor(.secondary)
+                        }
+                    }
+
+                    TextEditor(text: $actions.translateInput)
+                        .font(.system(size: 12))
+                        .scrollContentBackground(.hidden)
+                        .padding(6)
+                        .frame(height: 82)
+                        .liquidGlassWell(cornerRadius: 10, isDark: isDark)
+                }
+
+                // 翻译操作按钮
+                Button {
+                    actions.performTranslate()
+                } label: {
+                    HStack(spacing: 6) {
+                        if actions.isTranslating {
+                            ProgressView().scaleEffect(0.58).frame(width: 12, height: 12)
+                        } else {
+                            Image(systemName: "sparkles")
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        Text(actions.isTranslating ? "正在翻译…" : "立即翻译")
+                            .font(.system(size: 11.5, weight: .semibold))
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 7.5)
+                    .foregroundColor(.white)
+                    .background(
+                        Capsule().fill(LinearGradient(colors: [Color(red: 0.48, green: 0.40, blue: 1.0), Color(red: 0.22, green: 0.58, blue: 1.0)], startPoint: .leading, endPoint: .trailing))
+                    )
+                    .shadow(color: Color(red: 0.36, green: 0.50, blue: 1.0).opacity(0.36), radius: 7, y: 2)
+                }
+                .buttonStyle(TactilePressStyle())
+                .disabled(actions.isTranslating)
+
+                // 译文结果区
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("译文")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundColor(.secondary)
+                        Spacer()
+                        if !actions.translateOutput.isEmpty {
+                            Button {
+                                clipboard.copyPlain(actions.translateOutput)
+                                clipboard.insert(content: actions.translateOutput, kind: "text")
+                                actions.showToast("已复制译文到剪贴板")
+                            } label: {
+                                HStack(spacing: 3) {
+                                    Image(systemName: "doc.on.doc").font(.system(size: 9.5))
+                                    Text("复制译文").font(.system(size: 10, weight: .semibold))
+                                }
+                                .foregroundColor(Color(red: 0.26, green: 0.84, blue: 0.62))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    ScrollView(.vertical, showsIndicators: false) {
+                        Text(actions.translateOutput.isEmpty ? "翻译结果将显示在这里…" : actions.translateOutput)
+                            .font(.system(size: 12))
+                            .foregroundColor(actions.translateOutput.isEmpty ? .secondary.opacity(0.65) : .primary)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(8)
+                    }
+                    .frame(height: 88)
+                    .liquidGlassWell(cornerRadius: 10, isDark: isDark)
+                }
+            }
+            .padding(16)
+            .frame(width: 386)
+            .liquidGlassCard(cornerRadius: 20, isDark: isDark)
+            .shadow(color: .black.opacity(0.45), radius: 26, y: 10)
+            .transition(.scale(scale: 0.94).combined(with: .opacity))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .transition(.opacity)
     }
 
     // MARK: - Tab 2: 全部应用程序（单击打开 · 右键编辑 / 同步进 Vault）
@@ -3300,14 +3503,14 @@ private extension View {
             )
     }
 
-    /// Apple 原生交互式 Liquid Glass 磁贴（悬停与按压自带真实液态流光与光学折射）
+    /// Apple 原生 Liquid Glass 磁贴（使用非拦截型 .regular 液态玻璃，保留真实光学折射且 100% 不吞 Button 点击）
     @ViewBuilder
     func liquidGlassInteractiveCard(cornerRadius: CGFloat = 12, tint: Color? = nil, isDark: Bool) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         if #available(macOS 26.0, *) {
             if let tint = tint {
                 self
-                    .glassEffect(.regular.tint(tint).interactive(), in: shape)
+                    .glassEffect(.regular.tint(tint), in: shape)
                     .overlay(
                         shape.stroke(
                             LinearGradient(
@@ -3319,9 +3522,10 @@ private extension View {
                         )
                         .allowsHitTesting(false)
                     )
+                    .contentShape(shape)
             } else {
                 self
-                    .glassEffect(.regular.interactive(), in: shape)
+                    .glassEffect(.regular, in: shape)
                     .overlay(
                         shape.stroke(
                             LinearGradient(
@@ -3333,6 +3537,7 @@ private extension View {
                         )
                         .allowsHitTesting(false)
                     )
+                    .contentShape(shape)
             }
         } else {
             self
@@ -3351,31 +3556,26 @@ private extension View {
                     )
                     .allowsHitTesting(false)
                 )
+                .contentShape(shape)
         }
     }
 
-    /// Apple 原生 Liquid Glass 胶囊（直接作用于按钮标签，确保视觉纯正且交互灵敏）
+    /// Apple 原生 Liquid Glass 胶囊（禁用 .interactive() 防止 macOS 26/27 ScrollView 内吞点击，视觉质感 100% 保留）
     @ViewBuilder
     func liquidGlassCapsule(tint: Color? = nil, clear: Bool = false, interactive: Bool = true, isDark: Bool) -> some View {
         if #available(macOS 26.0, *) {
             if clear {
-                if interactive {
-                    self.glassEffect(.clear.interactive(), in: Capsule())
-                } else {
-                    self.glassEffect(.clear, in: Capsule())
-                }
+                self
+                    .glassEffect(.clear, in: Capsule())
+                    .contentShape(Capsule())
             } else if let tint = tint {
-                if interactive {
-                    self.glassEffect(.regular.tint(tint).interactive(), in: Capsule())
-                } else {
-                    self.glassEffect(.regular.tint(tint), in: Capsule())
-                }
+                self
+                    .glassEffect(.regular.tint(tint), in: Capsule())
+                    .contentShape(Capsule())
             } else {
-                if interactive {
-                    self.glassEffect(.regular.interactive(), in: Capsule())
-                } else {
-                    self.glassEffect(.regular, in: Capsule())
-                }
+                self
+                    .glassEffect(.regular, in: Capsule())
+                    .contentShape(Capsule())
             }
         } else {
             self
@@ -3383,6 +3583,7 @@ private extension View {
                     Capsule().fill(tint ?? (clear ? (isDark ? Color.black.opacity(0.24) : Color.black.opacity(0.055)) : (isDark ? Color.white.opacity(0.09) : Color.white.opacity(0.8))))
                         .allowsHitTesting(false)
                 )
+                .contentShape(Capsule())
         }
     }
 

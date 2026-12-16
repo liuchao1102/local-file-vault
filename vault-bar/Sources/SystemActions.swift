@@ -78,6 +78,35 @@ final class SystemActions: ObservableObject {
 
     @Published var timerTickPulse: Int = 0
 
+    // 快捷多语种翻译
+    static let translateLangs: [(code: String, name: String)] = [
+        ("auto", "自动检测"),
+        ("zh-CN", "简体中文"),
+        ("en", "English"),
+        ("ja", "日本語"),
+        ("ko", "한국어"),
+        ("fr", "Français"),
+        ("de", "Deutsch"),
+        ("es", "Español"),
+        ("ru", "Русский")
+    ]
+    static let translateTargetLangs: [(code: String, name: String)] = [
+        ("zh-CN", "简体中文"),
+        ("en", "English"),
+        ("ja", "日本語"),
+        ("ko", "한국어"),
+        ("fr", "Français"),
+        ("de", "Deutsch"),
+        ("es", "Español"),
+        ("ru", "Русский")
+    ]
+    @Published var translateInput: String = ""
+    @Published var translateOutput: String = ""
+    @Published var translateFromLang: String = "auto"
+    @Published var translateToLang: String = "zh-CN"
+    @Published var translateDetectedLabel: String = ""
+    @Published var isTranslating: Bool = false
+
     private var assertionID: IOPMAssertionID = 0
     private var awakeTimer: Timer?
     private var sharedSecTimer: Timer?
@@ -674,6 +703,125 @@ final class SystemActions: ObservableObject {
                 self.showToast("已取色并复制：\(hex)")
             }
         }
+    }
+
+    // MARK: - 快捷多语种翻译（中 / 英 / 日 / 韩 / 法 / 德 / 西 / 俄，支持自动识别与智能互译）
+    func swapTranslateLanguages() {
+        if translateFromLang == "auto" {
+            let nextFrom = translateToLang
+            let nextTo = (translateToLang == "zh-CN") ? "en" : "zh-CN"
+            translateFromLang = nextFrom
+            translateToLang = nextTo
+        } else {
+            let tmp = translateFromLang
+            translateFromLang = translateToLang
+            translateToLang = tmp
+        }
+        if !translateOutput.isEmpty {
+            let oldOut = translateOutput
+            translateInput = oldOut
+            translateOutput = ""
+            performTranslate()
+        }
+    }
+
+    func performTranslate() {
+        let raw = translateInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else {
+            showToast("请先输入或粘贴需要翻译的文本")
+            return
+        }
+
+        // 自动检测智能翻转：若输入为中文且目标默认也是中文，自动切换为译成英文
+        var target = translateToLang
+        if translateFromLang == "auto" {
+            let hasChinese = raw.range(of: #"[\u4e00-\u9fff]"#, options: .regularExpression) != nil
+            if hasChinese && target == "zh-CN" {
+                target = "en"
+                translateToLang = "en"
+            } else if !hasChinese && target == "en" {
+                target = "zh-CN"
+                translateToLang = "zh-CN"
+            }
+        }
+
+        let source = translateFromLang
+        isTranslating = true
+        translateDetectedLabel = ""
+
+        let encoded = raw.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+        let googleURLStr = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=\(source)&tl=\(target)&dt=t&q=\(encoded)"
+
+        guard let url = URL(string: googleURLStr) else {
+            isTranslating = false
+            return
+        }
+
+        var req = URLRequest(url: url, timeoutInterval: 8.0)
+        req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", forHTTPHeaderField: "User-Agent")
+
+        URLSession.shared.dataTask(with: req) { [weak self] data, _, _ in
+            guard let self = self else { return }
+            if let data = data,
+               let arr = try? JSONSerialization.jsonObject(with: data) as? [Any],
+               let segments = arr.first as? [[Any]] {
+                let translated = segments.compactMap { $0.first as? String }.joined()
+                let detectedCode = (arr.count > 2 ? (arr[2] as? String) : nil) ?? ""
+                if !translated.isEmpty {
+                    DispatchQueue.main.async {
+                        self.translateOutput = translated
+                        self.translateDetectedLabel = Self.langDisplayName(for: detectedCode)
+                        self.isTranslating = false
+                    }
+                    return
+                }
+            }
+            // 回退至 MyMemory 公开翻译接口
+            self.fallbackMyMemoryTranslate(raw: raw, source: source == "auto" ? "autodetect" : source, target: target)
+        }.resume()
+    }
+
+    private func fallbackMyMemoryTranslate(raw: String, source: String, target: String) {
+        let q = raw.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+        let pair = "\(source)|\(target)".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "en|zh-CN"
+        guard let url = URL(string: "https://api.mymemory.translated.net/get?q=\(q)&langpair=\(pair)") else {
+            DispatchQueue.main.async {
+                self.isTranslating = false
+                self.showToast("翻译请求失败，请检查网络连接")
+            }
+            return
+        }
+        URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
+            guard let self = self else { return }
+            var out = ""
+            if let data = data,
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let resp = obj["responseData"] as? [String: Any],
+               let txt = resp["translatedText"] as? String {
+                out = txt
+            }
+            DispatchQueue.main.async {
+                self.isTranslating = false
+                if !out.isEmpty {
+                    self.translateOutput = out
+                } else {
+                    self.showToast("翻译失败，请稍后重试")
+                }
+            }
+        }.resume()
+    }
+
+    private static func langDisplayName(for code: String) -> String {
+        let lower = code.lowercased()
+        if lower.hasPrefix("zh") { return "中文" }
+        if lower.hasPrefix("en") { return "英语" }
+        if lower.hasPrefix("ja") { return "日语" }
+        if lower.hasPrefix("ko") { return "韩语" }
+        if lower.hasPrefix("fr") { return "法语" }
+        if lower.hasPrefix("de") { return "德语" }
+        if lower.hasPrefix("es") { return "西班牙语" }
+        if lower.hasPrefix("ru") { return "俄语" }
+        return code
     }
 
     // MARK: - 网络与端口监听速查
