@@ -3359,11 +3359,13 @@ struct PopoverView: View {
             }
 
             let filtered = clipboard.history.filter { item in
-                ui.clipQuery.isEmpty || item.content.localizedCaseInsensitiveContains(ui.clipQuery)
+                ui.clipQuery.isEmpty
+                    || item.content.localizedCaseInsensitiveContains(ui.clipQuery)
+                    || (item.kind == "image" && "图片 screenshot image".localizedCaseInsensitiveContains(ui.clipQuery))
             }
             sectionCard(title: "最近复制（\(filtered.count)）", icon: "clock.arrow.circlepath") {
                 if filtered.isEmpty {
-                    Text("复制任意文字、链接或文件后将自动记录")
+                    Text("复制任意文字、图片、链接或文件后将自动记录")
                         .font(.system(size: 11.5))
                         .foregroundColor(.secondary)
                         .frame(maxWidth: .infinity, alignment: .center)
@@ -3372,31 +3374,86 @@ struct PopoverView: View {
                     VStack(spacing: 5) {
                         ForEach(filtered.prefix(30)) { item in
                             HStack(spacing: 8) {
-                                ZStack {
-                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                        .fill((item.pinned ? Color.orange : Color.blue).opacity(0.14))
-                                    Image(systemName: item.kind == "url" ? "link" : (item.kind == "file" ? "doc.fill" : "text.alignleft"))
-                                        .font(.system(size: 10))
-                                        .foregroundColor(item.pinned ? .orange : Color(red: 0.44, green: 0.72, blue: 1.0))
+                                if item.kind == "image" {
+                                    // 图片缩略图预览卡片
+                                    Group {
+                                        if let thumb = clipboard.thumbnail(for: item) {
+                                            Image(nsImage: thumb)
+                                                .resizable()
+                                                .aspectRatio(contentMode: .fill)
+                                        } else {
+                                            ZStack {
+                                                Color.purple.opacity(0.18)
+                                                Image(systemName: "photo.fill")
+                                                    .font(.system(size: 13))
+                                                    .foregroundColor(Color(red: 0.68, green: 0.56, blue: 1.0))
+                                            }
+                                        }
+                                    }
+                                    .frame(width: 52, height: 38)
+                                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                            .stroke(Color.white.opacity(isDark ? 0.18 : 0.6), lineWidth: 0.6)
+                                    )
+                                } else {
+                                    ZStack {
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            .fill((item.pinned ? Color.orange : Color.blue).opacity(0.14))
+                                        Image(systemName: item.kind == "url" ? "link" : (item.kind == "file" ? "doc.fill" : "text.alignleft"))
+                                            .font(.system(size: 10))
+                                            .foregroundColor(item.pinned ? .orange : Color(red: 0.44, green: 0.72, blue: 1.0))
+                                    }
+                                    .frame(width: 22, height: 22)
                                 }
-                                .frame(width: 22, height: 22)
 
                                 Button {
-                                    clipboard.copyPlain(item.content)
-                                    actions.showToast("已纯文本复制到剪贴板")
+                                    if item.kind == "image" {
+                                        if clipboard.copyImageItem(item) {
+                                            actions.showToast("已复制图片到剪贴板，可直接 ⌘V 粘贴")
+                                        } else {
+                                            actions.showToast("图片文件已失效")
+                                        }
+                                    } else {
+                                        clipboard.copyPlain(item.content)
+                                        actions.showToast("已纯文本复制到剪贴板")
+                                    }
                                 } label: {
-                                    VStack(alignment: .leading, spacing: 1.5) {
-                                        Text(item.content.replacingOccurrences(of: "\n", with: " "))
-                                            .font(.system(size: 11.5))
-                                            .foregroundColor(.primary)
-                                            .lineLimit(2)
-                                        Text(ClipboardManager.relativeTime(item.createdAt))
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        HStack(spacing: 4) {
+                                            if item.kind == "image" {
+                                                Text("图片")
+                                                    .font(.system(size: 8.5, weight: .semibold))
+                                                    .padding(.horizontal, 4.5)
+                                                    .padding(.vertical, 1)
+                                                    .background(Capsule().fill(Color.purple.opacity(isDark ? 0.28 : 0.16)))
+                                                    .foregroundColor(Color(red: 0.72, green: 0.60, blue: 1.0))
+                                            }
+                                            Text(item.content.replacingOccurrences(of: "\n", with: " "))
+                                                .font(.system(size: 11.3, weight: item.kind == "image" ? .medium : .regular))
+                                                .foregroundColor(.primary)
+                                                .lineLimit(item.kind == "image" ? 1 : 2)
+                                        }
+                                        Text(ClipboardManager.relativeTime(item.createdAt) + (item.kind == "image" ? " · 点击复制 · 右键存 Vault" : ""))
                                             .font(.system(size: 9.5))
                                             .foregroundColor(.secondary.opacity(0.8))
                                     }
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                 }
                                 .buttonStyle(TactilePressStyle())
+
+                                if item.kind == "image", let imgURL = clipboard.imageURL(for: item) {
+                                    Button {
+                                        vault.importFiles([imgURL]) { msg in actions.showToast(msg) }
+                                    } label: {
+                                        Image(systemName: "archivebox")
+                                            .font(.system(size: 10.5))
+                                            .foregroundColor(Color(red: 0.34, green: 0.72, blue: 1.0))
+                                            .padding(3)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help("一键存入 Vault 文件库")
+                                }
 
                                 Button {
                                     clipboard.togglePin(item.id)
@@ -3422,6 +3479,37 @@ struct PopoverView: View {
                             .padding(.vertical, 6.5)
                             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(item.pinned ? Color.orange.opacity(0.08) : subCardBg))
                             .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(item.pinned ? Color.orange.opacity(0.24) : Color.clear, lineWidth: 0.6))
+                            .contextMenu {
+                                if item.kind == "image", let imgURL = clipboard.imageURL(for: item) {
+                                    Button("复制图片") {
+                                        if clipboard.copyImageItem(item) {
+                                            actions.showToast("已复制图片到剪贴板")
+                                        }
+                                    }
+                                    Button("存入 Vault 文件库") {
+                                        vault.importFiles([imgURL]) { msg in actions.showToast(msg) }
+                                    }
+                                    Button("打开大图预览") {
+                                        NSWorkspace.shared.open(imgURL)
+                                    }
+                                    Button("在访达中显示") {
+                                        NSWorkspace.shared.activateFileViewerSelecting([imgURL])
+                                    }
+                                    Divider()
+                                } else {
+                                    Button("复制内容") {
+                                        clipboard.copyPlain(item.content)
+                                        actions.showToast("已复制到剪贴板")
+                                    }
+                                    Divider()
+                                }
+                                Button(item.pinned ? "取消置顶" : "置顶该记录") {
+                                    clipboard.togglePin(item.id)
+                                }
+                                Button("删除", role: .destructive) {
+                                    clipboard.removeItem(item.id)
+                                }
+                            }
                         }
                     }
                 }
