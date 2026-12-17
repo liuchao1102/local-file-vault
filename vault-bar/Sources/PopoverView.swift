@@ -178,9 +178,9 @@ struct LANPeerDropCard: View {
                                 endPoint: .bottomTrailing
                             )
                         )
-                    Image(systemName: isDropTargeted ? "tray.and.arrow.down.fill" : "laptopcomputer")
+                    Image(systemName: isDropTargeted ? "tray.and.arrow.down.fill" : (peer.isWebPeer ? "globe" : "laptopcomputer"))
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(isDropTargeted ? .white : Color(red: 0.30, green: 0.84, blue: 0.72))
+                        .foregroundColor(isDropTargeted ? .white : (peer.isWebPeer ? Color(red: 0.36, green: 0.74, blue: 1.0) : Color(red: 0.30, green: 0.84, blue: 0.72)))
                 }
                 .frame(width: 30, height: 30)
                 .allowsHitTesting(false)
@@ -194,14 +194,22 @@ struct LANPeerDropCard: View {
                             .font(.system(size: 11.5, weight: .semibold))
                             .foregroundColor(.primary)
                             .lineLimit(1)
-                        if peer.isWebPeer {
-                            Text(peer.platformLabel)
-                                .font(.system(size: 8.5, weight: .semibold))
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1)
-                                .background(Capsule().fill(Color.blue.opacity(isDark ? 0.26 : 0.14)))
-                                .foregroundColor(Color(red: 0.36, green: 0.74, blue: 1.0))
-                        }
+                        Text(peer.isWebPeer ? "\(peer.platformLabel)·网页端" : "\(peer.platformLabel)·客户端")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(
+                                Capsule().fill(
+                                    peer.isWebPeer
+                                        ? Color.blue.opacity(isDark ? 0.26 : 0.14)
+                                        : Color.green.opacity(isDark ? 0.24 : 0.14)
+                                )
+                            )
+                            .foregroundColor(
+                                peer.isWebPeer
+                                    ? Color(red: 0.38, green: 0.76, blue: 1.0)
+                                    : Color(red: 0.24, green: 0.86, blue: 0.60)
+                            )
                     }
                     Text(isDropTargeted ? "松开立即发送文件给「\(peer.name)」" : "\(peer.host):\(String(peer.port)) · 可直接拖文件到此发送")
                         .font(.system(size: 9.5, design: isDropTargeted ? .default : .monospaced))
@@ -286,6 +294,7 @@ final class PopoverUIState: ObservableObject {
     @Published var qrInput: String = ""
     @Published var lanSubTab: String = "peers" // "peers" | "mobile"
     @Published var lanSearchQuery: String = ""
+    @Published var lanPeerTypeFilter: String = "all" // "all" | "client" | "web"
     @Published var lanEditingNickname: Bool = false
     @Published var lanNicknameDraft: String = ""
     @Published var lanMobileDropTargeted: Bool = false
@@ -4205,7 +4214,7 @@ struct PopoverView: View {
                                 Image(systemName: "magnifyingglass")
                                     .font(.system(size: 10))
                                     .foregroundColor(.secondary)
-                                TextField("搜索局域网用户昵称，或输入对方 IP 直连…", text: $ui.lanSearchQuery)
+                                TextField("搜索昵称 / 客户端 / 网页端，或输入 IP 直连…", text: $ui.lanSearchQuery)
                                     .textFieldStyle(.plain)
                                     .font(.system(size: 10.8))
                                     .onSubmit {
@@ -4281,11 +4290,41 @@ struct PopoverView: View {
                             .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.blue.opacity(isDark ? 0.14 : 0.08)))
                         }
 
-                        // 发现的局域网用户列表（每个用户卡片支持「点击选择」或「直接拖放文件到此卡片发送」）
+                        // 端类型快捷筛选（全部 / 客户端 / 网页端）
+                        let clientCount = lanShare.peers.filter { !$0.isWebPeer }.count
+                        let webCount = lanShare.peers.filter { $0.isWebPeer }.count
+                        HStack(spacing: 5) {
+                            ForEach([
+                                ("all", "全部 \(lanShare.peers.count)"),
+                                ("client", "客户端 \(clientCount)"),
+                                ("web", "网页端 \(webCount)")
+                            ], id: \.0) { key, label in
+                                let active = ui.lanPeerTypeFilter == key
+                                Button {
+                                    withAnimation(.easeOut(duration: 0.14)) { ui.lanPeerTypeFilter = key }
+                                } label: {
+                                    Text(label)
+                                        .font(.system(size: 10, weight: active ? .semibold : .medium))
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 4)
+                                        .foregroundColor(active ? Color(red: 0.36, green: 0.76, blue: 1.0) : .secondary)
+                                        .liquidGlassCapsule(tint: active ? Color.blue.opacity(0.24) : nil, interactive: true, isDark: isDark)
+                                }
+                                .buttonStyle(TactilePressStyle())
+                            }
+                        }
+
+                        // 发现的局域网用户列表（每个用户卡片支持「点击发文件」或「直接拖放文件到此卡片发送」）
                         let filteredPeers = lanShare.peers.filter { p in
+                            if ui.lanPeerTypeFilter == "client" && p.isWebPeer { return false }
+                            if ui.lanPeerTypeFilter == "web" && !p.isWebPeer { return false }
                             let q = ui.lanSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
                             if q.isEmpty { return true }
-                            return p.name.localizedCaseInsensitiveContains(q) || p.host.contains(q)
+                            let typeTag = p.isWebPeer ? "网页端 web" : "客户端 client"
+                            return p.name.localizedCaseInsensitiveContains(q)
+                                || p.host.contains(q)
+                                || p.platformLabel.localizedCaseInsensitiveContains(q)
+                                || typeTag.localizedCaseInsensitiveContains(q)
                         }
 
                         if filteredPeers.isEmpty {
