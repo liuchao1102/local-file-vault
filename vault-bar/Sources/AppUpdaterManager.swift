@@ -94,11 +94,10 @@ final class AppUpdaterManager: NSObject, ObservableObject, URLSessionDownloadDel
             let notes = (obj["body"] as? String) ?? ""
             let publishedAt = (obj["published_at"] as? String) ?? ""
 
+            // 严格按语义化版本号判断：只有远程版本高于本机当前版本时才提示更新，避免同版本号误报
             let isNewerVersion = Self.compareVersions(remoteVer, isGreaterThan: self.currentVersion)
-            let lastAppliedAssetId = UserDefaults.standard.integer(forKey: "VaultBarLastAssetId")
-            let isSameVerNewerBuild = (remoteVer == self.currentVersion) && lastAppliedAssetId > 0 && assetId > lastAppliedAssetId
 
-            if isNewerVersion || isSameVerNewerBuild {
+            if isNewerVersion {
                 let info = AppUpdateInfo(
                     version: remoteVer,
                     tagName: tagName,
@@ -117,10 +116,6 @@ final class AppUpdaterManager: NSObject, ObservableObject, URLSessionDownloadDel
                     }
                 }
             } else {
-                // 记录当前已同步的 assetId，方便同版本号热修复也能被识别
-                if assetId > 0 && lastAppliedAssetId == 0 {
-                    UserDefaults.standard.set(assetId, forKey: "VaultBarLastAssetId")
-                }
                 DispatchQueue.main.async {
                     self.availableUpdate = nil
                     self.statusText = ""
