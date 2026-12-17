@@ -4172,13 +4172,13 @@ struct PopoverView: View {
                                 Button {
                                     if !lanShare.shareURLString.isEmpty {
                                         clipboard.copyPlain(lanShare.shareURLString)
-                                        actions.showToast("已复制 Windows/浏览器互传链接：\(lanShare.shareURLString)")
+                                        actions.showToast("已复制网页互传链接：\(lanShare.shareURLString)")
                                     }
                                 } label: {
                                     HStack(spacing: 3) {
-                                        Image(systemName: "desktopcomputer")
-                                            .font(.system(size: 9))
-                                        Text("Win网页链接")
+                                        Image(systemName: "globe")
+                                            .font(.system(size: 9.2))
+                                        Text("网页链接")
                                             .font(.system(size: 9.8, weight: .medium))
                                     }
                                     .padding(.horizontal, 8)
@@ -4187,7 +4187,7 @@ struct PopoverView: View {
                                     .liquidGlassCapsule(tint: nil, interactive: true, isDark: isDark)
                                 }
                                 .buttonStyle(TactilePressStyle())
-                                .help("复制链接发给 Windows 同事，对方用浏览器打开即可双向互发现与互传文件")
+                                .help("复制链接发给同事或手机，浏览器直接打开即可双向互发现与互传文件")
 
                                 Button {
                                     ui.isPopoverPinned.toggle()
