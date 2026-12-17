@@ -703,9 +703,14 @@ final class SystemActions: ObservableObject {
         ocrResultPanel?.orderOut(nil)
         ocrResultPanel = nil
 
+        let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let w: CGFloat = 404
+        let h: CGFloat = text.isEmpty ? 94 : 268
         let view = OCRResultFloatingView(
             text: text,
             ms: ms,
+            width: w,
+            height: h,
             onCopy: { [weak self] currentText in
                 clipboard.copyPlain(currentText)
                 self?.showToast("已复制 OCR 文本（\(currentText.count) 字）")
@@ -726,12 +731,10 @@ final class SystemActions: ObservableObject {
             }
         )
 
-        let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let w: CGFloat = 390
-        let h: CGFloat = text.isEmpty ? 120 : 256
-        let panel = NSPanel(
-            contentRect: NSRect(x: round(screen.midX - w / 2), y: round(screen.midY - h / 2), width: w, height: h),
-            styleMask: [.borderless, .nonactivatingPanel],
+        let origin = NSPoint(x: round(screen.midX - w / 2), y: round(screen.midY - h / 2))
+        let panel = StickyNotePanel(
+            contentRect: NSRect(origin: origin, size: NSSize(width: w, height: h)),
+            styleMask: [.borderless],
             backing: .buffered,
             defer: false
         )
@@ -743,7 +746,10 @@ final class SystemActions: ObservableObject {
         panel.isOpaque = false
         panel.hasShadow = true
         panel.isMovableByWindowBackground = true
-        panel.contentViewController = NSHostingController(rootView: view)
+        let hc = NSHostingController(rootView: view)
+        panel.contentViewController = hc
+        panel.setContentSize(NSSize(width: w, height: h))
+        panel.setFrameOrigin(origin)
         ocrResultPanel = panel
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
@@ -1272,6 +1278,8 @@ struct OCRResultFloatingView: View {
     @Environment(\.colorScheme) private var colorScheme
     let text: String
     let ms: Int
+    let width: CGFloat
+    let height: CGFloat
     var onCopy: (String) -> Void
     var onTranslate: (String) -> Void
     var onClose: () -> Void
@@ -1281,72 +1289,77 @@ struct OCRResultFloatingView: View {
     var body: some View {
         ZStack {
             VisualEffectBackdrop(isDark: isDark)
-            (isDark ? Color(red: 0.08, green: 0.095, blue: 0.14).opacity(0.76) : Color.white.opacity(0.88))
+            (isDark ? Color(red: 0.08, green: 0.095, blue: 0.14).opacity(0.78) : Color.white.opacity(0.90))
 
             VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
+                HStack(spacing: 9) {
                     ZStack {
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
                             .fill(LinearGradient(colors: [Color(red: 0.24, green: 0.62, blue: 1.0), Color(red: 0.44, green: 0.44, blue: 1.0)], startPoint: .topLeading, endPoint: .bottomTrailing))
                         Image(systemName: "text.viewfinder")
-                            .font(.system(size: 13, weight: .semibold))
+                            .font(.system(size: 13.5, weight: .semibold))
                             .foregroundColor(.white)
                     }
-                    .frame(width: 26, height: 26)
+                    .frame(width: 28, height: 28)
 
-                    VStack(alignment: .leading, spacing: 1) {
+                    VStack(alignment: .leading, spacing: 1.5) {
                         Text(text.isEmpty ? "未识别到文字" : "截图识字 OCR 完成")
-                            .font(.system(size: 12.5, weight: .semibold))
+                            .font(.system(size: 13, weight: .semibold))
                             .foregroundColor(.primary)
+                            .fixedSize(horizontal: true, vertical: false)
                         Text(text.isEmpty ? "请框选包含清晰文字的区域重试" : "耗时 \(ms)ms · 共 \(text.count) 字 · 已自动写入剪贴板")
-                            .font(.system(size: 9.8))
+                            .font(.system(size: 10.2))
                             .foregroundColor(.secondary)
+                            .lineLimit(1)
                     }
-                    Spacer()
+                    Spacer(minLength: 6)
                     Button(action: onClose) {
                         Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 15))
+                            .font(.system(size: 16))
                             .foregroundColor(.secondary.opacity(0.85))
                     }
                     .buttonStyle(.plain)
+                    .help("关闭窗口")
                 }
 
                 if !text.isEmpty {
                     ScrollView {
                         Text(text)
-                            .font(.system(size: 12))
+                            .font(.system(size: 12.5))
+                            .lineSpacing(3)
                             .foregroundColor(.primary)
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(9)
+                            .padding(10)
                     }
-                    .frame(maxHeight: 150)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(isDark ? Color.white.opacity(0.07) : Color.black.opacity(0.05)))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.05)))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.06), lineWidth: 0.6))
 
-                    HStack(spacing: 8) {
+                    HStack(spacing: 9) {
                         Button {
                             onCopy(text)
                         } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "doc.on.doc.fill").font(.system(size: 10.5))
-                                Text("复制全文").font(.system(size: 11.5, weight: .semibold))
+                            HStack(spacing: 5) {
+                                Image(systemName: "doc.on.doc.fill").font(.system(size: 11))
+                                Text("复制全文").font(.system(size: 12, weight: .semibold)).fixedSize(horizontal: true, vertical: false)
                             }
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6.5)
+                            .padding(.vertical, 7.5)
                             .foregroundColor(.primary)
-                            .background(Capsule().fill(isDark ? Color.white.opacity(0.12) : Color.black.opacity(0.07)))
+                            .background(Capsule().fill(isDark ? Color.white.opacity(0.13) : Color.black.opacity(0.07)))
                         }
                         .buttonStyle(.plain)
 
                         Button {
                             onTranslate(text)
                         } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "character.bubble.fill").font(.system(size: 10.5))
-                                Text("极速翻译").font(.system(size: 11.5, weight: .semibold))
+                            HStack(spacing: 5) {
+                                Image(systemName: "character.bubble.fill").font(.system(size: 11))
+                                Text("极速翻译").font(.system(size: 12, weight: .semibold)).fixedSize(horizontal: true, vertical: false)
                             }
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6.5)
+                            .padding(.vertical, 7.5)
                             .foregroundColor(.white)
                             .background(Capsule().fill(LinearGradient(colors: [Color(red: 0.48, green: 0.40, blue: 1.0), Color(red: 0.22, green: 0.58, blue: 1.0)], startPoint: .leading, endPoint: .trailing)))
                         }
@@ -1354,8 +1367,9 @@ struct OCRResultFloatingView: View {
                     }
                 }
             }
-            .padding(13)
+            .padding(14)
         }
+        .frame(width: width, height: height)
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)

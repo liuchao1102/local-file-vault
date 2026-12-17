@@ -769,10 +769,11 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
         let view = IncomingTransferOfferView(manager: self, offer: offer)
         let hc = NSHostingController(rootView: view)
         let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let w: CGFloat = 356
-        let h: CGFloat = 188
+        let w: CGFloat = 372
+        let h: CGFloat = 196
+        let origin = NSPoint(x: screen.maxX - w - 18, y: screen.maxY - h - 18)
         let panel = StickyNotePanel(
-            contentRect: NSRect(x: screen.maxX - w - 18, y: screen.maxY - h - 18, width: w, height: h),
+            contentRect: NSRect(origin: origin, size: NSSize(width: w, height: h)),
             styleMask: [.borderless],
             backing: .buffered,
             defer: false
@@ -784,7 +785,10 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
         panel.backgroundColor = .clear
         panel.isOpaque = false
         panel.hasShadow = true
+        panel.isMovableByWindowBackground = true
         panel.contentViewController = hc
+        panel.setContentSize(NSSize(width: w, height: h))
+        panel.setFrameOrigin(origin)
         self.offerPanel = panel
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
@@ -2858,6 +2862,7 @@ struct IncomingTransferOfferView: View {
             }
             .padding(14)
         }
+        .frame(width: 372, height: 196)
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
