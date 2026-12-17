@@ -194,6 +194,14 @@ struct LANPeerDropCard: View {
                             .font(.system(size: 11.5, weight: .semibold))
                             .foregroundColor(.primary)
                             .lineLimit(1)
+                        if peer.isWebPeer {
+                            Text(peer.platformLabel)
+                                .font(.system(size: 8.5, weight: .semibold))
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Capsule().fill(Color.blue.opacity(isDark ? 0.26 : 0.14)))
+                                .foregroundColor(Color(red: 0.36, green: 0.74, blue: 1.0))
+                        }
                     }
                     Text(isDropTargeted ? "松开立即发送文件给「\(peer.name)」" : "\(peer.host):\(String(peer.port)) · 可直接拖文件到此发送")
                         .font(.system(size: 9.5, design: isDropTargeted ? .default : .monospaced))
@@ -321,6 +329,8 @@ struct PopoverView: View {
     @ObservedObject var music: MusicPlayerManager
     @ObservedObject var stickyNotes: StickyNotesManager
     @ObservedObject var lanShare: LANShareManager
+    @ObservedObject var audioBT: AudioBluetoothManager
+    @ObservedObject var updater: AppUpdaterManager
     @ObservedObject var vault: VaultBridge
     @ObservedObject var appLauncher: AppLauncherManager
     @ObservedObject var ui: PopoverUIState
@@ -997,15 +1007,23 @@ struct PopoverView: View {
                 quickMiniTile(icon: "scroll.fill", title: "长截图", tint: Color(red: 1.0, green: 0.56, blue: 0.24)) {
                     ScrollingCaptureManager.shared.start(onClosePopover: onClosePopover, vault: vault, actions: actions)
                 }
-                quickMiniTile(icon: "camera.viewfinder", title: "截图存库", tint: Color(red: 0.16, green: 0.82, blue: 0.74)) {
-                    actions.captureToVault(onClosePopover: onClosePopover, vault: vault)
+                quickMiniTile(icon: "pin.fill", title: "贴图标注", tint: Color(red: 0.16, green: 0.82, blue: 0.74)) {
+                    PinCaptureManager.shared.startCaptureAndPin(onClosePopover: onClosePopover, vault: vault, actions: actions)
                 }
                 .contextMenu {
+                    Button("截图贴在屏幕上 / 红框箭头马赛克") {
+                        PinCaptureManager.shared.startCaptureAndPin(onClosePopover: onClosePopover, vault: vault, actions: actions)
+                    }
                     Button("区域截图直存 Vault") {
                         actions.captureToVault(onClosePopover: onClosePopover, vault: vault)
                     }
                     Button("滚动长截图（自动/手动拼接）") {
                         ScrollingCaptureManager.shared.start(onClosePopover: onClosePopover, vault: vault, actions: actions)
+                    }
+                    Divider()
+                    Button("关闭全部桌面贴图") {
+                        PinCaptureManager.shared.closeAllPins()
+                        actions.showToast("已关闭全部桌面贴图")
                     }
                 }
             }
@@ -1507,6 +1525,8 @@ struct PopoverView: View {
                         }
                         .buttonStyle(TactilePressStyle())
                         .help(ui.showLyricsDrawer ? "收起同步歌词" : "展开完整同步歌词")
+
+                        audioBluetoothCompactButton
                     }
                 }
 
@@ -1663,9 +1683,12 @@ struct PopoverView: View {
 
                         Spacer(minLength: 4)
 
+                        audioBluetoothCompactButton
+
                         Button {
                             music.refreshNowPlaying()
-                            actions.showToast("已重新检测本机播放器")
+                            audioBT.refreshAll(forceBT: true)
+                            actions.showToast("已重新检测播放器与音频设备")
                         } label: {
                             Image(systemName: "arrow.clockwise")
                                 .font(.system(size: 10.5, weight: .semibold))
@@ -1674,7 +1697,7 @@ struct PopoverView: View {
                                 .background(Circle().fill(isDark ? Color.white.opacity(0.09) : Color.black.opacity(0.055)))
                         }
                         .buttonStyle(TactilePressStyle())
-                        .help("检测正在运行的音乐播放器")
+                        .help("检测正在运行的音乐播放器与蓝牙电量")
                     }
 
                     if !music.installedPlayers.isEmpty {
@@ -1753,6 +1776,65 @@ struct PopoverView: View {
             .allowsHitTesting(false)
         )
         .liquidGlassCard(cornerRadius: 17, isDark: isDark)
+    }
+
+    /// 音频输出一键切换 & AirPods/蓝牙键鼠电量菜单按钮（嵌入音乐卡片，零额外高度）
+    private var audioBluetoothCompactButton: some View {
+        Menu {
+            Section("音频输出设备（点击一键切换）") {
+                if audioBT.outputDevices.isEmpty {
+                    Text("未检测到音频输出设备")
+                } else {
+                    ForEach(audioBT.outputDevices) { dev in
+                        Button {
+                            audioBT.selectOutputDevice(dev) { ok in
+                                actions.showToast(ok ? "音频输出已切换至：\(dev.name)" : "切换音频输出失败")
+                            }
+                        } label: {
+                            Label(dev.isDefault ? "✓ \(dev.name)" : dev.name, systemImage: dev.symbol)
+                        }
+                    }
+                }
+            }
+
+            Divider()
+
+            Section("蓝牙设备实时电量") {
+                if audioBT.bluetoothDevices.isEmpty {
+                    Text("当前无已连接的带电量蓝牙外设")
+                } else {
+                    ForEach(audioBT.bluetoothDevices) { bt in
+                        Label("\(bt.name) · \(bt.summary)", systemImage: bt.icon)
+                    }
+                }
+            }
+
+            Divider()
+
+            Button {
+                audioBT.refreshAll(forceBT: true)
+                actions.showToast("已刷新音频输出与蓝牙电量")
+            } label: {
+                Label("刷新音频与蓝牙电量", systemImage: "arrow.clockwise")
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: audioBT.currentOutputSymbol)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(Color(red: 0.36, green: 0.78, blue: 1.0))
+                if let badge = audioBT.activeBluetoothBatteryBadge {
+                    Text(badge)
+                        .font(.system(size: 8.8, weight: .semibold, design: .monospaced))
+                        .foregroundColor(Color(red: 0.24, green: 0.86, blue: 0.58))
+                }
+            }
+            .padding(.horizontal, audioBT.activeBluetoothBatteryBadge != nil ? 6 : 0)
+            .frame(minWidth: 24, minHeight: 24)
+            .background(Capsule().fill(isDark ? Color.white.opacity(0.09) : Color.black.opacity(0.06)))
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help("切换音频输出（当前：\(audioBT.currentOutputName)）· 查看 AirPods/蓝牙键鼠电量")
     }
 
     /// 紧凑 4 列效率快手磁贴（与下方 4×2 控制中心严格对齐）
@@ -3486,6 +3568,36 @@ struct PopoverView: View {
                                             actions.showToast("已复制图片到剪贴板")
                                         }
                                     }
+                                    Button("贴在屏幕上 / 红框箭头马赛克标注") {
+                                        onClosePopover()
+                                        PinCaptureManager.shared.pinImageFile(at: imgURL, vault: vault, actions: actions)
+                                    }
+                                    Divider()
+                                    Button("OCR 识别图中文字") {
+                                        actions.ocrImageFile(imgURL, clipboard: clipboard)
+                                    }
+                                    Button("截图翻译（识别并翻译图中文字）") {
+                                        actions.translateImageFile(imgURL) {
+                                            ui.showStickyNotesModal = false
+                                            ui.showTranslatorModal = true
+                                        }
+                                    }
+                                    Menu("发给局域网在线用户") {
+                                        if lanShare.peers.isEmpty {
+                                            Button("暂无在线用户（点击前往发现）") {
+                                                ui.selectedTab = .tools
+                                                ui.lanSubTab = "peers"
+                                                lanShare.refreshPeers()
+                                            }
+                                        } else {
+                                            ForEach(lanShare.peers) { peer in
+                                                Button("\(peer.name) (\(peer.isWebPeer ? peer.platformLabel : peer.host))") {
+                                                    lanShare.sendFiles([imgURL], to: peer)
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Divider()
                                     Button("存入 Vault 文件库") {
                                         vault.importFiles([imgURL]) { msg in actions.showToast(msg) }
                                     }
@@ -3497,9 +3609,34 @@ struct PopoverView: View {
                                     }
                                     Divider()
                                 } else {
-                                    Button("复制内容") {
+                                    Button("复制纯文本") {
                                         clipboard.copyPlain(item.content)
                                         actions.showToast("已复制到剪贴板")
+                                    }
+                                    Button("快捷翻译") {
+                                        actions.translateFromLang = "auto"
+                                        actions.translateInput = item.content
+                                        actions.translateOutput = ""
+                                        ui.showStickyNotesModal = false
+                                        ui.showTranslatorModal = true
+                                        actions.performTranslate()
+                                    }
+                                    Button("转为便签") {
+                                        let firstLine = item.content.split(separator: "\n").first.map(String.init) ?? "剪贴便签"
+                                        let title = String(firstLine.trimmingCharacters(in: .whitespaces).prefix(14))
+                                        let note = stickyNotes.createNote(colorKey: "amber")
+                                        stickyNotes.updateNote(id: note.id, title: title.isEmpty ? "剪贴便签" : title, content: item.content)
+                                        ui.showTranslatorModal = false
+                                        ui.showStickyNotesModal = true
+                                        actions.showToast("已转为新便签")
+                                    }
+                                    Button("转为桌面悬浮便签") {
+                                        let firstLine = item.content.split(separator: "\n").first.map(String.init) ?? "剪贴便签"
+                                        let title = String(firstLine.trimmingCharacters(in: .whitespaces).prefix(14))
+                                        let note = stickyNotes.createNote(colorKey: "blue")
+                                        stickyNotes.updateNote(id: note.id, title: title.isEmpty ? "剪贴便签" : title, content: item.content)
+                                        stickyNotes.openFloatingWindow(id: note.id)
+                                        actions.showToast("已创建桌面悬浮便签")
                                     }
                                     Divider()
                                 }
@@ -4024,6 +4161,26 @@ struct PopoverView: View {
                                 .buttonStyle(TactilePressStyle())
 
                                 Button {
+                                    if !lanShare.shareURLString.isEmpty {
+                                        clipboard.copyPlain(lanShare.shareURLString)
+                                        actions.showToast("已复制 Windows/浏览器互传链接：\(lanShare.shareURLString)")
+                                    }
+                                } label: {
+                                    HStack(spacing: 3) {
+                                        Image(systemName: "desktopcomputer")
+                                            .font(.system(size: 9))
+                                        Text("Win网页链接")
+                                            .font(.system(size: 9.8, weight: .medium))
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4.5)
+                                    .foregroundColor(.primary)
+                                    .liquidGlassCapsule(tint: nil, interactive: true, isDark: isDark)
+                                }
+                                .buttonStyle(TactilePressStyle())
+                                .help("复制链接发给 Windows 同事，对方用浏览器打开即可双向互发现与互传文件")
+
+                                Button {
                                     ui.isPopoverPinned.toggle()
                                     actions.showToast(ui.isPopoverPinned ? "已钉住窗口，方便拖拽多个文件发送" : "已取消钉住")
                                 } label: {
@@ -4482,42 +4639,87 @@ struct PopoverView: View {
 
     // MARK: - Footer Bar
     private var footerBar: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 6) {
             Button {
                 actions.toggleLaunchAtLogin()
             } label: {
-                HStack(spacing: 5) {
+                HStack(spacing: 4.5) {
                     Circle()
                         .fill(actions.launchAtLogin ? Color(red: 0.22, green: 0.85, blue: 0.56) : Color.secondary.opacity(0.4))
-                        .frame(width: 6.5, height: 6.5)
-                    Text("开机自启")
-                        .font(.system(size: 11, weight: .medium))
+                        .frame(width: 6, height: 6)
+                    Text("自启")
+                        .font(.system(size: 10.5, weight: .medium))
                         .foregroundColor(actions.launchAtLogin ? .primary : .secondary)
                 }
-                .padding(.horizontal, 9)
+                .padding(.horizontal, 8)
                 .padding(.vertical, 4.5)
                 .liquidGlassCapsule(tint: actions.launchAtLogin ? Color.green.opacity(0.18) : nil, interactive: true, isDark: isDark)
             }
             .buttonStyle(TactilePressStyle())
+            .help("开机自动启动 Vault Bar")
 
             Button {
                 onClosePopover()
                 PermissionManager.shared.presentOnboardingWindow { }
             } label: {
-                HStack(spacing: 4) {
+                HStack(spacing: 3.5) {
                     Image(systemName: "checkmark.shield.fill")
-                        .font(.system(size: 10))
+                        .font(.system(size: 9.5))
                         .foregroundColor(Color(red: 0.34, green: 0.72, blue: 1.0))
                     Text("权限")
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundColor(.secondary)
                 }
-                .padding(.horizontal, 8)
+                .padding(.horizontal, 7.5)
                 .padding(.vertical, 4.5)
                 .liquidGlassCapsule(tint: nil, interactive: true, isDark: isDark)
             }
             .buttonStyle(TactilePressStyle())
             .help("检查并一键开启 Vault Bar 所需系统权限")
+
+            // 一键热更新按钮（有新版时蓝光高亮提示，点击直接下载并自动替换重启）
+            Button {
+                if updater.isDownloading {
+                    updater.cancelDownload()
+                } else if updater.availableUpdate != nil {
+                    updater.downloadAndInstallUpdate()
+                } else {
+                    updater.checkForUpdates(silent: false)
+                }
+            } label: {
+                HStack(spacing: 3.5) {
+                    if updater.isChecking || updater.isInstalling {
+                        ProgressView().scaleEffect(0.45).frame(width: 10, height: 10)
+                    } else {
+                        Image(systemName: updater.availableUpdate != nil ? "arrow.down.circle.fill" : "arrow.triangle.2.circlepath")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundColor(updater.availableUpdate != nil ? .white : Color(red: 0.36, green: 0.76, blue: 1.0))
+                    }
+                    if updater.isDownloading {
+                        Text("\(Int(updater.downloadProgress * 100))%")
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    } else if updater.isInstalling {
+                        Text("安装中")
+                            .font(.system(size: 10, weight: .semibold))
+                    } else if let upd = updater.availableUpdate {
+                        Text("更新 v\(upd.version)")
+                            .font(.system(size: 10, weight: .semibold))
+                    } else {
+                        Text("更新")
+                            .font(.system(size: 10.5, weight: .medium))
+                    }
+                }
+                .foregroundColor(updater.availableUpdate != nil || updater.isDownloading ? .white : .secondary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4.5)
+                .liquidGlassCapsule(
+                    tint: (updater.availableUpdate != nil || updater.isDownloading) ? Color(red: 0.18, green: 0.56, blue: 1.0).opacity(0.88) : nil,
+                    interactive: true,
+                    isDark: isDark
+                )
+            }
+            .buttonStyle(TactilePressStyle())
+            .help(updater.availableUpdate != nil ? "点击一键下载并自动安装最新版本（v\(updater.availableUpdate!.version)）" : "当前版本 v\(updater.currentVersion) · 点击检查新版本")
 
             Spacer()
 
@@ -4535,14 +4737,14 @@ struct PopoverView: View {
                     }
                 }
             } label: {
-                HStack(spacing: 4) {
+                HStack(spacing: 3.5) {
                     Image(systemName: "menubar.rectangle")
-                        .font(.system(size: 10.5))
-                    Text("顶栏: \(ui.statusMode.label)")
-                        .font(.system(size: 10.5, weight: .medium))
+                        .font(.system(size: 10))
+                    Text(ui.statusMode.label)
+                        .font(.system(size: 10.2, weight: .medium))
                 }
                 .foregroundColor(.secondary)
-                .padding(.horizontal, 9)
+                .padding(.horizontal, 8)
                 .padding(.vertical, 4.5)
                 .liquidGlassCapsule(tint: nil, interactive: true, isDark: isDark)
             }
@@ -4553,15 +4755,15 @@ struct PopoverView: View {
                 onQuit()
             } label: {
                 Text("退出")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.system(size: 10.5, weight: .medium))
                     .foregroundColor(.secondary)
-                    .padding(.horizontal, 9)
+                    .padding(.horizontal, 8)
                     .padding(.vertical, 4.5)
                     .liquidGlassCapsule(tint: nil, interactive: true, isDark: isDark)
             }
             .buttonStyle(TactilePressStyle())
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 12)
         .padding(.vertical, 9)
     }
 

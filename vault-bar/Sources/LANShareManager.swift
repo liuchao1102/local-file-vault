@@ -10,6 +10,8 @@ struct LANPeer: Identifiable, Hashable {
     let host: String
     let port: Int
     let isManual: Bool
+    var isWebPeer: Bool = false
+    var platformLabel: String = "Mac"
     var lastSeen: Date
 }
 
@@ -83,6 +85,8 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
 
     private var bonjourPeers: [String: LANPeer] = [:]
     private var udpPeers: [String: LANPeer] = [:]
+    private var webPeers: [String: LANPeer] = [:]
+    private var webPeerInbox: [String: [LANSharedFile]] = [:]
     private var manualPeers: [LANPeer] = []
 
     // UDP 广播收发
@@ -473,9 +477,11 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
 
     private func pruneStalePeers() {
         let cutoff = Date().addingTimeInterval(-7.0)
-        let before = udpPeers.count
+        let webCutoff = Date().addingTimeInterval(-9.0)
+        let before = udpPeers.count + webPeers.count
         udpPeers = udpPeers.filter { $0.value.lastSeen > cutoff }
-        if udpPeers.count != before {
+        webPeers = webPeers.filter { $0.value.lastSeen > webCutoff }
+        if (udpPeers.count + webPeers.count) != before {
             publishMergedPeers()
         }
     }
@@ -646,6 +652,9 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
             } else {
                 map[p.id] = p
             }
+        }
+        for (_, wp) in webPeers {
+            map[wp.id] = wp
         }
         let list = map.values.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         DispatchQueue.main.async {
@@ -866,6 +875,31 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
                 onToast?("「\(firstOver)」超过 2 GB 限制，发送已拒绝")
             } else {
                 onToast?("未找到可发送的文件")
+            }
+            return
+        }
+
+        // 若目标为 Windows / 网页端在线用户，直接推送到对方浏览器专属收件箱（支持不限格式 ≤ 2GB 即时下载）
+        if peer.isWebPeer {
+            queue.async { [weak self] in
+                guard let self = self else { return }
+                var inbox = self.webPeerInbox[peer.id] ?? []
+                for entry in queueFiles {
+                    let item = LANSharedFile(
+                        id: "wp_" + String(UUID().uuidString.prefix(10)).lowercased(),
+                        name: entry.url.lastPathComponent,
+                        path: entry.url.path,
+                        size: entry.size,
+                        addedAt: Date()
+                    )
+                    inbox.insert(item, at: 0)
+                }
+                if inbox.count > 30 { inbox = Array(inbox.prefix(30)) }
+                self.webPeerInbox[peer.id] = inbox
+                DispatchQueue.main.async {
+                    let overTip = oversizedNames.isEmpty ? "" : "（\(oversizedNames.count) 个超 2GB 已跳过）"
+                    self.onToast?("已推送 \(queueFiles.count) 个文件给「\(peer.name)」(\(peer.platformLabel))，对方浏览器将立即收到下载提示\(overTip)")
+                }
             }
             return
         }
@@ -1275,12 +1309,77 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
             return
         }
 
-        // Route 6: GET /api/download/<id> -> 高速流式下载
+        // Route 5.1: POST /api/web-presence -> Windows / 跨平台浏览器在线心跳注册（2 秒内出现在 Mac 局域网用户列表）
+        if method == "POST" && pathOnly == "/api/web-presence" {
+            readSmallBody(conn: conn, expected: min(contentLength, 16 * 1024), buffer: initialBody) { [weak self] body in
+                guard let self = self else { return }
+                guard let obj = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+                      let pid = obj["id"] as? String, !pid.isEmpty else {
+                    self.sendHTTPResponse(conn: conn, status: "400 Bad Request", contentType: "application/json", body: Data("{\"ok\":false}".utf8))
+                    return
+                }
+                let offline = (obj["offline"] as? Bool) == true
+                if offline {
+                    self.webPeers.removeValue(forKey: pid)
+                    self.publishMergedPeers()
+                    self.sendHTTPResponse(conn: conn, status: "200 OK", contentType: "application/json", body: Data("{\"ok\":true}".utf8))
+                    return
+                }
+                let rawName = (obj["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let plat = (obj["platform"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "网页端"
+                var remoteIP = "局域网网页"
+                if let remote = conn.currentPath?.remoteEndpoint, case let .hostPort(h, _) = remote {
+                    let cleaned = Self.cleanHostString("\(h)")
+                    if !cleaned.isEmpty { remoteIP = cleaned }
+                }
+                let peer = LANPeer(
+                    id: pid,
+                    name: rawName.isEmpty ? "\(plat) 用户" : String(rawName.prefix(24)),
+                    host: remoteIP,
+                    port: self.listenPort,
+                    isManual: false,
+                    isWebPeer: true,
+                    platformLabel: plat.isEmpty ? "网页端" : plat,
+                    lastSeen: Date()
+                )
+                self.webPeers[pid] = peer
+                self.publishMergedPeers()
+                self.sendHTTPResponse(conn: conn, status: "200 OK", contentType: "application/json; charset=utf-8", body: Data("{\"ok\":true}".utf8))
+            }
+            return
+        }
+
+        // Route 5.2: GET /api/web-inbox?peerId=... -> Windows / 网页端轮询收到的 Mac 推送文件
+        if method == "GET" && pathOnly == "/api/web-inbox" {
+            let pid = Self.queryParam("peerId", from: queryString) ?? ""
+            let items = (webPeerInbox[pid] ?? []).map { f -> [String: Any] in
+                [
+                    "id": f.id,
+                    "name": f.name,
+                    "size": f.size,
+                    "sizeText": ByteCountFormatter.string(fromByteCount: f.size, countStyle: .file)
+                ]
+            }
+            let obj: [String: Any] = ["ok": true, "inbox": items]
+            let data = (try? JSONSerialization.data(withJSONObject: obj)) ?? Data("{\"ok\":true,\"inbox\":[]}".utf8)
+            sendHTTPResponse(conn: conn, status: "200 OK", contentType: "application/json; charset=utf-8", body: data)
+            return
+        }
+
+        // Route 6: GET /api/download/<id> -> 高速流式下载（同时支持共享列表与 Windows 网页收件箱文件）
         if method == "GET" && pathOnly.hasPrefix("/api/download/") {
             let id = String(pathOnly.dropFirst("/api/download/".count))
             var target: LANSharedFile?
             DispatchQueue.main.sync {
                 target = self.sharedFiles.first { $0.id == id }
+            }
+            if target == nil {
+                for (_, list) in webPeerInbox {
+                    if let found = list.first(where: { $0.id == id }) {
+                        target = found
+                        break
+                    }
+                }
             }
             guard let file = target, FileManager.default.fileExists(atPath: file.path) else {
                 sendHTTPResponse(conn: conn, status: "404 Not Found", contentType: "text/plain; charset=utf-8", body: Data("File not found".utf8))
@@ -1682,7 +1781,7 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
         return results
     }
 
-    // MARK: - 手机扫码打开的 Apple 液态玻璃快传页面（支持任意格式 ≤ 2GB + 文字剪贴板互传）
+    // MARK: - 跨平台 Windows / 手机浏览器局域网互传网页（双向发现、拖拽上传 ≤2GB、实时接收 Mac 推送文件与文字）
     private func buildMobileTransferHTML() -> String {
         var currentNick = ""
         DispatchQueue.main.sync { currentNick = self.nickname }
@@ -1696,16 +1795,16 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
         <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
-        <title>Vault Bar 局域网快传 · \(safeDevice)</title>
+        <title>Vault Bar 跨平台局域网互传 · \(safeDevice)</title>
         <style>
           :root { color-scheme: dark; }
           * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
           body {
-            margin: 0; min-height: 100vh; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", sans-serif;
+            margin: 0; min-height: 100vh; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
             background: radial-gradient(circle at 18% 10%, #1d2842 0%, #0b0e16 55%, #07090f 100%);
-            color: #f5f7ff; padding: 18px 16px 36px;
+            color: #f5f7ff; padding: 20px 16px 40px;
           }
-          .wrap { max-width: 520px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+          .wrap { max-width: 640px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
           .hero {
             display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: 20px;
             background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.16);
@@ -1722,29 +1821,36 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
             padding: 16px; border-radius: 20px; background: rgba(255,255,255,0.065);
             border: 1px solid rgba(255,255,255,0.13); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
           }
-          .card h2 { margin: 0 0 12px; font-size: 14px; font-weight: 600; color: rgba(255,255,255,0.92); display: flex; align-items: center; justify-content: space-between; }
-          .drop {
-            display: block; text-align: center; padding: 26px 14px; border-radius: 16px;
-            border: 1.5px dashed rgba(94,164,255,0.55); background: rgba(66,138,255,0.10);
-            cursor: pointer; transition: transform .15s ease, background .15s ease;
+          .card h2 { margin: 0 0 12px; font-size: 14px; font-weight: 600; color: rgba(255,255,255,0.92); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+          .nick-row { display: flex; gap: 8px; align-items: center; }
+          .nick-row input {
+            flex: 1; border-radius: 11px; border: 1px solid rgba(255,255,255,0.16);
+            background: rgba(0,0,0,0.28); color: #fff; padding: 9px 12px; font-size: 13px; outline: none;
           }
-          .drop:active { transform: scale(0.985); background: rgba(66,138,255,0.18); }
-          .drop strong { display: block; font-size: 15px; margin-bottom: 4px; }
-          .drop span { font-size: 12px; color: rgba(235,240,255,0.66); }
+          .pill-ok { font-size: 11px; padding: 4px 10px; border-radius: 999px; background: rgba(52,211,153,0.18); color: #6ee7b7; border: 1px solid rgba(110,231,183,0.3); white-space: nowrap; }
+          .drop {
+            display: block; text-align: center; padding: 28px 16px; border-radius: 16px;
+            border: 1.5px dashed rgba(94,164,255,0.55); background: rgba(66,138,255,0.10);
+            cursor: pointer; transition: transform .15s ease, background .15s ease, border-color .15s ease;
+          }
+          .drop.over { background: rgba(66,138,255,0.24); border-color: #7cc4ff; transform: scale(1.01); }
+          .drop strong { display: block; font-size: 15px; margin-bottom: 5px; }
+          .drop span { font-size: 12px; color: rgba(235,240,255,0.68); }
           input[type=file] { display: none; }
           .bar { height: 6px; border-radius: 99px; background: rgba(255,255,255,0.10); overflow: hidden; margin-top: 12px; display: none; }
-          .bar > div { height: 100%; width: 0%; background: linear-gradient(90deg, #4b8dff, #35d6b5); transition: width .12s linear; }
-          .status { margin-top: 8px; font-size: 12px; color: #7cd8ff; min-height: 16px; }
+          .bar > div { height: 100%; width: 0%; background: linear-gradient(90deg, #4b8dff, #35d6b5); transition: width .10s linear; }
+          .status { margin-top: 8px; font-size: 12px; color: #7cd8ff; min-height: 16px; display: flex; align-items: center; justify-content: space-between; }
           textarea {
-            width: 100%; min-height: 82px; border-radius: 13px; border: 1px solid rgba(255,255,255,0.14);
+            width: 100%; min-height: 76px; border-radius: 13px; border: 1px solid rgba(255,255,255,0.14);
             background: rgba(0,0,0,0.26); color: #fff; padding: 10px 12px; font-size: 14px; resize: vertical; outline: none;
           }
           .row { display: flex; gap: 8px; margin-top: 10px; }
           .btn {
-            flex: 1; border: none; border-radius: 999px; padding: 11px 14px; font-size: 13.5px; font-weight: 600;
+            flex: 1; border: none; border-radius: 999px; padding: 10px 14px; font-size: 13px; font-weight: 600;
             color: #fff; background: linear-gradient(135deg, #3b82f6, #6366f1); cursor: pointer;
           }
           .btn.sec { background: rgba(255,255,255,0.12); color: #e8eeff; }
+          .btn.danger { background: rgba(239,68,68,0.28); color: #fca5a5; flex: 0; padding: 4px 10px; font-size: 11px; }
           .list { display: flex; flex-direction: column; gap: 8px; }
           .item {
             display: flex; align-items: center; justify-content: space-between; gap: 10px;
@@ -1754,8 +1860,8 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
           .item .name { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
           .item .sub { font-size: 11px; color: rgba(235,240,255,0.58); margin-top: 2px; }
           .dl {
-            text-decoration: none; padding: 7px 13px; border-radius: 999px; font-size: 12px; font-weight: 600;
-            background: rgba(56,189,248,0.22); color: #7dd3fc; border: 1px solid rgba(125,211,252,0.35);
+            text-decoration: none; padding: 7px 14px; border-radius: 999px; font-size: 12px; font-weight: 600;
+            background: rgba(56,189,248,0.22); color: #7dd3fc; border: 1px solid rgba(125,211,252,0.35); white-space: nowrap;
           }
           .clip {
             padding: 10px 12px; border-radius: 12px; background: rgba(0,0,0,0.24); font-size: 12.5px;
@@ -1768,20 +1874,33 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
             <div class="hero">
               <div class="badge">V</div>
               <div>
-                <h1>Vault Bar 局域网快传</h1>
-                <p>已连接到「\(safeDevice)」· 同 Wi-Fi 不限格式，单文件 ≤ 2GB</p>
+                <h1>Vault Bar 跨平台局域网互传</h1>
+                <p>已连接到「\(safeDevice)」· 支持 Windows / Mac / 手机免安装双向高速互传（≤ 2GB）</p>
               </div>
             </div>
 
             <div class="card">
-              <h2>📤 手机传文件给 \(safeDevice)</h2>
-              <label class="drop" for="fileInput">
-                <strong>点击选择任意格式文件 / 照片 / 视频</strong>
-                <span>不限格式 · 单文件最大 2GB · 自动保存至 Mac「下载/VaultBar快传」</span>
+              <h2>👤 我的局域网昵称 <span class="pill-ok" id="onlineBadge">● 已在 Mac 列表上线</span></h2>
+              <div class="nick-row">
+                <input id="nickInput" type="text" maxlength="24" placeholder="输入你的昵称（如：张三-Windows）…" />
+                <button class="btn" style="flex:0;padding:9px 16px" id="saveNickBtn">保存昵称</button>
+              </div>
+            </div>
+
+            <div class="card" id="inboxCard" style="display:none;border-color:rgba(96,165,250,0.45);background:rgba(59,130,246,0.12)">
+              <h2>📩 收到来自「\(safeDevice)」的文件</h2>
+              <div class="list" id="inboxList"></div>
+            </div>
+
+            <div class="card">
+              <h2>📤 发送文件给「\(safeDevice)」</h2>
+              <label class="drop" id="dropZone" for="fileInput">
+                <strong>点击选择或直接把文件拖到这里</strong>
+                <span>不限格式 · 单文件最大 2GB · 自动校验完整性并保存至 Mac</span>
               </label>
               <input id="fileInput" type="file" multiple />
               <div class="bar" id="progBar"><div id="progFill"></div></div>
-              <div class="status" id="upStatus"></div>
+              <div class="status"><span id="upStatus"></span><button class="btn danger" id="cancelUpBtn" style="display:none">取消</button></div>
             </div>
 
             <div class="card">
@@ -1790,12 +1909,12 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
               <div class="row">
                 <button class="btn" id="sendTxtBtn">发送到 Mac 剪贴板</button>
               </div>
-              <div class="status" id="txtStatus"></div>
+              <div class="status"><span id="txtStatus"></span></div>
             </div>
 
             <div class="card">
-              <h2>📥 Mac 分享给手机下载 <button class="btn sec" style="flex:0;padding:5px 11px;font-size:11.5px" onclick="loadState()">刷新</button></h2>
-              <div class="list" id="sharedList"><div style="font-size:12px;color:rgba(235,240,255,0.55)">正在同步 Mac 分享列表…</div></div>
+              <h2>📥 Mac 共享下载列表 <button class="btn sec" style="flex:0;padding:5px 11px;font-size:11.5px" onclick="loadState()">刷新</button></h2>
+              <div class="list" id="sharedList"><div style="font-size:12px;color:rgba(235,240,255,0.55)">正在同步共享列表…</div></div>
             </div>
 
             <div class="card" id="clipCard" style="display:none">
@@ -1806,42 +1925,134 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
 
           <script>
             const MAX_BYTES = 2 * 1024 * 1024 * 1024;
+            const ua = navigator.userAgent || '';
+            const platformLabel = /Windows/i.test(ua) ? 'Windows' : (/iPhone|iPad/i.test(ua) ? 'iOS' : (/Android/i.test(ua) ? 'Android' : '网页端'));
+            const peerId = localStorage.getItem('vb_web_peer_id') || ('web_' + Math.random().toString(36).slice(2, 10));
+            localStorage.setItem('vb_web_peer_id', peerId);
+
+            const nickInput = document.getElementById('nickInput');
+            let myNick = localStorage.getItem('vb_web_nick') || (platformLabel + ' 电脑');
+            nickInput.value = myNick;
+
+            async function sendPresence(offline = false) {
+              try {
+                await fetch('/api/web-presence', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ id: peerId, name: myNick, platform: platformLabel, offline })
+                });
+              } catch (_) {}
+            }
+
+            document.getElementById('saveNickBtn').addEventListener('click', () => {
+              const v = nickInput.value.trim();
+              if (!v) return;
+              myNick = v;
+              localStorage.setItem('vb_web_nick', myNick);
+              sendPresence(false);
+              document.getElementById('onlineBadge').textContent = '● 昵称已同步：' + myNick;
+            });
+
+            sendPresence(false);
+            setInterval(() => sendPresence(false), 2500);
+            window.addEventListener('beforeunload', () => {
+              if (navigator.sendBeacon) {
+                navigator.sendBeacon('/api/web-presence', JSON.stringify({ id: peerId, name: myNick, platform: platformLabel, offline: true }));
+              }
+            });
+
+            // 轮询 Mac 直接发给本浏览器的文件
+            async function pollInbox() {
+              try {
+                const r = await fetch('/api/web-inbox?peerId=' + encodeURIComponent(peerId));
+                const d = await r.json();
+                const card = document.getElementById('inboxCard');
+                const list = document.getElementById('inboxList');
+                if (d.inbox && d.inbox.length) {
+                  card.style.display = 'block';
+                  list.innerHTML = d.inbox.map(f =>
+                    `<div class="item"><div class="meta"><div class="name">${escapeHtml(f.name)}</div><div class="sub">${escapeHtml(f.sizeText)} · 点击立即保存到本机</div></div><a class="dl" href="/api/download/${encodeURIComponent(f.id)}" download="${escapeHtml(f.name)}">下载保存</a></div>`
+                  ).join('');
+                } else {
+                  card.style.display = 'none';
+                }
+              } catch (_) {}
+            }
+            pollInbox();
+            setInterval(pollInbox, 1500);
+
+            // 点击选择或拖拽上传（支持 Windows 资源管理器直接拖入）
+            const dropZone = document.getElementById('dropZone');
             const fileInput = document.getElementById('fileInput');
             const progBar = document.getElementById('progBar');
             const progFill = document.getElementById('progFill');
             const upStatus = document.getElementById('upStatus');
-            let currentMacClip = '';
+            const cancelBtn = document.getElementById('cancelUpBtn');
+            let currentXHR = null;
+            let uploadCancelled = false;
 
-            fileInput.addEventListener('change', async () => {
+            ['dragenter', 'dragover'].forEach(ev => dropZone.addEventListener(ev, (e) => {
+              e.preventDefault(); e.stopPropagation(); dropZone.classList.add('over');
+            }));
+            ['dragleave', 'drop'].forEach(ev => dropZone.addEventListener(ev, (e) => {
+              e.preventDefault(); e.stopPropagation(); dropZone.classList.remove('over');
+            }));
+            dropZone.addEventListener('drop', (e) => {
+              const files = Array.from((e.dataTransfer && e.dataTransfer.files) || []);
+              if (files.length) uploadFiles(files);
+            });
+            fileInput.addEventListener('change', () => {
               const files = Array.from(fileInput.files || []);
-              if (!files.length) return;
+              if (files.length) uploadFiles(files);
+              fileInput.value = '';
+            });
+            cancelBtn.addEventListener('click', () => {
+              uploadCancelled = true;
+              if (currentXHR) currentXHR.abort();
+              upStatus.textContent = '已取消发送';
+              cancelBtn.style.display = 'none';
+            });
+
+            async function uploadFiles(files) {
+              uploadCancelled = false;
               progBar.style.display = 'block';
+              cancelBtn.style.display = 'inline-block';
               let ok = 0, over = 0;
               for (let i = 0; i < files.length; i++) {
+                if (uploadCancelled) break;
                 const f = files[i];
                 if (f.size > MAX_BYTES) { over++; continue; }
-                upStatus.textContent = `正在发送 (${i + 1}/${files.length})：${f.name}`;
+                const t0 = performance.now();
+                upStatus.textContent = `发送中 (${i + 1}/${files.length})：${f.name}`;
                 await new Promise((resolve) => {
                   const xhr = new XMLHttpRequest();
+                  currentXHR = xhr;
                   xhr.open('POST', '/api/upload');
                   xhr.setRequestHeader('X-File-Name', encodeURIComponent(f.name));
-                  xhr.setRequestHeader('X-Sender-Name', encodeURIComponent('手机扫码'));
+                  xhr.setRequestHeader('X-Sender-Name', encodeURIComponent(myNick));
                   xhr.upload.onprogress = (e) => {
                     if (e.lengthComputable) {
                       const pct = Math.round(((i + e.loaded / e.total) / files.length) * 100);
+                      const sec = Math.max(0.05, (performance.now() - t0) / 1000);
+                      const mbps = (e.loaded / 1048576 / sec).toFixed(1);
                       progFill.style.width = pct + '%';
+                      upStatus.textContent = `发送中 (${i + 1}/${files.length}) ${pct}% · ${mbps} MB/s`;
                     }
                   };
-                  xhr.onload = () => { if (xhr.status >= 200 && xhr.status < 300) ok++; resolve(); };
-                  xhr.onerror = () => resolve();
+                  xhr.onload = () => { if (xhr.status >= 200 && xhr.status < 300) ok++; currentXHR = null; resolve(); };
+                  xhr.onerror = () => { currentXHR = null; resolve(); };
+                  xhr.onabort = () => { currentXHR = null; resolve(); };
                   xhr.send(f);
                 });
               }
-              progFill.style.width = '100%';
-              upStatus.textContent = `✓ 已发送 ${ok}/${files.length} 个文件` + (over ? `（${over} 个超 2GB 已跳过）` : '');
-              fileInput.value = '';
-            });
+              cancelBtn.style.display = 'none';
+              if (!uploadCancelled) {
+                progFill.style.width = '100%';
+                upStatus.textContent = `✓ 已发送 ${ok}/${files.length} 个文件` + (over ? `（${over} 个超 2GB 已跳过）` : '');
+              }
+            }
 
+            let currentMacClip = '';
             document.getElementById('sendTxtBtn').addEventListener('click', async () => {
               const el = document.getElementById('txtInput');
               const st = document.getElementById('txtStatus');
@@ -1850,7 +2061,7 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
               try {
                 const r = await fetch('/api/text', {
                   method: 'POST',
-                  headers: { 'Content-Type': 'text/plain; charset=utf-8', 'X-Sender-Name': encodeURIComponent('手机扫码') },
+                  headers: { 'Content-Type': 'text/plain; charset=utf-8', 'X-Sender-Name': encodeURIComponent(myNick) },
                   body: val
                 });
                 if (r.ok) { st.textContent = '✓ 已发送到 Mac 剪贴板'; el.value = ''; }
@@ -1864,7 +2075,7 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
                 const d = await r.json();
                 const list = document.getElementById('sharedList');
                 if (!d.sharedFiles || !d.sharedFiles.length) {
-                  list.innerHTML = '<div style="font-size:12px;color:rgba(235,240,255,0.55)">Mac 端暂未添加分享文件，可在 Vault Bar「工具 → 手机扫码」中点击「分享给手机」</div>';
+                  list.innerHTML = '<div style="font-size:12px;color:rgba(235,240,255,0.55)">Mac 端暂未添加公开共享文件；Mac 也可以直接在「局域网用户」中单独向你发文件</div>';
                 } else {
                   list.innerHTML = d.sharedFiles.map(f =>
                     `<div class="item"><div class="meta"><div class="name">${escapeHtml(f.name)}</div><div class="sub">${escapeHtml(f.sizeText)}</div></div><a class="dl" href="/api/download/${encodeURIComponent(f.id)}" download="${escapeHtml(f.name)}">下载</a></div>`
@@ -1883,7 +2094,7 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
 
             function copyMacClip() {
               if (!currentMacClip) return;
-              if (navigator.clipboard) navigator.clipboard.writeText(currentMacClip).then(() => alert('已复制到手机剪贴板'));
+              if (navigator.clipboard) navigator.clipboard.writeText(currentMacClip).then(() => alert('已复制到剪贴板'));
             }
 
             function escapeHtml(s) {

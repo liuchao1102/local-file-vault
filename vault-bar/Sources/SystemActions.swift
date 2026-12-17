@@ -868,6 +868,72 @@ final class SystemActions: ObservableObject {
         }
     }
 
+    /// 对已有图片文件（如剪贴板历史图片）直接进行多语种高精度 OCR 识字并写入剪贴板
+    func ocrImageFile(_ url: URL, clipboard: ClipboardManager) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            guard let img = NSImage(contentsOf: url),
+                  let cgImage = img.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+                DispatchQueue.main.async { self.showToast("无法读取图片文件") }
+                return
+            }
+            let req = VNRecognizeTextRequest()
+            req.recognitionLevel = .accurate
+            req.recognitionLanguages = ["zh-Hans", "zh-Hant", "en-US", "ja-JP", "ko-KR"]
+            req.usesLanguageCorrection = true
+            let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+            do {
+                try handler.perform([req])
+                let lines = (req.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+                let text = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+                DispatchQueue.main.async {
+                    if text.isEmpty {
+                        self.showToast("图片中未识别到文字")
+                    } else {
+                        clipboard.copyPlain(text)
+                        clipboard.insert(content: text, kind: "text")
+                        self.showToast("OCR 识别成功，已复制 \(text.count) 字")
+                    }
+                }
+            } catch {
+                DispatchQueue.main.async { self.showToast("图片 OCR 识别失败") }
+            }
+        }
+    }
+
+    /// 对已有图片文件（如剪贴板历史图片）直接 OCR 识字并自动翻译
+    func translateImageFile(_ url: URL, onOpenTranslator: @escaping () -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            guard let img = NSImage(contentsOf: url),
+                  let cgImage = img.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+                DispatchQueue.main.async { self.showToast("无法读取图片文件") }
+                return
+            }
+            let req = VNRecognizeTextRequest()
+            req.recognitionLevel = .accurate
+            req.recognitionLanguages = ["en-US", "zh-Hans", "zh-Hant", "ja-JP", "ko-KR", "fr-FR", "de-DE", "es-ES"]
+            req.usesLanguageCorrection = true
+            let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+            do {
+                try handler.perform([req])
+                let lines = (req.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+                let text = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+                DispatchQueue.main.async {
+                    if text.isEmpty {
+                        self.showToast("图片中未识别到可翻译文字")
+                    } else {
+                        self.translateFromLang = "auto"
+                        self.translateInput = text
+                        self.translateOutput = ""
+                        onOpenTranslator()
+                        self.performTranslate()
+                    }
+                }
+            } catch {
+                DispatchQueue.main.async { self.showToast("图片识字翻译失败") }
+            }
+        }
+    }
+
     // MARK: - 网络与端口监听速查
     func readLocalIP() -> String {
         var ifaddr: UnsafeMutablePointer<ifaddrs>?

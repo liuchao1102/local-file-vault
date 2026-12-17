@@ -44,6 +44,8 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
     private let music = MusicPlayerManager()
     private let stickyNotes = StickyNotesManager()
     private let lanShare = LANShareManager()
+    private let audioBT = AudioBluetoothManager()
+    private let updater = AppUpdaterManager()
     private let vault = VaultBridge()
     private let appLauncher = AppLauncherManager()
     private let uiState = PopoverUIState()
@@ -74,6 +76,13 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
             self?.actions.showToast("已收到「\(sender)」发来的文字并写入剪贴板")
         }
         lanShare.start()
+
+        updater.onToast = { [weak self] msg in
+            self?.actions.showToast(msg)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5.0) { [weak self] in
+            self?.updater.checkForUpdates(silent: true)
+        }
 
         Publishers.CombineLatest4(monitor.$cpuUsage, monitor.$memPercent, monitor.$netDownBps, actions.$timerTickPulse)
             .receive(on: DispatchQueue.main)
@@ -204,6 +213,8 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
             music: music,
             stickyNotes: stickyNotes,
             lanShare: lanShare,
+            audioBT: audioBT,
+            updater: updater,
             vault: vault,
             appLauncher: appLauncher,
             ui: uiState,
@@ -245,6 +256,7 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
         guard let btn = statusItem.button else { return }
         monitor.onPopoverOpened()
         music.onPopoverOpened()
+        audioBT.refreshAll()
         actions.refreshStates()
         vault.refresh()
 
@@ -348,12 +360,14 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
         menu.addItem(NSMenuItem.separator())
         menu.addItem(withTitle: "截图识字 OCR", action: #selector(ctxOCR), keyEquivalent: "")
         menu.addItem(withTitle: "截屏翻译", action: #selector(ctxScreenTranslate), keyEquivalent: "")
+        menu.addItem(withTitle: "截图贴图与标注 (Snipaste)", action: #selector(ctxPinCapture), keyEquivalent: "")
         menu.addItem(withTitle: "滚动长截图", action: #selector(ctxScrollingCapture), keyEquivalent: "")
         menu.addItem(withTitle: "新建桌面悬浮便签", action: #selector(ctxNewStickyNote), keyEquivalent: "")
         menu.addItem(withTitle: "屏幕取色器", action: #selector(ctxColor), keyEquivalent: "")
         menu.addItem(withTitle: actions.desktopHidden ? "恢复显示桌面图标" : "隐藏桌面图标", action: #selector(ctxDesktop), keyEquivalent: "")
         menu.addItem(withTitle: actions.keepAwakeMode == "off" ? "开启防休眠（2小时）" : "关闭防休眠", action: #selector(ctxAwake), keyEquivalent: "")
         menu.addItem(NSMenuItem.separator())
+        menu.addItem(withTitle: "检查更新…", action: #selector(ctxCheckUpdate), keyEquivalent: "")
         menu.addItem(withTitle: "权限检查与引导…", action: #selector(ctxPermissions), keyEquivalent: "")
         menu.addItem(withTitle: "退出 Vault Bar", action: #selector(ctxQuit), keyEquivalent: "q")
 
@@ -375,8 +389,14 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
             }
         )
     }
+    @objc private func ctxPinCapture() {
+        PinCaptureManager.shared.startCaptureAndPin(onClosePopover: { [weak self] in self?.closePopover() }, vault: vault, actions: actions)
+    }
     @objc private func ctxScrollingCapture() {
         ScrollingCaptureManager.shared.start(onClosePopover: { [weak self] in self?.closePopover() }, vault: vault, actions: actions)
+    }
+    @objc private func ctxCheckUpdate() {
+        updater.checkForUpdates(silent: false)
     }
     @objc private func ctxNewStickyNote() {
         let item = stickyNotes.createNote(colorKey: "amber")

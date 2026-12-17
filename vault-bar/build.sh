@@ -75,8 +75,11 @@ swiftc -O -swift-version 5 \
   "$ROOT_DIR/Sources/MusicPlayerManager.swift" \
   "$ROOT_DIR/Sources/PermissionManager.swift" \
   "$ROOT_DIR/Sources/ScrollingCaptureManager.swift" \
+  "$ROOT_DIR/Sources/PinCaptureManager.swift" \
   "$ROOT_DIR/Sources/StickyNotesManager.swift" \
   "$ROOT_DIR/Sources/LANShareManager.swift" \
+  "$ROOT_DIR/Sources/AudioBluetoothManager.swift" \
+  "$ROOT_DIR/Sources/AppUpdaterManager.swift" \
   "$ROOT_DIR/Sources/AppLauncherManager.swift" \
   "$ROOT_DIR/Sources/VaultWindowController.swift" \
   "$ROOT_DIR/Sources/VaultBridge.swift" \
@@ -87,6 +90,7 @@ swiftc -O -swift-version 5 \
   -framework WebKit \
   -framework Vision \
   -framework CoreImage \
+  -framework CoreAudio \
   -framework Network \
   -framework CryptoKit \
   -framework IOKit \
@@ -116,9 +120,9 @@ cat > "$APP_DIR/Contents/Info.plist" << 'EOF'
   <key>CFBundleIdentifier</key>
   <string>com.vault.bar</string>
   <key>CFBundleVersion</key>
-  <string>2.0.0</string>
+  <string>210</string>
   <key>CFBundleShortVersionString</key>
-  <string>2.0.0</string>
+  <string>2.1.0</string>
   <key>CFBundleExecutable</key>
   <string>VaultBar</string>
   <key>CFBundleIconFile</key>
@@ -150,7 +154,14 @@ cat > "$APP_DIR/Contents/Info.plist" << 'EOF'
 EOF
 
 echo "6/6 Code-signing unified Vault Bar.app..."
-codesign --force --deep --sign - "$APP_DIR"
+SIGN_ID="-"
+if security find-identity -v -p codesigning | grep -q "\"Vault Bar Local Dev\""; then
+  SIGN_ID="Vault Bar Local Dev"
+  echo "Using persistent local certificate: $SIGN_ID (preserves macOS TCC permissions across upgrades)"
+else
+  echo "Using ad-hoc signature (run bash vault-bar/setup_signing_cert.sh once to preserve permissions across upgrades)"
+fi
+codesign --force --deep --sign "$SIGN_ID" "$APP_DIR"
 codesign --verify --deep --strict "$APP_DIR"
 rm -rf "$BUILD_TMP"
 ls -lh "$APP_DIR/Contents/MacOS/VaultBar"
