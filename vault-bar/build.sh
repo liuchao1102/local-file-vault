@@ -91,6 +91,8 @@ swiftc -O -swift-version 5 \
   -framework Vision \
   -framework CoreImage \
   -framework CoreAudio \
+  -framework AVFoundation \
+  -framework CoreMedia \
   -framework Network \
   -framework CryptoKit \
   -framework IOKit \

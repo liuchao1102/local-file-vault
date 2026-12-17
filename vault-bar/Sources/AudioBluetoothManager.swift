@@ -1,6 +1,8 @@
 import Foundation
 import AppKit
 import CoreAudio
+import CoreGraphics
+import Darwin
 
 struct AudioOutputDevice: Identifiable, Hashable {
     let id: AudioDeviceID
@@ -51,8 +53,29 @@ final class AudioBluetoothManager: ObservableObject {
     @Published var currentOutputName: String = "本机扬声器"
     @Published var currentOutputSymbol: String = "speaker.wave.2.fill"
 
+    // 系统音量 & 屏幕亮度（0.0...1.0，纯 CoreAudio + DisplayServices/Gamma 0ms 零延迟调节）
+    @Published var systemVolume: Double = 0.5
+    @Published var systemMuted: Bool = false
+    @Published var screenBrightness: Double = 0.85
+    @Published var isSoftwareBrightness: Bool = false
+
     private let workQueue = DispatchQueue(label: "com.vault.bar.audio.bt", qos: .utility)
     private var lastBTScanAt: Date = .distantPast
+    private var lastVolumeWriteAt: CFAbsoluteTime = 0
+    private var lastBrightnessWriteAt: CFAbsoluteTime = 0
+
+    // DisplayServices 动态符号（支持 Apple Silicon 内置屏与 Apple Studio Display 硬件背光）
+    private typealias DSGetBrightnessFn = @convention(c) (UInt32, UnsafeMutablePointer<Float>) -> Int32
+    private typealias DSSetBrightnessFn = @convention(c) (UInt32, Float) -> Int32
+    private static let dsHandle: UnsafeMutableRawPointer? = dlopen("/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices", RTLD_LAZY)
+    private static let dsGetBrightness: DSGetBrightnessFn? = {
+        guard let h = dsHandle, let sym = dlsym(h, "DisplayServicesGetBrightness") else { return nil }
+        return unsafeBitCast(sym, to: DSGetBrightnessFn.self)
+    }()
+    private static let dsSetBrightness: DSSetBrightnessFn? = {
+        guard let h = dsHandle, let sym = dlsym(h, "DisplayServicesSetBrightness") else { return nil }
+        return unsafeBitCast(sym, to: DSSetBrightnessFn.self)
+    }()
 
     var activeBluetoothBatteryBadge: String? {
         // 若当前输出设备是蓝牙耳机，优先展示其电量；否则展示第一个有电量的蓝牙设备
@@ -68,12 +91,202 @@ final class AudioBluetoothManager: ObservableObject {
 
     init() {
         refreshAudioOutputs()
+        refreshSystemVolumeAndBrightness()
         refreshBluetoothBatteries(force: true)
     }
 
     func refreshAll(forceBT: Bool = false) {
         refreshAudioOutputs()
+        refreshSystemVolumeAndBrightness()
         refreshBluetoothBatteries(force: forceBT)
+    }
+
+    // MARK: - 系统音量（纯 CoreAudio 实时读写 + AppleScript 兜底）& 屏幕亮度（硬件背光 + 外接屏 Gamma 丝滑调光）
+    func refreshSystemVolumeAndBrightness() {
+        workQueue.async { [weak self] in
+            guard let self = self else { return }
+            let (vol, muted) = Self.readSystemVolume()
+            let (bright, isSoft) = Self.readScreenBrightness(currentSoftware: self.screenBrightness)
+            DispatchQueue.main.async {
+                if CFAbsoluteTimeGetCurrent() - self.lastVolumeWriteAt > 0.4 {
+                    self.systemVolume = vol
+                    self.systemMuted = muted
+                }
+                if CFAbsoluteTimeGetCurrent() - self.lastBrightnessWriteAt > 0.4 {
+                    self.screenBrightness = bright
+                    self.isSoftwareBrightness = isSoft
+                }
+            }
+        }
+    }
+
+    func setSystemVolume(_ value: Double) {
+        let clamped = max(0.0, min(1.0, value))
+        lastVolumeWriteAt = CFAbsoluteTimeGetCurrent()
+        systemVolume = clamped
+        systemMuted = (clamped <= 0.005)
+        workQueue.async {
+            Self.writeSystemVolume(Float32(clamped))
+        }
+    }
+
+    func toggleSystemMute() {
+        let nextMute = !systemMuted
+        lastVolumeWriteAt = CFAbsoluteTimeGetCurrent()
+        systemMuted = nextMute
+        workQueue.async {
+            let devID = Self.getDefaultOutputDeviceID()
+            if devID != 0 {
+                var muteVal: UInt32 = nextMute ? 1 : 0
+                var addr = AudioObjectPropertyAddress(
+                    mSelector: kAudioDevicePropertyMute,
+                    mScope: kAudioDevicePropertyScopeOutput,
+                    mElement: kAudioObjectPropertyElementMain
+                )
+                if AudioObjectSetPropertyData(devID, &addr, 0, nil, UInt32(MemoryLayout<UInt32>.size), &muteVal) == noErr {
+                    return
+                }
+            }
+            ShellRunner.run("/usr/bin/osascript", args: ["-e", "set volume output muted \(nextMute ? "true" : "false")"], timeout: 1.5)
+        }
+    }
+
+    func setScreenBrightness(_ value: Double) {
+        let clamped = max(0.10, min(1.0, value))
+        lastBrightnessWriteAt = CFAbsoluteTimeGetCurrent()
+        screenBrightness = clamped
+        workQueue.async { [weak self] in
+            let usedSoft = Self.writeScreenBrightness(Float(clamped))
+            DispatchQueue.main.async {
+                self?.isSoftwareBrightness = usedSoft
+            }
+        }
+    }
+
+    static func readSystemVolume() -> (Double, Bool) {
+        let devID = getDefaultOutputDeviceID()
+        if devID != 0 {
+            var vol: Float32 = 0
+            var size = UInt32(MemoryLayout<Float32>.size)
+            var found = false
+            // 尝试主声道 (0) 与左声道 (1)
+            for element: UInt32 in [kAudioObjectPropertyElementMain, 1] {
+                var addr = AudioObjectPropertyAddress(
+                    mSelector: kAudioDevicePropertyVolumeScalar,
+                    mScope: kAudioDevicePropertyScopeOutput,
+                    mElement: element
+                )
+                if AudioObjectHasProperty(devID, &addr),
+                   AudioObjectGetPropertyData(devID, &addr, 0, nil, &size, &vol) == noErr {
+                    found = true
+                    break
+                }
+            }
+            if found {
+                var muted: UInt32 = 0
+                var mSize = UInt32(MemoryLayout<UInt32>.size)
+                var mAddr = AudioObjectPropertyAddress(
+                    mSelector: kAudioDevicePropertyMute,
+                    mScope: kAudioDevicePropertyScopeOutput,
+                    mElement: kAudioObjectPropertyElementMain
+                )
+                _ = AudioObjectGetPropertyData(devID, &mAddr, 0, nil, &mSize, &muted)
+                return (Double(max(0, min(1, vol))), muted != 0)
+            }
+        }
+        // 兜底（如 HDMI/虚拟音频设备不支持 CoreAudio 标量读取时）
+        let out = ShellRunner.run("/usr/bin/osascript", args: ["-e", "get {output volume, output muted} of (get volume settings)"], timeout: 1.5)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts = out.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        if parts.count >= 2, let v = Double(parts[0]) {
+            return (max(0, min(1, v / 100.0)), parts[1].lowercased() == "true")
+        }
+        return (0.5, false)
+    }
+
+    static func writeSystemVolume(_ scalar: Float32) {
+        let devID = getDefaultOutputDeviceID()
+        var v = max(0.0, min(1.0, scalar))
+        if devID != 0 {
+            var wrote = false
+            for element: UInt32 in [kAudioObjectPropertyElementMain, 1, 2] {
+                var addr = AudioObjectPropertyAddress(
+                    mSelector: kAudioDevicePropertyVolumeScalar,
+                    mScope: kAudioDevicePropertyScopeOutput,
+                    mElement: element
+                )
+                var settable: DarwinBoolean = false
+                if AudioObjectHasProperty(devID, &addr),
+                   AudioObjectIsPropertySettable(devID, &addr, &settable) == noErr,
+                   settable.boolValue {
+                    if AudioObjectSetPropertyData(devID, &addr, 0, nil, UInt32(MemoryLayout<Float32>.size), &v) == noErr {
+                        wrote = true
+                    }
+                }
+            }
+            // 同步取消/开启静音
+            var muteVal: UInt32 = v <= 0.005 ? 1 : 0
+            var mAddr = AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyMute,
+                mScope: kAudioDevicePropertyScopeOutput,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            _ = AudioObjectSetPropertyData(devID, &mAddr, 0, nil, UInt32(MemoryLayout<UInt32>.size), &muteVal)
+            if wrote { return }
+        }
+        let pct = Int(round(v * 100))
+        ShellRunner.run("/usr/bin/osascript", args: ["-e", "set volume output volume \(pct)"], timeout: 1.5)
+    }
+
+    private static func onlineDisplayIDs() -> [CGDirectDisplayID] {
+        var ids = [CGDirectDisplayID](repeating: 0, count: 8)
+        var count: UInt32 = 0
+        guard CGGetOnlineDisplayList(8, &ids, &count) == .success, count > 0 else {
+            return [CGMainDisplayID()]
+        }
+        return Array(ids.prefix(Int(count)))
+    }
+
+    private static func readScreenBrightness(currentSoftware: Double) -> (Double, Bool) {
+        let displays = onlineDisplayIDs()
+        if let getFn = dsGetBrightness {
+            // 优先读取内置屏或支持硬件背光的显示器
+            for did in displays {
+                var val: Float = -1
+                if getFn(did, &val) == 0 && val >= 0 && val <= 1 {
+                    return (Double(val), false)
+                }
+            }
+        }
+        // 外接 HDMI/DP 显示器使用软件 Gamma 调光，返回当前值（首次默认 1.0）
+        return (currentSoftware > 0 ? currentSoftware : 1.0, true)
+    }
+
+    private static func writeScreenBrightness(_ level: Float) -> Bool {
+        let displays = onlineDisplayIDs()
+        var hardwareApplied = false
+        if let setFn = dsSetBrightness, let getFn = dsGetBrightness {
+            for did in displays {
+                var probe: Float = -1
+                if getFn(did, &probe) == 0 {
+                    if setFn(did, level) == 0 {
+                        hardwareApplied = true
+                    }
+                }
+            }
+        }
+        if hardwareApplied { return false }
+
+        // 无硬件背光通道（如外接显示器）时，用 CoreGraphics Gamma 线性调光（15%~100% 瞬时丝滑，100% 恢复原生色表）
+        let gMax = max(0.18, min(1.0, level))
+        if gMax >= 0.995 {
+            CGDisplayRestoreColorSyncSettings()
+        } else {
+            for did in displays {
+                CGSetDisplayTransferByFormula(did, 0, gMax, 1.0, 0, gMax, 1.0, 0, gMax, 1.0)
+            }
+        }
+        return true
     }
 
     // MARK: - CoreAudio 输出设备枚举与零延迟一键切换

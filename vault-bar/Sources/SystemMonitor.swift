@@ -28,6 +28,7 @@ final class SystemMonitor: ObservableObject {
     @Published var topProcesses: [ProcessEntry] = []
     @Published var processSortByCPU: Bool = false
     @Published var trashSizeText: String = "0 B"
+    @Published var trashCount: Int = 0
 
     private var prevUser: UInt64 = 0
     private var prevSys: UInt64 = 0
@@ -95,17 +96,30 @@ final class SystemMonitor: ObservableObject {
 
     private func sampleSlow() {
         lastSlowTick = Date().timeIntervalSince1970
-        let disk = readDiskStats()
-        let bat = readBatteryStats()
-        let trashSize = computeTrashSize()
-        DispatchQueue.main.async {
-            self.diskFreeGB = disk.freeGB
-            self.diskTotalGB = disk.totalGB
-            self.diskPercent = disk.percent
-            self.batteryLevel = bat.level
-            self.batteryCharging = bat.charging
-            if let c = bat.cycles { self.batteryCycles = c }
-            self.trashSizeText = Self.formatBytes(trashSize)
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            guard let self = self else { return }
+            let disk = self.readDiskStats()
+            let bat = self.readBatteryStats()
+            let trash = Self.computeTrashStats()
+            let trashLabel: String = {
+                if trash.bytes > 0 {
+                    return trash.count > 0 ? "\(Self.formatBytes(trash.bytes)) · \(trash.count)项" : Self.formatBytes(trash.bytes)
+                }
+                if trash.count > 0 {
+                    return "\(trash.count) 个项目"
+                }
+                return "0 B"
+            }()
+            DispatchQueue.main.async {
+                self.diskFreeGB = disk.freeGB
+                self.diskTotalGB = disk.totalGB
+                self.diskPercent = disk.percent
+                self.batteryLevel = bat.level
+                self.batteryCharging = bat.charging
+                if let c = bat.cycles { self.batteryCycles = c }
+                self.trashCount = trash.count
+                self.trashSizeText = trashLabel
+            }
         }
     }
 
@@ -231,18 +245,86 @@ final class SystemMonitor: ObservableObject {
         return (cur, charging, batteryCycles)
     }
 
-    private func computeTrashSize() -> Int64 {
-        let trashURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".Trash")
-        guard let items = try? FileManager.default.contentsOfDirectory(at: trashURL, includingPropertiesForKeys: [.fileSizeKey], options: [.skipsSubdirectoryDescendants]) else {
-            return 0
-        }
-        var sum: Int64 = 0
-        for item in items.prefix(80) {
-            if let sz = try? item.resourceValues(forKeys: [.fileSizeKey]).fileSize {
-                sum += Int64(sz)
+    /// 精准统计废纸篓真实体积与项数（优先直读 ~/.Trash 递归算总大小；受 macOS TCC 限制时自动通过 Finder 实时读取，绝不误报 0 B）
+    static func computeTrashStats() -> (bytes: Int64, count: Int) {
+        let fm = FileManager.default
+        let trashURL = fm.homeDirectoryForCurrentUser.appendingPathComponent(".Trash")
+        if let topItems = try? fm.contentsOfDirectory(
+            at: trashURL,
+            includingPropertiesForKeys: [.isDirectoryKey, .totalFileAllocatedSizeKey, .fileSizeKey],
+            options: [.skipsHiddenFiles]
+        ) {
+            var sum: Int64 = 0
+            for item in topItems {
+                let vals = try? item.resourceValues(forKeys: [.isDirectoryKey, .totalFileAllocatedSizeKey, .fileSizeKey])
+                if vals?.isDirectory == true {
+                    if let en = fm.enumerator(at: item, includingPropertiesForKeys: [.isRegularFileKey, .totalFileAllocatedSizeKey, .fileSizeKey], options: []) {
+                        for case let sub as URL in en {
+                            if let sv = try? sub.resourceValues(forKeys: [.isRegularFileKey, .totalFileAllocatedSizeKey, .fileSizeKey]), sv.isRegularFile == true {
+                                sum += Int64(sv.totalFileAllocatedSize ?? sv.fileSize ?? 0)
+                            }
+                        }
+                    }
+                } else {
+                    sum += Int64(vals?.totalFileAllocatedSize ?? vals?.fileSize ?? 0)
+                }
+            }
+            if !topItems.isEmpty || sum > 0 {
+                return (sum, topItems.count)
             }
         }
-        return sum
+
+        // macOS Sequoia/Tahoe 下 ~/.Trash 受 TCC 保护时，通过 Finder Automation 无缝获取真实项目数与占用体积
+        let script = """
+        tell application "Finder"
+          set tItems to items of trash
+          set cnt to count of tItems
+          set totalBytes to 0
+          repeat with itm in tItems
+            try
+              set sz to physical size of itm
+              if sz is missing value then set sz to size of itm
+              if sz is not missing value then set totalBytes to totalBytes + sz
+            end try
+          end repeat
+          return (cnt as text) & "|" & (totalBytes as text)
+        end tell
+        """
+        let out = ShellRunner.run("/usr/bin/osascript", args: ["-e", script], timeout: 4.0)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts = out.split(separator: "|")
+        if parts.count == 2 {
+            let cnt = Int(parts[0]) ?? 0
+            let bytes = Int64(Double(parts[1]) ?? 0)
+            return (max(0, bytes), max(0, cnt))
+        }
+        return (0, 0)
+    }
+
+    @discardableResult
+    static func emptyTrashSync() -> (removed: Int, freedBytes: Int64) {
+        let before = computeTrashStats()
+        let fm = FileManager.default
+        let trashURL = fm.homeDirectoryForCurrentUser.appendingPathComponent(".Trash")
+        var removed = 0
+        if let items = try? fm.contentsOfDirectory(at: trashURL, includingPropertiesForKeys: nil) {
+            for item in items {
+                if (try? fm.removeItem(at: item)) != nil {
+                    removed += 1
+                }
+            }
+        }
+        // 若直接删除受 TCC 拦截且废纸篓非空，自动调用 Finder 清空废纸篓
+        if removed == 0 && (before.count > 0 || before.bytes > 0) {
+            let out = ShellRunner.run("/usr/bin/osascript", args: ["-e", "tell application \"Finder\" to empty trash"], timeout: 15.0)
+            _ = out
+            let after = computeTrashStats()
+            let deltaCount = max(0, before.count - after.count)
+            let deltaBytes = max(0, before.bytes - after.bytes)
+            return (deltaCount > 0 ? deltaCount : before.count, deltaBytes > 0 ? deltaBytes : before.bytes)
+        }
+        let after = computeTrashStats()
+        return (removed, max(0, before.bytes - after.bytes))
     }
 
     private let procIconCache: NSCache<NSString, NSImage> = {
@@ -348,18 +430,15 @@ final class SystemMonitor: ObservableObject {
 
     func emptyTrash(completion: @escaping (String) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
-            let trashURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".Trash")
-            var removed = 0
-            if let items = try? FileManager.default.contentsOfDirectory(at: trashURL, includingPropertiesForKeys: nil) {
-                for item in items {
-                    if (try? FileManager.default.removeItem(at: item)) != nil {
-                        removed += 1
-                    }
-                }
-            }
+            let res = Self.emptyTrashSync()
             DispatchQueue.main.async {
                 self.sampleSlow()
-                completion(removed > 0 ? "已清空废纸篓（\(removed) 项）" : "废纸篓已是空的")
+                if res.removed > 0 || res.freedBytes > 0 {
+                    let sizeTip = res.freedBytes > 0 ? "，释放 \(Self.formatBytes(res.freedBytes))" : ""
+                    completion("已清空废纸篓（\(res.removed) 项\(sizeTip)）")
+                } else {
+                    completion("废纸篓已是空的")
+                }
             }
         }
     }

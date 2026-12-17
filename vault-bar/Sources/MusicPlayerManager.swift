@@ -66,6 +66,10 @@ final class MusicPlayerManager: ObservableObject {
     @Published var plainLyrics: String = ""
     @Published var isLoadingLyrics: Bool = false
     @Published var installedPlayers: [InstalledMusicApp] = []
+    @Published var playerVolume: Double = 0.75
+
+    private var lastPlayerVolWriteAt: CFAbsoluteTime = 0
+    private var playerVolThrottleWork: DispatchWorkItem?
 
     private var pollTimer: Timer?
     private var tickTimer: Timer?
@@ -239,6 +243,48 @@ final class MusicPlayerManager: ObservableObject {
         }
     }
 
+    /// 独立调节音乐播放器音量（Spotify / Apple Music 精准独立控制应用音量，网易云/QQ音乐无缝联动输出音量）
+    func setPlayerVolume(_ value: Double) {
+        let clamped = max(0.0, min(1.0, value))
+        playerVolume = clamped
+        lastPlayerVolWriteAt = CFAbsoluteTimeGetCurrent()
+        let pct = Int(round(clamped * 100))
+        let src = source
+
+        playerVolThrottleWork?.cancel()
+        let work = DispatchWorkItem {
+            switch src {
+            case .spotify:
+                ShellRunner.run("/usr/bin/osascript", args: ["-e", "tell application \"Spotify\" to set sound volume to \(pct)"], timeout: 1.5)
+            case .appleMusic:
+                ShellRunner.run("/usr/bin/osascript", args: ["-e", "tell application \"Music\" to set sound volume to \(pct)"], timeout: 1.5)
+            case .netease, .qqMusic, .none:
+                AudioBluetoothManager.writeSystemVolume(Float32(clamped))
+            }
+        }
+        playerVolThrottleWork = work
+        DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + 0.05, execute: work)
+    }
+
+    private func fetchCurrentPlayerVolume(for src: MusicPlayerSource) -> Double? {
+        switch src {
+        case .spotify:
+            let s = ShellRunner.run("/usr/bin/osascript", args: ["-e", "tell application \"Spotify\" to get sound volume"], timeout: 1.5)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if let v = Double(s) { return max(0, min(1, v / 100.0)) }
+            return nil
+        case .appleMusic:
+            let s = ShellRunner.run("/usr/bin/osascript", args: ["-e", "tell application \"Music\" to get sound volume"], timeout: 1.5)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if let v = Double(s) { return max(0, min(1, v / 100.0)) }
+            return nil
+        case .netease, .qqMusic:
+            return AudioBluetoothManager.readSystemVolume().0
+        case .none:
+            return nil
+        }
+    }
+
     private func runAppleScriptAsync(_ script: String, after: @escaping () -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
             ShellRunner.run("/usr/bin/osascript", args: ["-e", script], timeout: 2.5)
@@ -293,6 +339,7 @@ final class MusicPlayerManager: ObservableObject {
 
             // 优先展示正在播放的播放器，其次展示暂停中的播放器
             let chosen = candidates.first(where: { $0.1 }) ?? candidates.first
+            let queriedVol = chosen.flatMap { self.fetchCurrentPlayerVolume(for: $0.0) }
 
             DispatchQueue.main.async {
                 guard let pick = chosen else {
@@ -313,6 +360,9 @@ final class MusicPlayerManager: ObservableObject {
                 self.isPlaying = playing
                 self.title = t
                 self.artist = ar
+                if let v = queriedVol, CFAbsoluteTimeGetCurrent() - self.lastPlayerVolWriteAt > 1.2 {
+                    self.playerVolume = v
+                }
                 if !al.isEmpty { self.album = al }
                 if dur > 0 {
                     self.durationSec = dur

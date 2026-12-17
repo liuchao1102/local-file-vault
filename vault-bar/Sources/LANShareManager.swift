@@ -20,6 +20,10 @@ struct LANSharedFile: Identifiable, Hashable {
     let name: String
     let path: String
     let size: Int64
+    var senderName: String = ""
+    var isAppBundle: Bool = false
+    var status: String = "pending" // "pending" | "accepted"
+    var isTempArchive: Bool = false
     let addedAt: Date
 }
 
@@ -40,6 +44,7 @@ struct IncomingTransferOffer: Identifiable {
     let senderName: String
     let fileName: String
     let fileSize: Int64
+    var isAppBundle: Bool = false
     let createdAt: Date
 }
 
@@ -67,6 +72,7 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
     @Published var sharedFiles: [LANSharedFile] = []
     @Published var receivedItems: [LANReceivedItem] = []
     @Published var pendingOffer: IncomingTransferOffer? = nil
+    @Published var offerSaveDirectory: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads/VaultBar快传", isDirectory: true)
 
     @Published var isSending: Bool = false
     @Published var sendProgress: Double = 0
@@ -99,6 +105,8 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
     private var offerSemaphores: [String: DispatchSemaphore] = [:]
     private var offerDecisions: [String: Bool] = [:]
     private var approvedTransferTokens: [String: Date] = [:]
+    private var approvedTransferSaveDirs: [String: URL] = [:]
+    private var approvedTransferIsApp: [String: Bool] = [:]
     private var cancelledTransferIds = Set<String>()
     private var activeIncomingTempPaths: [String: URL] = [:]
     private var activeIncomingConnections: [String: NWConnection] = [:]
@@ -644,16 +652,24 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
 
     private func publishMergedPeers() {
         var map: [String: LANPeer] = [:]
-        for p in manualPeers { map[p.id] = p }
-        for (_, p) in bonjourPeers { map[p.id] = p }
-        for (_, p) in udpPeers {
+        let selfIP = self.localIP
+        func isSelfPeer(_ p: LANPeer) -> Bool {
+            if p.id == self.deviceId { return true }
+            if p.host == "127.0.0.1" || p.host == "::1" || (!selfIP.isEmpty && selfIP != "未连接" && p.host == selfIP) {
+                return true
+            }
+            return false
+        }
+        for p in manualPeers where !isSelfPeer(p) { map[p.id] = p }
+        for (_, p) in bonjourPeers where !isSelfPeer(p) { map[p.id] = p }
+        for (_, p) in udpPeers where !isSelfPeer(p) {
             if let existing = map[p.id] {
                 map[p.id] = p.lastSeen >= existing.lastSeen ? p : existing
             } else {
                 map[p.id] = p
             }
         }
-        for (_, wp) in webPeers {
+        for (_, wp) in webPeers where !isSelfPeer(wp) {
             map[wp.id] = wp
         }
         let list = map.values.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
@@ -664,14 +680,40 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
         }
     }
 
-    // MARK: - 3. 接收方审批确认（支持悬浮确认卡片接受/拒绝）
-    func respondToPendingOffer(accept: Bool) {
+    // MARK: - 3. 接收方审批确认（支持悬浮确认卡片接受/拒绝 + 接收时自选保存目录）
+    func pickSaveDirectoryForPendingOffer() {
+        DispatchQueue.main.async {
+            let panel = NSOpenPanel()
+            panel.title = "选择文件保存位置"
+            panel.prompt = "保存到此处"
+            panel.canChooseFiles = false
+            panel.canChooseDirectories = true
+            panel.canCreateDirectories = true
+            panel.allowsMultipleSelection = false
+            panel.directoryURL = self.offerSaveDirectory
+            NSApp.activate(ignoringOtherApps: true)
+            if panel.runModal() == .OK, let dir = panel.url {
+                self.offerSaveDirectory = dir
+            }
+        }
+    }
+
+    func setOfferSaveDirectoryToApplications() {
+        DispatchQueue.main.async {
+            self.offerSaveDirectory = URL(fileURLWithPath: "/Applications", isDirectory: true)
+        }
+    }
+
+    func respondToPendingOffer(accept: Bool, customDirectory: URL? = nil) {
         guard let offer = pendingOffer else { return }
+        let chosenDir = customDirectory ?? offerSaveDirectory
         stateLock.lock()
         offerDecisions[offer.id] = accept
         let sem = offerSemaphores.removeValue(forKey: offer.id)
         if accept {
             approvedTransferTokens[offer.id] = Date().addingTimeInterval(600)
+            approvedTransferSaveDirs[offer.id] = chosenDir
+            approvedTransferIsApp[offer.id] = offer.isAppBundle
         }
         stateLock.unlock()
 
@@ -686,6 +728,8 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
         if autoAcceptIncoming {
             stateLock.lock()
             approvedTransferTokens[offer.id] = Date().addingTimeInterval(600)
+            approvedTransferSaveDirs[offer.id] = receiveDirectory
+            approvedTransferIsApp[offer.id] = offer.isAppBundle
             stateLock.unlock()
             return true
         }
@@ -696,12 +740,13 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
         stateLock.unlock()
 
         DispatchQueue.main.async {
+            self.offerSaveDirectory = self.receiveDirectory
             self.pendingOffer = offer
             self.showOfferPanel(for: offer)
         }
 
-        // 等待用户响应（最多 45 秒，超时自动拒绝并清理）
-        let waitRes = sem.wait(timeout: .now() + 45)
+        // 等待用户响应（最多 60 秒，留足选择保存目录时间）
+        let waitRes = sem.wait(timeout: .now() + 60)
         stateLock.lock()
         let decision = offerDecisions.removeValue(forKey: offer.id) ?? false
         offerSemaphores.removeValue(forKey: offer.id)
@@ -721,13 +766,11 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
 
     private func showOfferPanel(for offer: IncomingTransferOffer) {
         dismissOfferPanel()
-        let view = IncomingTransferOfferView(offer: offer) { [weak self] accepted in
-            self?.respondToPendingOffer(accept: accepted)
-        }
+        let view = IncomingTransferOfferView(manager: self, offer: offer)
         let hc = NSHostingController(rootView: view)
         let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let w: CGFloat = 330
-        let h: CGFloat = 138
+        let w: CGFloat = 356
+        let h: CGFloat = 188
         let panel = StickyNotePanel(
             contentRect: NSRect(x: screen.maxX - w - 18, y: screen.maxY - h - 18, width: w, height: h),
             styleMask: [.borderless],
@@ -743,7 +786,8 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
         panel.hasShadow = true
         panel.contentViewController = hc
         self.offerPanel = panel
-        panel.orderFrontRegardless()
+        NSApp.activate(ignoringOtherApps: true)
+        panel.makeKeyAndOrderFront(nil)
         NSSound(named: "Glass")?.play()
     }
 
@@ -800,9 +844,10 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
     func pickAndSendFiles(to peer: LANPeer) {
         DispatchQueue.main.async {
             let panel = NSOpenPanel()
-            panel.title = "选择要发送给「\(peer.name)」的文件（不限格式，单个 ≤ 2GB）"
+            panel.title = "选择要发送给「\(peer.name)」的文件或应用（不限格式，单个 ≤ 2GB）"
             panel.canChooseFiles = true
             panel.canChooseDirectories = true
+            panel.treatsFilePackagesAsDirectories = false
             panel.allowsMultipleSelection = true
             NSApp.activate(ignoringOtherApps: true)
             if panel.runModal() == .OK, !panel.urls.isEmpty {
@@ -834,95 +879,243 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
         }
     }
 
+    private static func isAppOrPackageBundle(_ url: URL) -> Bool {
+        let ext = url.pathExtension.lowercased()
+        if ext == "app" || ext == "pkg" || ext == "bundle" || ext == "framework" || ext == "plugin" || ext == "kext" || ext == "xcodeproj" || ext == "xcworkspace" {
+            return true
+        }
+        if let vals = try? url.resourceValues(forKeys: [.isPackageKey]), vals.isPackage == true {
+            return true
+        }
+        return false
+    }
+
+    /// 使用 macOS 原生 ditto 将 .app / 软件包完整无损打包为单个 .zip（保留符号链接、可执行权限与签名）
+    private static func archiveAppBundleWithDitto(_ appURL: URL) -> (zipURL: URL, size: Int64)? {
+        let stageDir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("vaultbar_app_\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try? FileManager.default.createDirectory(at: stageDir, withIntermediateDirectories: true)
+        let zipName = "\(appURL.lastPathComponent).zip"
+        let zipURL = stageDir.appendingPathComponent(zipName)
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        proc.arguments = ["-c", "-k", "--sequesterRsrc", "--keepParent", appURL.path, zipURL.path]
+        proc.standardOutput = Pipe()
+        proc.standardError = Pipe()
+        do {
+            try proc.run()
+            proc.waitUntilExit()
+            guard proc.terminationStatus == 0,
+                  FileManager.default.fileExists(atPath: zipURL.path),
+                  let sz = (try? FileManager.default.attributesOfItem(atPath: zipURL.path)[.size] as? Int64),
+                  sz > 0 else {
+                try? FileManager.default.removeItem(at: stageDir)
+                return nil
+            }
+            return (zipURL, sz)
+        } catch {
+            try? FileManager.default.removeItem(at: stageDir)
+            return nil
+        }
+    }
+
+    /// 接收端使用 ditto 将 .app.zip 原样解包为完整可运行的 .app 软件并移动到目标保存目录
+    private static func unpackAppBundleWithDitto(zipURL: URL, preferredAppName: String, destinationDir: URL) -> URL? {
+        let stageDir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("vaultbar_unpack_\(UUID().uuidString.prefix(8))", isDirectory: true)
+        try? FileManager.default.createDirectory(at: stageDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: stageDir) }
+
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        proc.arguments = ["-x", "-k", zipURL.path, stageDir.path]
+        proc.standardOutput = Pipe()
+        proc.standardError = Pipe()
+        do {
+            try proc.run()
+            proc.waitUntilExit()
+            guard proc.terminationStatus == 0 else { return nil }
+            let contents = (try? FileManager.default.contentsOfDirectory(at: stageDir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
+            let extracted = contents.first(where: { $0.pathExtension.lowercased() == "app" }) ?? contents.first
+            guard let src = extracted else { return nil }
+            let cleanAppName: String = {
+                if src.pathExtension.lowercased() == "app" { return src.lastPathComponent }
+                let stripped = preferredAppName.hasSuffix(".zip") ? String(preferredAppName.dropLast(4)) : preferredAppName
+                return stripped.isEmpty ? src.lastPathComponent : stripped
+            }()
+            let dest = uniqueDestinationURLStatic(fileName: cleanAppName, in: destinationDir)
+            try FileManager.default.moveItem(at: src, to: dest)
+            return dest
+        } catch {
+            return nil
+        }
+    }
+
     func sendFiles(_ urls: [URL], to peer: LANPeer) {
         let rawList = urls.filter { $0.isFileURL }.map { $0.standardizedFileURL }
         guard !rawList.isEmpty else { return }
 
-        var queueFiles: [(url: URL, size: Int64)] = []
-        var oversizedNames: [String] = []
-        for u in rawList {
-            var isDir: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: u.path, isDirectory: &isDir) else { continue }
-            if isDir.boolValue {
-                if let enumerator = FileManager.default.enumerator(
-                    at: u,
-                    includingPropertiesForKeys: [.isRegularFileKey],
-                    options: [.skipsHiddenFiles]
-                ) {
-                    for case let child as URL in enumerator {
-                        var cDir: ObjCBool = false
-                        guard FileManager.default.fileExists(atPath: child.path, isDirectory: &cDir), !cDir.boolValue else { continue }
-                        let sz = (try? FileManager.default.attributesOfItem(atPath: child.path)[.size] as? Int64) ?? 0
-                        if sz > Self.maxFileSizeBytes {
-                            oversizedNames.append(child.lastPathComponent)
-                        } else {
-                            queueFiles.append((child, sz))
-                        }
-                    }
-                }
-            } else {
-                let sz = (try? FileManager.default.attributesOfItem(atPath: u.path)[.size] as? Int64) ?? 0
-                if sz > Self.maxFileSizeBytes {
-                    oversizedNames.append(u.lastPathComponent)
-                } else {
-                    queueFiles.append((u, sz))
-                }
-            }
-        }
-
-        if queueFiles.isEmpty {
-            if let firstOver = oversizedNames.first {
-                onToast?("「\(firstOver)」超过 2 GB 限制，发送已拒绝")
-            } else {
-                onToast?("未找到可发送的文件")
-            }
-            return
-        }
-
-        // 若目标为 Windows / 网页端在线用户，直接推送到对方浏览器专属收件箱（支持不限格式 ≤ 2GB 即时下载）
-        if peer.isWebPeer {
-            queue.async { [weak self] in
-                guard let self = self else { return }
-                var inbox = self.webPeerInbox[peer.id] ?? []
-                for entry in queueFiles {
-                    let item = LANSharedFile(
-                        id: "wp_" + String(UUID().uuidString.prefix(10)).lowercased(),
-                        name: entry.url.lastPathComponent,
-                        path: entry.url.path,
-                        size: entry.size,
-                        addedAt: Date()
-                    )
-                    inbox.insert(item, at: 0)
-                }
-                if inbox.count > 30 { inbox = Array(inbox.prefix(30)) }
-                self.webPeerInbox[peer.id] = inbox
-                DispatchQueue.main.async {
-                    let overTip = oversizedNames.isEmpty ? "" : "（\(oversizedNames.count) 个超 2GB 已跳过）"
-                    self.onToast?("已推送 \(queueFiles.count) 个文件给「\(peer.name)」(\(peer.platformLabel))，对方浏览器将立即收到下载提示\(overTip)")
-                }
-            }
-            return
-        }
-
         let senderNick = self.nickname
-        stateLock.lock()
-        sendCancelled = false
-        activeTransferPeer = peer
-        stateLock.unlock()
-
         DispatchQueue.main.async {
             self.isSending = true
             self.sendProgress = 0
             self.sendSpeedText = ""
-            self.transferStatus = "等待「\(peer.name)」确认接收…"
+            self.transferStatus = "正在准备文件…"
         }
 
-        ioQueue.async {
+        ioQueue.async { [weak self] in
+            guard let self = self else { return }
+            struct QueuedSendItem {
+                let url: URL
+                let displayName: String
+                let size: Int64
+                let isAppBundle: Bool
+                let cleanupTempDir: URL?
+            }
+
+            var queueFiles: [QueuedSendItem] = []
+            var oversizedNames: [String] = []
+
+            func enqueueSingle(_ u: URL) {
+                var isDir: ObjCBool = false
+                guard FileManager.default.fileExists(atPath: u.path, isDirectory: &isDir) else { return }
+                if isDir.boolValue {
+                    if Self.isAppOrPackageBundle(u) {
+                        DispatchQueue.main.async {
+                            self.transferStatus = "正在整包打包应用：\(u.lastPathComponent)…"
+                        }
+                        if let archived = Self.archiveAppBundleWithDitto(u) {
+                            if archived.size > Self.maxFileSizeBytes {
+                                oversizedNames.append(u.lastPathComponent)
+                                try? FileManager.default.removeItem(at: archived.zipURL.deletingLastPathComponent())
+                            } else {
+                                queueFiles.append(QueuedSendItem(
+                                    url: archived.zipURL,
+                                    displayName: u.lastPathComponent,
+                                    size: archived.size,
+                                    isAppBundle: true,
+                                    cleanupTempDir: archived.zipURL.deletingLastPathComponent()
+                                ))
+                            }
+                        }
+                        return
+                    }
+                    // 普通文件夹：枚举其内普通文件与嵌套的 .app 包（绝不展开 .app 内部代码文件！）
+                    if let enumerator = FileManager.default.enumerator(
+                        at: u,
+                        includingPropertiesForKeys: [.isRegularFileKey, .isPackageKey],
+                        options: [.skipsHiddenFiles, .skipsPackageDescendants]
+                    ) {
+                        for case let child as URL in enumerator {
+                            var cDir: ObjCBool = false
+                            guard FileManager.default.fileExists(atPath: child.path, isDirectory: &cDir) else { continue }
+                            if cDir.boolValue {
+                                if Self.isAppOrPackageBundle(child) {
+                                    enumerator.skipDescendants()
+                                    enqueueSingle(child)
+                                }
+                                continue
+                            }
+                            let sz = (try? FileManager.default.attributesOfItem(atPath: child.path)[.size] as? Int64) ?? 0
+                            if sz > Self.maxFileSizeBytes {
+                                oversizedNames.append(child.lastPathComponent)
+                            } else {
+                                queueFiles.append(QueuedSendItem(
+                                    url: child,
+                                    displayName: child.lastPathComponent,
+                                    size: sz,
+                                    isAppBundle: false,
+                                    cleanupTempDir: nil
+                                ))
+                            }
+                        }
+                    }
+                } else {
+                    let sz = (try? FileManager.default.attributesOfItem(atPath: u.path)[.size] as? Int64) ?? 0
+                    if sz > Self.maxFileSizeBytes {
+                        oversizedNames.append(u.lastPathComponent)
+                    } else {
+                        queueFiles.append(QueuedSendItem(
+                            url: u,
+                            displayName: u.lastPathComponent,
+                            size: sz,
+                            isAppBundle: false,
+                            cleanupTempDir: nil
+                        ))
+                    }
+                }
+            }
+
+            for u in rawList {
+                enqueueSingle(u)
+            }
+
+            if queueFiles.isEmpty {
+                DispatchQueue.main.async {
+                    self.isSending = false
+                    self.transferStatus = ""
+                    if let firstOver = oversizedNames.first {
+                        self.onToast?("「\(firstOver)」超过 2 GB 限制，发送已拒绝")
+                    } else {
+                        self.onToast?("未找到可发送的文件")
+                    }
+                }
+                return
+            }
+
+            // 若目标为网页端在线用户，推送「待确认接收」请求到对方浏览器收件箱（对方可点拒绝或自选位置接收）
+            if peer.isWebPeer {
+                self.queue.async { [weak self] in
+                    guard let self = self else { return }
+                    var inbox = self.webPeerInbox[peer.id] ?? []
+                    for entry in queueFiles {
+                        let webName = entry.isAppBundle ? "\(entry.displayName).zip" : entry.displayName
+                        let item = LANSharedFile(
+                            id: "wp_" + String(UUID().uuidString.prefix(10)).lowercased(),
+                            name: webName,
+                            path: entry.url.path,
+                            size: entry.size,
+                            senderName: senderNick,
+                            isAppBundle: entry.isAppBundle,
+                            status: "pending",
+                            isTempArchive: entry.cleanupTempDir != nil,
+                            addedAt: Date()
+                        )
+                        inbox.insert(item, at: 0)
+                    }
+                    if inbox.count > 30 { inbox = Array(inbox.prefix(30)) }
+                    self.webPeerInbox[peer.id] = inbox
+                    DispatchQueue.main.async {
+                        self.isSending = false
+                        self.sendProgress = 0
+                        self.sendSpeedText = ""
+                        self.transferStatus = ""
+                        let overTip = oversizedNames.isEmpty ? "" : "（\(oversizedNames.count) 个超 2GB 已跳过）"
+                        self.onToast?("已向「\(peer.name)」发送接收请求，等待对方在网页端确认\(overTip)")
+                    }
+                }
+                return
+            }
+
+            self.stateLock.lock()
+            self.sendCancelled = false
+            self.activeTransferPeer = peer
+            self.stateLock.unlock()
+
+            DispatchQueue.main.async {
+                self.transferStatus = "等待「\(peer.name)」确认接收…"
+            }
+
             var okCount = 0
             var rejectedByPeer = false
             var failReason = ""
 
             for (idx, entry) in queueFiles.enumerated() {
+                defer {
+                    if let tmpDir = entry.cleanupTempDir {
+                        try? FileManager.default.removeItem(at: tmpDir)
+                    }
+                }
                 self.stateLock.lock()
                 let cancelledNow = self.sendCancelled
                 self.stateLock.unlock()
@@ -933,14 +1126,21 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
                 self.activeTransferId = tid
                 self.stateLock.unlock()
 
-                // 阶段 1：请求接收方确认（支持对方拒绝并明确返回原因）
+                // 阶段 1：请求接收方确认（支持对方选择保存目录或拒绝并明确返回原因）
                 DispatchQueue.main.async {
-                    self.transferStatus = "等待「\(peer.name)」确认 (\(idx + 1)/\(queueFiles.count))：\(entry.url.lastPathComponent)"
+                    self.transferStatus = "等待「\(peer.name)」确认 (\(idx + 1)/\(queueFiles.count))：\(entry.displayName)"
                     self.sendProgress = 0
                     self.sendSpeedText = ""
                 }
 
-                let offerRes = self.requestPeerOffer(peer: peer, transferId: tid, senderName: senderNick, fileName: entry.url.lastPathComponent, fileSize: entry.size)
+                let offerRes = self.requestPeerOffer(
+                    peer: peer,
+                    transferId: tid,
+                    senderName: senderNick,
+                    fileName: entry.displayName,
+                    fileSize: entry.size,
+                    isAppBundle: entry.isAppBundle
+                )
                 switch offerRes {
                 case .rejected(let reason):
                     rejectedByPeer = true
@@ -956,7 +1156,7 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
 
                 // 阶段 2：流式计算 SHA-256（1MB 分块低内存）
                 DispatchQueue.main.async {
-                    self.transferStatus = "校验摘要 (\(idx + 1)/\(queueFiles.count))：\(entry.url.lastPathComponent)"
+                    self.transferStatus = "校验摘要 (\(idx + 1)/\(queueFiles.count))：\(entry.displayName)"
                 }
                 guard let digestHex = Self.computeFileSHA256(url: entry.url) else {
                     failReason = "读取本地文件失败"
@@ -965,13 +1165,15 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
 
                 // 阶段 3：流式上传并核验接收方 SHA-256
                 DispatchQueue.main.async {
-                    self.transferStatus = "发送中 (\(idx + 1)/\(queueFiles.count))：\(entry.url.lastPathComponent)"
+                    self.transferStatus = "发送中 (\(idx + 1)/\(queueFiles.count))：\(entry.displayName)"
                     self.uploadStartTime = CFAbsoluteTimeGetCurrent()
                     self.lastProgressEmitTime = 0
                 }
 
                 let sendRes = self.uploadSingleFile(
                     entry.url,
+                    displayName: entry.displayName,
+                    isAppBundle: entry.isAppBundle,
                     to: peer,
                     transferId: tid,
                     senderNickname: senderNick,
@@ -1009,7 +1211,7 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
                 if rejectedByPeer {
                     self.onToast?("「\(peer.name)」拒绝接收：\(failReason)")
                 } else if okCount == queueFiles.count {
-                    self.onToast?("已发送 \(okCount) 个文件给「\(peer.name)」· SHA-256 一致\(overTip)")
+                    self.onToast?("已发送 \(okCount) 个项目给「\(peer.name)」· SHA-256 一致\(overTip)")
                 } else if okCount > 0 {
                     self.onToast?("已发送 \(okCount)/\(queueFiles.count) 个，部分失败：\(failReason)")
                 } else {
@@ -1032,17 +1234,18 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
         case failed(String)
     }
 
-    private func requestPeerOffer(peer: LANPeer, transferId: String, senderName: String, fileName: String, fileSize: Int64) -> OfferResult {
+    private func requestPeerOffer(peer: LANPeer, transferId: String, senderName: String, fileName: String, fileSize: Int64, isAppBundle: Bool = false) -> OfferResult {
         guard let url = URL(string: "http://\(peer.host):\(peer.port)/api/offer"),
               let body = try? JSONSerialization.data(withJSONObject: [
                 "id": transferId,
                 "senderName": senderName,
                 "fileName": fileName,
-                "fileSize": fileSize
+                "fileSize": fileSize,
+                "isAppBundle": isAppBundle
               ]) else {
             return .failed("构造请求失败")
         }
-        var req = URLRequest(url: url, timeoutInterval: 50)
+        var req = URLRequest(url: url, timeoutInterval: 65)
         req.httpMethod = "POST"
         req.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
         req.httpBody = body
@@ -1073,7 +1276,7 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
                 result = .failed(msg)
             }
         }.resume()
-        _ = sem.wait(timeout: .now() + 52)
+        _ = sem.wait(timeout: .now() + 67)
         return result
     }
 
@@ -1095,16 +1298,19 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
         }
     }
 
-    private func uploadSingleFile(_ fileURL: URL, to peer: LANPeer, transferId: String, senderNickname: String, sha256Hex: String) -> UploadResult {
+    private func uploadSingleFile(_ fileURL: URL, displayName: String, isAppBundle: Bool, to peer: LANPeer, transferId: String, senderNickname: String, sha256Hex: String) -> UploadResult {
         guard let url = URL(string: "http://\(peer.host):\(peer.port)/api/upload") else { return .failed("地址无效") }
         var req = URLRequest(url: url, timeoutInterval: 300)
         req.httpMethod = "POST"
-        let encName = fileURL.lastPathComponent.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? fileURL.lastPathComponent
+        let encName = displayName.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? displayName
         let encSender = senderNickname.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? "VaultBar"
         req.setValue(encName, forHTTPHeaderField: "X-File-Name")
         req.setValue(encSender, forHTTPHeaderField: "X-Sender-Name")
         req.setValue(transferId, forHTTPHeaderField: "X-Transfer-Id")
         req.setValue(sha256Hex, forHTTPHeaderField: "X-File-SHA256")
+        if isAppBundle {
+            req.setValue("1", forHTTPHeaderField: "X-Is-App-Bundle")
+        }
         req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
 
         let sem = DispatchSemaphore(value: 0)
@@ -1239,7 +1445,7 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
             return
         }
 
-        // Route 3: POST /api/offer -> 传输前两阶段确认握手（检查 2GB + 询问接收方接受/拒绝）
+        // Route 3: POST /api/offer -> 传输前两阶段确认握手（检查 2GB + 询问接收方接受/拒绝 + 可选保存目录）
         if method == "POST" && pathOnly == "/api/offer" {
             readSmallBody(conn: conn, expected: min(contentLength, 64 * 1024), buffer: initialBody) { [weak self] body in
                 guard let self = self else { return }
@@ -1255,7 +1461,25 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
                     self.sendHTTPResponse(conn: conn, status: "413 Payload Too Large", contentType: "application/json; charset=utf-8", body: Data("{\"ok\":false,\"error\":\"文件超过 2 GB 限制\"}".utf8))
                     return
                 }
-                let offer = IncomingTransferOffer(id: tid, senderName: senderName, fileName: Self.sanitizeFileName(fileName), fileSize: fileSize, createdAt: Date())
+                let isAppBundle = (obj["isAppBundle"] as? Bool) ?? false
+                let targetPeerId = (obj["targetPeerId"] as? String) ?? ""
+                // 若中继目标是另一位在线网页用户或其它客户端，放行上传由目标端确认
+                if !targetPeerId.isEmpty && targetPeerId != self.deviceId {
+                    self.stateLock.lock()
+                    self.approvedTransferTokens[tid] = Date().addingTimeInterval(600)
+                    self.stateLock.unlock()
+                    self.sendHTTPResponse(conn: conn, status: "200 OK", contentType: "application/json; charset=utf-8", body: Data("{\"ok\":true,\"accepted\":true}".utf8))
+                    return
+                }
+
+                let offer = IncomingTransferOffer(
+                    id: tid,
+                    senderName: senderName,
+                    fileName: Self.sanitizeFileName(fileName),
+                    fileSize: fileSize,
+                    isAppBundle: isAppBundle,
+                    createdAt: Date()
+                )
                 DispatchQueue.global(qos: .userInitiated).async {
                     let approved = self.waitForUserOfferApproval(offer: offer)
                     if approved {
@@ -1349,7 +1573,7 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
             return
         }
 
-        // Route 5.2: GET /api/web-inbox?peerId=... -> 网页端轮询收到的 Mac/其他用户推送文件
+        // Route 5.2: GET /api/web-inbox?peerId=... -> 网页端轮询收到的 Mac/其他用户推送文件（含待确认状态）
         if method == "GET" && pathOnly == "/api/web-inbox" {
             let pid = Self.queryParam("peerId", from: queryString) ?? ""
             let items = (webPeerInbox[pid] ?? []).map { f -> [String: Any] in
@@ -1357,7 +1581,10 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
                     "id": f.id,
                     "name": f.name,
                     "size": f.size,
-                    "sizeText": ByteCountFormatter.string(fromByteCount: f.size, countStyle: .file)
+                    "sizeText": ByteCountFormatter.string(fromByteCount: f.size, countStyle: .file),
+                    "senderName": f.senderName,
+                    "isAppBundle": f.isAppBundle,
+                    "status": f.status
                 ]
             }
             let obj: [String: Any] = ["ok": true, "inbox": items]
@@ -1366,9 +1593,51 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
             return
         }
 
-        // Route 5.3: GET /api/peers?selfId=... -> 网页端实时获取同一局域网在线用户（含本机客户端 + 其他客户端 + 其他网页端，支持搜索与区分客户端/网页端）
+        // Route 5.25: POST /api/web-offer-respond -> 网页端手动同意/拒绝接收文件（拒绝后清理临时归档并通知发送方）
+        if method == "POST" && pathOnly == "/api/web-offer-respond" {
+            readSmallBody(conn: conn, expected: min(contentLength, 16 * 1024), buffer: initialBody) { [weak self] body in
+                guard let self = self else { return }
+                guard let obj = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+                      let fid = obj["id"] as? String, !fid.isEmpty,
+                      let pid = obj["peerId"] as? String, !pid.isEmpty else {
+                    self.sendHTTPResponse(conn: conn, status: "400 Bad Request", contentType: "application/json; charset=utf-8", body: Data("{\"ok\":false}".utf8))
+                    return
+                }
+                let accept = (obj["accept"] as? Bool) ?? false
+                let peerName = self.webPeers[pid]?.name ?? "网页端用户"
+                var inbox = self.webPeerInbox[pid] ?? []
+                if let idx = inbox.firstIndex(where: { $0.id == fid }) {
+                    let item = inbox[idx]
+                    if accept {
+                        inbox[idx].status = "accepted"
+                        self.webPeerInbox[pid] = inbox
+                        DispatchQueue.main.async {
+                            self.onToast?("「\(peerName)」已同意接收：\(item.name)")
+                        }
+                    } else {
+                        inbox.remove(at: idx)
+                        self.webPeerInbox[pid] = inbox
+                        if item.isTempArchive {
+                            let fileURL = URL(fileURLWithPath: item.path)
+                            try? FileManager.default.removeItem(at: fileURL.deletingLastPathComponent())
+                        }
+                        DispatchQueue.main.async {
+                            self.onToast?("「\(peerName)」拒绝接收：\(item.name)")
+                        }
+                    }
+                }
+                self.sendHTTPResponse(conn: conn, status: "200 OK", contentType: "application/json; charset=utf-8", body: Data("{\"ok\":true}".utf8))
+            }
+            return
+        }
+
+        // Route 5.3: GET /api/peers?selfId=... -> 网页端实时获取同一局域网在线用户（自动排除当前访问者自身，含本机浏览器访问时排除本机客户端）
         if method == "GET" && pathOnly == "/api/peers" {
             let selfId = Self.queryParam("selfId", from: queryString) ?? ""
+            var requesterIP = ""
+            if let remote = conn.currentPath?.remoteEndpoint, case let .hostPort(h, _) = remote {
+                requesterIP = Self.cleanHostString("\(h)")
+            }
             var hostNick = ""
             var hostVisible = true
             var hostIP = ""
@@ -1381,9 +1650,10 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
                 hostPort = self.listenPort
                 snapshotPeers = self.peers
             }
+            let isRequesterOnHostMac = (requesterIP == "127.0.0.1" || requesterIP == "::1" || (!hostIP.isEmpty && requesterIP == hostIP))
 
             var list: [[String: Any]] = []
-            if hostVisible {
+            if hostVisible && !isRequesterOnHostMac {
                 list.append([
                     "id": deviceId,
                     "name": hostNick,
@@ -1396,6 +1666,8 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
                 ])
             }
             for p in snapshotPeers where p.id != selfId && p.id != deviceId {
+                // 排除与请求者同 IP 且同为网页端或本机的重复自身项
+                if !requesterIP.isEmpty && p.host == requesterIP && p.id == selfId { continue }
                 list.append([
                     "id": p.id,
                     "name": p.name,
@@ -1436,7 +1708,7 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
             return
         }
 
-        // Route 7: POST /api/upload -> 流式接收任意格式文件（严格 2GB 防伪 + SHA-256 校验 + 失败/取消自动清理 .part）
+        // Route 7: POST /api/upload -> 流式接收任意格式文件与 .app 软件（强制接收确认 + 自选保存目录 + 2GB 防伪 + SHA-256）
         if method == "POST" && pathOnly == "/api/upload" {
             if contentLength > Self.maxFileSizeBytes {
                 let errJson = Data("{\"ok\":false,\"error\":\"文件超出 2 GB 限制\"}".utf8)
@@ -1444,32 +1716,80 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
                 return
             }
             let transferId = headers["x-transfer-id"] ?? ""
+            let rawName = (headers["x-file-name"] ?? "未命名文件").removingPercentEncoding ?? "未命名文件"
+            let safeName = Self.sanitizeFileName(rawName)
+            let senderName = (headers["x-sender-name"] ?? "局域网用户").removingPercentEncoding ?? "局域网用户"
+            let expectedSHA256 = (headers["x-file-sha256"] ?? "").lowercased()
+            let targetPeerId = headers["x-target-peer-id"] ?? ""
+            let headerIsApp = (headers["x-is-app-bundle"] == "1")
+            let isForThisMac = targetPeerId.isEmpty || targetPeerId == deviceId
+
+            let startReceive: (String, URL, Bool) -> Void = { tid, saveDir, isApp in
+                self.receiveStreamedUpload(
+                    conn: conn,
+                    transferId: tid,
+                    fileName: safeName,
+                    senderName: senderName,
+                    expectedSHA256: expectedSHA256,
+                    targetPeerId: targetPeerId,
+                    saveDirectory: saveDir,
+                    isAppBundle: isApp,
+                    contentLength: contentLength,
+                    initialBody: initialBody
+                )
+            }
+
             if !transferId.isEmpty {
                 // 校验是否通过两阶段 Offer 审批（防绕过拒绝直接硬传）
                 stateLock.lock()
                 let expiry = approvedTransferTokens.removeValue(forKey: transferId)
+                let customDir = approvedTransferSaveDirs.removeValue(forKey: transferId)
+                let approvedApp = approvedTransferIsApp.removeValue(forKey: transferId)
                 stateLock.unlock()
                 if expiry == nil || expiry! < Date() {
                     let errJson = Data("{\"ok\":false,\"error\":\"未经对方同意或传输已过期\"}".utf8)
                     sendHTTPResponse(conn: conn, status: "403 Forbidden", contentType: "application/json; charset=utf-8", body: errJson)
                     return
                 }
+                startReceive(transferId, customDir ?? receiveDirectory, approvedApp ?? headerIsApp)
+                return
             }
-            let rawName = (headers["x-file-name"] ?? "未命名文件").removingPercentEncoding ?? "未命名文件"
-            let safeName = Self.sanitizeFileName(rawName)
-            let senderName = (headers["x-sender-name"] ?? "局域网用户").removingPercentEncoding ?? "局域网用户"
-            let expectedSHA256 = (headers["x-file-sha256"] ?? "").lowercased()
-            let targetPeerId = headers["x-target-peer-id"] ?? ""
-            receiveStreamedUpload(
-                conn: conn,
-                transferId: transferId.isEmpty ? UUID().uuidString : transferId,
-                fileName: safeName,
-                senderName: senderName,
-                expectedSHA256: expectedSHA256,
-                targetPeerId: targetPeerId,
-                contentLength: contentLength,
-                initialBody: initialBody
-            )
+
+            // 未携带 X-Transfer-Id 且目标为本机：若开启了「接收需确认」，强制弹窗等待手动同意，严禁绕过！
+            if isForThisMac {
+                var autoAcc = false
+                DispatchQueue.main.sync { autoAcc = self.autoAcceptIncoming }
+                if !autoAcc {
+                    let genId = "up_" + String(UUID().uuidString.prefix(10)).lowercased()
+                    let offer = IncomingTransferOffer(
+                        id: genId,
+                        senderName: senderName,
+                        fileName: safeName,
+                        fileSize: contentLength,
+                        isAppBundle: headerIsApp,
+                        createdAt: Date()
+                    )
+                    DispatchQueue.global(qos: .userInitiated).async {
+                        let approved = self.waitForUserOfferApproval(offer: offer)
+                        guard approved else {
+                            let errJson = Data("{\"ok\":false,\"rejected\":true,\"error\":\"对方拒绝接收文件\"}".utf8)
+                            self.sendHTTPResponse(conn: conn, status: "403 Forbidden", contentType: "application/json; charset=utf-8", body: errJson)
+                            return
+                        }
+                        self.stateLock.lock()
+                        let chosenDir = self.approvedTransferSaveDirs.removeValue(forKey: genId) ?? self.receiveDirectory
+                        self.approvedTransferTokens.removeValue(forKey: genId)
+                        let isApp = self.approvedTransferIsApp.removeValue(forKey: genId) ?? headerIsApp
+                        self.stateLock.unlock()
+                        self.queue.async {
+                            startReceive(genId, chosenDir, isApp)
+                        }
+                    }
+                    return
+                }
+            }
+
+            startReceive(UUID().uuidString, receiveDirectory, headerIsApp)
             return
         }
 
@@ -1532,10 +1852,13 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
         senderName: String,
         expectedSHA256: String,
         targetPeerId: String,
+        saveDirectory: URL,
+        isAppBundle: Bool,
         contentLength: Int64,
         initialBody: Data
     ) {
-        // 先写入隐藏临时 .part 文件；只有完整接收且 SHA-256 一致后才原子移动到不覆盖的目标文件
+        try? FileManager.default.createDirectory(at: saveDirectory, withIntermediateDirectories: true)
+        // 先写入接收目录隐藏临时 .part 文件；只有完整接收且 SHA-256 一致后才原子移动/解包到目标保存目录
         let tempURL = receiveDirectory.appendingPathComponent(".vaultbar_tmp_\(transferId).part")
         FileManager.default.createFile(atPath: tempURL.path, contents: nil, attributes: nil)
         guard let handle = try? FileHandle(forWritingTo: tempURL) else {
@@ -1601,21 +1924,44 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
             stateLock.unlock()
             try? handle.close()
 
-            let finalURL = uniqueDestinationURL(fileName: fileName)
-            do {
-                try FileManager.default.moveItem(at: tempURL, to: finalURL)
-            } catch {
-                try? FileManager.default.removeItem(at: tempURL)
-                self.sendHTTPResponse(conn: conn, status: "500 Internal Server Error", contentType: "application/json; charset=utf-8", body: Data("{\"ok\":false,\"error\":\"保存文件失败\"}".utf8))
-                return
+            let isForThisMac = targetPeerId.isEmpty || targetPeerId == self.deviceId
+            let finalURL: URL
+            if isForThisMac && isAppBundle {
+                if let unpackedApp = Self.unpackAppBundleWithDitto(zipURL: tempURL, preferredAppName: fileName, destinationDir: saveDirectory) {
+                    try? FileManager.default.removeItem(at: tempURL)
+                    finalURL = unpackedApp
+                } else {
+                    // 兜底保留 zip 归档不丢文件
+                    let fallbackName = fileName.lowercased().hasSuffix(".zip") ? fileName : "\(fileName).zip"
+                    let dest = uniqueDestinationURL(fileName: fallbackName, in: saveDirectory)
+                    do {
+                        try FileManager.default.moveItem(at: tempURL, to: dest)
+                        finalURL = dest
+                    } catch {
+                        try? FileManager.default.removeItem(at: tempURL)
+                        self.sendHTTPResponse(conn: conn, status: "500 Internal Server Error", contentType: "application/json; charset=utf-8", body: Data("{\"ok\":false,\"error\":\"保存应用包失败\"}".utf8))
+                        return
+                    }
+                }
+            } else {
+                let targetDir = isForThisMac ? saveDirectory : receiveDirectory
+                let dest = uniqueDestinationURL(fileName: fileName, in: targetDir)
+                do {
+                    try FileManager.default.moveItem(at: tempURL, to: dest)
+                    finalURL = dest
+                } catch {
+                    try? FileManager.default.removeItem(at: tempURL)
+                    self.sendHTTPResponse(conn: conn, status: "500 Internal Server Error", contentType: "application/json; charset=utf-8", body: Data("{\"ok\":false,\"error\":\"保存文件失败\"}".utf8))
+                    return
+                }
             }
 
             let finalSize = written
-            let respObj: [String: Any] = ["ok": true, "name": finalURL.lastPathComponent, "size": finalSize, "sha256": actualSHA256]
+            let respObj: [String: Any] = ["ok": true, "name": finalURL.lastPathComponent, "size": finalSize, "sha256": actualSHA256, "savedTo": finalURL.deletingLastPathComponent().lastPathComponent]
             let respData = (try? JSONSerialization.data(withJSONObject: respObj)) ?? Data("{\"ok\":true}".utf8)
             self.sendHTTPResponse(conn: conn, status: "200 OK", contentType: "application/json; charset=utf-8", body: respData)
 
-            // 若网页端指定发送给另一位在线网页用户或另一台局域网客户端，自动转发投递
+            // 若网页端指定发送给另一位在线网页用户或另一台局域网客户端，自动转发投递（带待确认状态）
             if !targetPeerId.isEmpty && targetPeerId != self.deviceId {
                 if let webTarget = self.webPeers[targetPeerId] {
                     var inbox = self.webPeerInbox[webTarget.id] ?? []
@@ -1624,6 +1970,10 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
                         name: finalURL.lastPathComponent,
                         path: finalURL.path,
                         size: finalSize,
+                        senderName: senderName,
+                        isAppBundle: isAppBundle,
+                        status: "pending",
+                        isTempArchive: false,
                         addedAt: Date()
                     ), at: 0)
                     if inbox.count > 30 { inbox = Array(inbox.prefix(30)) }
@@ -1654,8 +2004,10 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
                 )
                 self.receivedItems.insert(rec, at: 0)
                 if self.receivedItems.count > 20 { self.receivedItems = Array(self.receivedItems.prefix(20)) }
-                self.onToast?("已收到「\(senderName)」发来的文件：\(finalURL.lastPathComponent)")
-                if self.autoSaveToVault {
+                let folderLabel = finalURL.deletingLastPathComponent().lastPathComponent
+                let kindTip = isAppBundle ? "应用软件" : "文件"
+                self.onToast?("已收到「\(senderName)」发来的\(kindTip)：\(finalURL.lastPathComponent)（已存至 \(folderLabel)）")
+                if self.autoSaveToVault && !isAppBundle {
                     self.onFileReceivedForVault?(finalURL)
                 }
             }
@@ -1750,7 +2102,7 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
     }
 
     private func sendHTTPResponse(conn: NWConnection, status: String, contentType: String, body: Data) {
-        let header = "HTTP/1.1 \(status)\r\nContent-Type: \(contentType)\r\nContent-Length: \(body.count)\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: Content-Type, X-File-Name, X-Sender-Name, X-Transfer-Id, X-File-SHA256, X-Target-Peer-Id\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+        let header = "HTTP/1.1 \(status)\r\nContent-Type: \(contentType)\r\nContent-Length: \(body.count)\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: Content-Type, X-File-Name, X-Sender-Name, X-Transfer-Id, X-File-SHA256, X-Target-Peer-Id, X-Is-App-Bundle\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
         var payload = Data(header.utf8)
         payload.append(body)
         conn.send(content: payload, isComplete: true, completion: .contentProcessed { _ in
@@ -1771,8 +2123,12 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
-    private func uniqueDestinationURL(fileName: String) -> URL {
-        let dir = receiveDirectory
+    private func uniqueDestinationURL(fileName: String, in directory: URL? = nil) -> URL {
+        Self.uniqueDestinationURLStatic(fileName: fileName, in: directory ?? receiveDirectory)
+    }
+
+    private static func uniqueDestinationURLStatic(fileName: String, in dir: URL) -> URL {
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         var candidate = dir.appendingPathComponent(fileName)
         if !FileManager.default.fileExists(atPath: candidate.path) {
             return candidate
@@ -1923,6 +2279,7 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
           .btn {
             flex: 1; border: none; border-radius: 999px; padding: 10px 14px; font-size: 13px; font-weight: 600;
             color: #fff; background: linear-gradient(135deg, #3b82f6, #6366f1); cursor: pointer;
+            white-space: nowrap; flex-shrink: 0;
           }
           .btn.sec { background: rgba(255,255,255,0.12); color: #e8eeff; }
           .btn.danger { background: rgba(239,68,68,0.28); color: #fca5a5; flex: 0; padding: 4px 10px; font-size: 11px; }
@@ -2149,20 +2506,56 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
               uploadCancelled = false;
               progBar.style.display = 'block';
               cancelBtn.style.display = 'inline-block';
-              let ok = 0, over = 0;
+              let ok = 0, over = 0, rejected = false, rejectMsg = '';
               for (let i = 0; i < files.length; i++) {
                 if (uploadCancelled) break;
                 const f = files[i];
                 if (f.size > MAX_BYTES) { over++; continue; }
+
+                // 阶段 1：先发送接收确认请求（触发客户端手动确认弹窗 & 选择保存目录）
+                const tid = 'web_' + Math.random().toString(36).slice(2, 12);
+                progFill.style.width = '0%';
+                upStatus.textContent = `等待「${target.name}」手动确认接收 (${i + 1}/${files.length})：${f.name}`;
+                try {
+                  const offerRes = await fetch('/api/offer', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      id: tid,
+                      senderName: myNick,
+                      fileName: f.name,
+                      fileSize: f.size,
+                      targetPeerId: target.id
+                    })
+                  });
+                  if (offerRes.status === 403) {
+                    const errObj = await offerRes.json().catch(() => ({}));
+                    rejected = true;
+                    rejectMsg = errObj.error || '对方拒绝接收文件';
+                    break;
+                  }
+                  if (!offerRes.ok) {
+                    const errObj = await offerRes.json().catch(() => ({}));
+                    upStatus.textContent = `发送失败：${errObj.error || ('HTTP ' + offerRes.status)}`;
+                    continue;
+                  }
+                } catch (_) {
+                  upStatus.textContent = '请求对方确认超时或网络断开';
+                  continue;
+                }
+                if (uploadCancelled) break;
+
+                // 阶段 2：对方确认后携带 X-Transfer-Id 高速流式上传
                 const t0 = performance.now();
                 upStatus.textContent = `发送给「${target.name}」(${i + 1}/${files.length})：${f.name}`;
-                await new Promise((resolve) => {
+                const statusCode = await new Promise((resolve) => {
                   const xhr = new XMLHttpRequest();
                   currentXHR = xhr;
                   xhr.open('POST', '/api/upload');
                   xhr.setRequestHeader('X-File-Name', encodeURIComponent(f.name));
                   xhr.setRequestHeader('X-Sender-Name', encodeURIComponent(myNick));
                   xhr.setRequestHeader('X-Target-Peer-Id', target.id);
+                  xhr.setRequestHeader('X-Transfer-Id', tid);
                   xhr.upload.onprogress = (e) => {
                     if (e.lengthComputable) {
                       const pct = Math.round(((i + e.loaded / e.total) / files.length) * 100);
@@ -2172,20 +2565,77 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
                       upStatus.textContent = `发送给「${target.name}」${pct}% · ${mbps} MB/s`;
                     }
                   };
-                  xhr.onload = () => { if (xhr.status >= 200 && xhr.status < 300) ok++; currentXHR = null; resolve(); };
-                  xhr.onerror = () => { currentXHR = null; resolve(); };
-                  xhr.onabort = () => { currentXHR = null; resolve(); };
+                  xhr.onload = () => { currentXHR = null; resolve(xhr.status); };
+                  xhr.onerror = () => { currentXHR = null; resolve(0); };
+                  xhr.onabort = () => { currentXHR = null; resolve(-1); };
                   xhr.send(f);
                 });
+                if (statusCode >= 200 && statusCode < 300) {
+                  ok++;
+                } else if (statusCode === 403) {
+                  rejected = true;
+                  rejectMsg = '对方拒绝接收文件';
+                  break;
+                }
               }
               cancelBtn.style.display = 'none';
               if (!uploadCancelled) {
-                progFill.style.width = '100%';
-                upStatus.textContent = `✓ 已成功发送 ${ok}/${files.length} 个文件给「${target.name}」` + (over ? `（${over} 个超 2GB 已跳过）` : '');
+                if (rejected) {
+                  progFill.style.width = '0%';
+                  upStatus.textContent = `✕ 「${target.name}」拒绝接收：${rejectMsg}`;
+                } else {
+                  progFill.style.width = '100%';
+                  upStatus.textContent = `✓ 已成功发送 ${ok}/${files.length} 个文件给「${target.name}」` + (over ? `（${over} 个超 2GB 已跳过）` : '');
+                }
               }
             }
 
-            // 轮询收到的文件
+            // 网页端手动确认接收（支持拒绝并通知发件人 / 支持弹出系统保存位置选择器另存为）
+            async function respondWebInbox(fid, fname, accept) {
+              try {
+                await fetch('/api/web-offer-respond', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ id: fid, peerId: peerId, accept: !!accept })
+                });
+              } catch (_) {}
+              if (!accept) {
+                pollInbox();
+                return;
+              }
+              await downloadWithSavePicker(fid, fname);
+              pollInbox();
+            }
+
+            async function downloadWithSavePicker(fid, fname) {
+              const dlUrl = '/api/download/' + encodeURIComponent(fid);
+              if (window.showSaveFilePicker) {
+                try {
+                  const handle = await window.showSaveFilePicker({ suggestedName: fname });
+                  const resp = await fetch(dlUrl);
+                  if (!resp.ok) throw new Error('HTTP ' + resp.status);
+                  const writable = await handle.createWritable();
+                  if (resp.body && resp.body.pipeTo) {
+                    await resp.body.pipeTo(writable);
+                  } else {
+                    const blob = await resp.blob();
+                    await writable.write(blob);
+                    await writable.close();
+                  }
+                  return;
+                } catch (e) {
+                  if (e && e.name === 'AbortError') return;
+                }
+              }
+              const a = document.createElement('a');
+              a.href = dlUrl;
+              a.download = fname;
+              document.body.appendChild(a);
+              a.click();
+              a.remove();
+            }
+
+            // 轮询收到的文件（支持待确认接收卡片：拒绝 / 选择保存位置并接收）
             async function pollInbox() {
               try {
                 const r = await fetch('/api/web-inbox?peerId=' + encodeURIComponent(peerId));
@@ -2194,9 +2644,26 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
                 const list = document.getElementById('inboxList');
                 if (d.inbox && d.inbox.length) {
                   card.style.display = 'block';
-                  list.innerHTML = d.inbox.map(f =>
-                    `<div class="item"><div class="meta"><div class="name">${escapeHtml(f.name)}</div><div class="sub">${escapeHtml(f.sizeText)} · 点击立即保存到本机</div></div><a class="dl" href="/api/download/${encodeURIComponent(f.id)}" download="${escapeHtml(f.name)}">下载保存</a></div>`
-                  ).join('');
+                  list.innerHTML = d.inbox.map(f => {
+                    const isPending = f.status !== 'accepted';
+                    const appTag = f.isAppBundle ? '<span style="font-size:10px;padding:1.5px 6px;border-radius:999px;background:rgba(168,85,247,0.28);color:#d8b4fe;margin-left:5px">应用软件</span>' : '';
+                    const sender = escapeHtml(f.senderName || '局域网用户');
+                    const safeName = escapeHtml(f.name);
+                    const safeJsName = JSON.stringify(f.name).replace(/"/g, '&quot;');
+                    if (isPending) {
+                      return `<div class="item" style="flex-direction:column;align-items:stretch;gap:9px;border-color:rgba(96,165,250,0.42);background:rgba(37,99,235,0.16)">
+                        <div class="meta">
+                          <div class="name">🔔 ${sender} 请求发送：${safeName}${appTag}</div>
+                          <div class="sub">${escapeHtml(f.sizeText)} · 请手动确认是否接收（支持选择保存文件夹）</div>
+                        </div>
+                        <div style="display:flex;gap:8px">
+                          <button class="btn sec" style="padding:7px 12px;font-size:12px" onclick="respondWebInbox('${escapeHtml(f.id)}', ${safeJsName}, false)">拒绝</button>
+                          <button class="btn" style="padding:7px 12px;font-size:12px" onclick="respondWebInbox('${escapeHtml(f.id)}', ${safeJsName}, true)">选择保存位置并接收</button>
+                        </div>
+                      </div>`;
+                    }
+                    return `<div class="item"><div class="meta"><div class="name">✓ ${safeName}${appTag}</div><div class="sub">来自 ${sender} · ${escapeHtml(f.sizeText)} · 已同意接收</div></div><button class="dl" style="cursor:pointer" onclick="downloadWithSavePicker('${escapeHtml(f.id)}', ${safeJsName})">另存为</button></div>`;
+                  }).join('');
                 } else {
                   card.style.display = 'none';
                 }
@@ -2264,34 +2731,50 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
     }
 }
 
-// MARK: - AirDrop 风格局域网来件确认浮窗（支持一键接受 / 拒绝，明确反馈给发送方）
+// MARK: - AirDrop 风格局域网来件确认浮窗（支持一键接受 / 拒绝 / 接收时自选保存文件夹）
 struct IncomingTransferOfferView: View {
     @Environment(\.colorScheme) private var colorScheme
+    @ObservedObject var manager: LANShareManager
     let offer: IncomingTransferOffer
-    var onDecision: (Bool) -> Void
 
     private var isDark: Bool { colorScheme == .dark }
 
     var body: some View {
         ZStack {
             VisualEffectBackdrop(isDark: isDark)
-            (isDark ? Color(red: 0.08, green: 0.095, blue: 0.14).opacity(0.68) : Color.white.opacity(0.84))
+            (isDark ? Color(red: 0.08, green: 0.095, blue: 0.14).opacity(0.72) : Color.white.opacity(0.86))
 
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 9) {
                 HStack(spacing: 9) {
                     ZStack {
                         RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .fill(LinearGradient(colors: [Color(red: 0.24, green: 0.62, blue: 1.0), Color(red: 0.44, green: 0.42, blue: 1.0)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                        Image(systemName: "arrow.down.doc.fill")
+                            .fill(LinearGradient(
+                                colors: offer.isAppBundle
+                                    ? [Color(red: 0.56, green: 0.36, blue: 1.0), Color(red: 0.24, green: 0.62, blue: 1.0)]
+                                    : [Color(red: 0.24, green: 0.62, blue: 1.0), Color(red: 0.44, green: 0.42, blue: 1.0)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ))
+                        Image(systemName: offer.isAppBundle ? "app.badge.fill" : "arrow.down.doc.fill")
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundColor(.white)
                     }
                     .frame(width: 30, height: 30)
 
                     VStack(alignment: .leading, spacing: 1.5) {
-                        Text("局域网文件接收请求")
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundColor(.primary)
+                        HStack(spacing: 5) {
+                            Text(offer.isAppBundle ? "应用软件接收请求" : "局域网文件接收请求")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundColor(.primary)
+                            if offer.isAppBundle {
+                                Text("应用包")
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(Capsule().fill(Color.purple.opacity(0.24)))
+                                    .foregroundColor(Color(red: 0.78, green: 0.62, blue: 1.0))
+                            }
+                        }
                         Text("来自「\(offer.senderName)」")
                             .font(.system(size: 10.5))
                             .foregroundColor(.secondary)
@@ -2311,12 +2794,45 @@ struct IncomingTransferOfferView: View {
                         .foregroundColor(.secondary)
                 }
                 .padding(.horizontal, 10)
-                .padding(.vertical, 6)
+                .padding(.vertical, 5.5)
                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.05)))
+
+                // 保存位置选择条（支持每次接收自选文件夹，应用包额外提供一键「应用程序」）
+                HStack(spacing: 6) {
+                    Image(systemName: "folder.fill")
+                        .font(.system(size: 10))
+                        .foregroundColor(Color(red: 0.34, green: 0.74, blue: 1.0))
+                    Text("保存到：\(manager.offerSaveDirectory.lastPathComponent)")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer()
+                    if offer.isAppBundle {
+                        Button("应用程序") {
+                            manager.setOfferSaveDirectoryToApplications()
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(Color(red: 0.74, green: 0.58, blue: 1.0))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2.5)
+                        .background(Capsule().fill(Color.purple.opacity(0.18)))
+                    }
+                    Button("选择位置…") {
+                        manager.pickSaveDirectoryForPendingOffer()
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundColor(Color(red: 0.36, green: 0.74, blue: 1.0))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2.5)
+                    .background(Capsule().fill(Color.blue.opacity(0.18)))
+                }
 
                 HStack(spacing: 8) {
                     Button {
-                        onDecision(false)
+                        manager.respondToPendingOffer(accept: false)
                     } label: {
                         Text("拒绝")
                             .font(.system(size: 11.5, weight: .semibold))
@@ -2328,9 +2844,9 @@ struct IncomingTransferOfferView: View {
                     .buttonStyle(.plain)
 
                     Button {
-                        onDecision(true)
+                        manager.respondToPendingOffer(accept: true)
                     } label: {
-                        Text("接收文件")
+                        Text(offer.isAppBundle ? "接收应用" : "接收文件")
                             .font(.system(size: 11.5, weight: .semibold))
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 6.5)

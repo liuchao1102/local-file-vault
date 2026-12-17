@@ -703,6 +703,12 @@ struct PopoverView: View {
             if tab == .cleaner && cleaner.lastScanAt == nil { cleaner.scanAll() }
         }
         .onAppear {
+            actions.onOpenTranslatorRequested = {
+                ui.selectedTab = .overview
+                ui.showStickyNotesModal = false
+                ui.showTranslatorModal = true
+                onOpenPopover()
+            }
             if ui.generatedPassword.isEmpty {
                 regeneratePassword()
             }
@@ -1013,21 +1019,35 @@ struct PopoverView: View {
                         )
                     }
                 }
-                quickMiniTile(icon: "scroll.fill", title: "长截图", tint: Color(red: 1.0, green: 0.56, blue: 0.24)) {
-                    ScrollingCaptureManager.shared.start(onClosePopover: onClosePopover, vault: vault, actions: actions)
+                quickMiniTile(icon: "scroll.fill", title: "长截图/录屏", tint: Color(red: 1.0, green: 0.56, blue: 0.24)) {
+                    ScrollingCaptureManager.shared.start(onClosePopover: onClosePopover, vault: vault, actions: actions, initialMode: .scroll)
+                }
+                .contextMenu {
+                    Button("📜 滚动长截图（可标注/保存）") {
+                        ScrollingCaptureManager.shared.start(onClosePopover: onClosePopover, vault: vault, actions: actions, initialMode: .scroll)
+                    }
+                    Button("🎬 区域 / 全屏录制视频 (MP4)") {
+                        ScrollingCaptureManager.shared.startVideoRecording(onClosePopover: onClosePopover, vault: vault, actions: actions)
+                    }
+                    Button("✏️ 框选截图并立即标注") {
+                        ScrollingCaptureManager.shared.start(onClosePopover: onClosePopover, vault: vault, actions: actions, initialMode: .annotate)
+                    }
                 }
                 quickMiniTile(icon: "pin.fill", title: "贴图标注", tint: Color(red: 0.16, green: 0.82, blue: 0.74)) {
                     PinCaptureManager.shared.startCaptureAndPin(onClosePopover: onClosePopover, vault: vault, actions: actions)
                 }
                 .contextMenu {
-                    Button("截图贴在屏幕上 / 红框箭头马赛克") {
+                    Button("📌 截图贴在屏幕上 / 全能标注") {
                         PinCaptureManager.shared.startCaptureAndPin(onClosePopover: onClosePopover, vault: vault, actions: actions)
                     }
-                    Button("区域截图直存 Vault") {
+                    Button("🎬 区域 / 全屏录制视频 (MP4)") {
+                        ScrollingCaptureManager.shared.startVideoRecording(onClosePopover: onClosePopover, vault: vault, actions: actions)
+                    }
+                    Button("🖼️ 区域截图直存 Vault") {
                         actions.captureToVault(onClosePopover: onClosePopover, vault: vault)
                     }
-                    Button("滚动长截图（自动/手动拼接）") {
-                        ScrollingCaptureManager.shared.start(onClosePopover: onClosePopover, vault: vault, actions: actions)
+                    Button("📜 滚动长截图（自动/手动拼接）") {
+                        ScrollingCaptureManager.shared.start(onClosePopover: onClosePopover, vault: vault, actions: actions, initialMode: .scroll)
                     }
                     Divider()
                     Button("关闭全部桌面贴图") {
@@ -1039,46 +1059,79 @@ struct PopoverView: View {
 
             Spacer(minLength: 6)
 
-            // 4. 系统控制中心 4x2（全一屏直达，防休眠右键可选多档位）
+            // 4. 系统控制中心 4x2 + Apple 经典系统音量 & 屏幕亮度液态玻璃双滑块
             sectionCard(title: "系统控制中心", icon: "switch.2") {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: 4), spacing: 7) {
-                    controlCenterTile(
-                        icon: "cup.and.saucer.fill",
-                        title: actions.keepAwakeMode == "off" ? "防休眠" : (actions.keepAwakeMode == "forever" ? "常亮中" : actions.keepAwakeMode),
-                        active: actions.keepAwakeMode != "off",
-                        tint: .orange
-                    ) {
-                        actions.setKeepAwake(mode: actions.keepAwakeMode == "off" ? "2h" : "off")
-                    }
-                    .contextMenu {
-                        Button("30 分钟") { actions.setKeepAwake(mode: "30m") }
-                        Button("2 小时") { actions.setKeepAwake(mode: "2h") }
-                        Button("持续常亮") { actions.setKeepAwake(mode: "forever") }
-                        Divider()
-                        Button("关闭防休眠") { actions.setKeepAwake(mode: "off") }
+                VStack(spacing: 7) {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: 4), spacing: 6) {
+                        controlCenterTile(
+                            icon: "cup.and.saucer.fill",
+                            title: actions.keepAwakeMode == "off" ? "防休眠" : (actions.keepAwakeMode == "forever" ? "常亮中" : actions.keepAwakeMode),
+                            active: actions.keepAwakeMode != "off",
+                            tint: .orange
+                        ) {
+                            actions.setKeepAwake(mode: actions.keepAwakeMode == "off" ? "2h" : "off")
+                        }
+                        .contextMenu {
+                            Button("30 分钟") { actions.setKeepAwake(mode: "30m") }
+                            Button("2 小时") { actions.setKeepAwake(mode: "2h") }
+                            Button("持续常亮") { actions.setKeepAwake(mode: "forever") }
+                            Divider()
+                            Button("关闭防休眠") { actions.setKeepAwake(mode: "off") }
+                        }
+
+                        controlCenterTile(icon: actions.desktopHidden ? "eye.slash.fill" : "macwindow", title: actions.desktopHidden ? "已藏桌面" : "隐藏桌面", active: actions.desktopHidden, tint: Color(red: 0.34, green: 0.66, blue: 1.0)) {
+                            actions.toggleDesktopIcons()
+                        }
+                        controlCenterTile(icon: "doc.badge.gearshape.fill", title: actions.showHiddenFiles ? "隐藏文件开" : "隐藏文件", active: actions.showHiddenFiles, tint: Color(red: 0.56, green: 0.52, blue: 1.0)) {
+                            actions.toggleHiddenFiles()
+                        }
+                        controlCenterTile(icon: actions.isDarkAppearance ? "moon.fill" : "sun.max.fill", title: actions.isDarkAppearance ? "深色外观" : "浅色外观", active: actions.isDarkAppearance, tint: Color(red: 0.44, green: 0.56, blue: 1.0)) {
+                            actions.toggleAppearance()
+                        }
+                        controlCenterTile(icon: actions.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill", title: actions.isMuted ? "已静音" : "系统静音", active: actions.isMuted, tint: Color(red: 0.96, green: 0.42, blue: 0.42)) {
+                            actions.toggleMute()
+                            audioBT.toggleSystemMute()
+                        }
+                        controlCenterTile(icon: "lock.display", title: "立即息屏", active: false, tint: Color(red: 0.34, green: 0.66, blue: 1.0)) {
+                            onClosePopover()
+                            actions.sleepDisplay()
+                        }
+                        controlCenterTile(icon: "arrow.triangle.2.circlepath", title: "重启访达", active: false, tint: Color(red: 0.24, green: 0.78, blue: 0.96)) {
+                            actions.restartFinder()
+                        }
+                        controlCenterTile(icon: "sparkles.rectangle.stack.fill", title: "清Vault缓存", active: false, tint: Color(red: 0.18, green: 0.82, blue: 0.74)) {
+                            vault.cleanVaultThumbs { msg in actions.showToast(msg) }
+                        }
                     }
 
-                    controlCenterTile(icon: actions.desktopHidden ? "eye.slash.fill" : "macwindow", title: actions.desktopHidden ? "已藏桌面" : "隐藏桌面", active: actions.desktopHidden, tint: Color(red: 0.34, green: 0.66, blue: 1.0)) {
-                        actions.toggleDesktopIcons()
-                    }
-                    controlCenterTile(icon: "doc.badge.gearshape.fill", title: actions.showHiddenFiles ? "隐藏文件开" : "隐藏文件", active: actions.showHiddenFiles, tint: Color(red: 0.56, green: 0.52, blue: 1.0)) {
-                        actions.toggleHiddenFiles()
-                    }
-                    controlCenterTile(icon: actions.isDarkAppearance ? "moon.fill" : "sun.max.fill", title: actions.isDarkAppearance ? "深色外观" : "浅色外观", active: actions.isDarkAppearance, tint: Color(red: 0.44, green: 0.56, blue: 1.0)) {
-                        actions.toggleAppearance()
-                    }
-                    controlCenterTile(icon: actions.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill", title: actions.isMuted ? "已静音" : "系统静音", active: actions.isMuted, tint: Color(red: 0.96, green: 0.42, blue: 0.42)) {
-                        actions.toggleMute()
-                    }
-                    controlCenterTile(icon: "lock.display", title: "立即息屏", active: false, tint: Color(red: 0.34, green: 0.66, blue: 1.0)) {
-                        onClosePopover()
-                        actions.sleepDisplay()
-                    }
-                    controlCenterTile(icon: "arrow.triangle.2.circlepath", title: "重启访达", active: false, tint: Color(red: 0.24, green: 0.78, blue: 0.96)) {
-                        actions.restartFinder()
-                    }
-                    controlCenterTile(icon: "sparkles.rectangle.stack.fill", title: "清Vault缓存", active: false, tint: Color(red: 0.18, green: 0.82, blue: 0.74)) {
-                        vault.cleanVaultThumbs { msg in actions.showToast(msg) }
+                    // Apple Control Center 经典双液态玻璃滑块：屏幕亮度 + 系统音量（拖动/点击 0ms 响应）
+                    HStack(spacing: 7) {
+                        appleControlSlider(
+                            icon: "sun.max.fill",
+                            title: "亮度",
+                            value: audioBT.screenBrightness,
+                            tint: Color(red: 1.0, green: 0.76, blue: 0.24),
+                            onIconTap: {
+                                audioBT.setScreenBrightness(audioBT.screenBrightness < 0.95 ? 1.0 : 0.65)
+                            },
+                            onChange: { v in
+                                audioBT.setScreenBrightness(v)
+                            }
+                        )
+                        appleControlSlider(
+                            icon: audioBT.systemMuted || audioBT.systemVolume <= 0.01 ? "speaker.slash.fill" : (audioBT.systemVolume < 0.5 ? "speaker.wave.1.fill" : "speaker.wave.3.fill"),
+                            title: "音量",
+                            value: audioBT.systemMuted ? 0 : audioBT.systemVolume,
+                            tint: Color(red: 0.30, green: 0.64, blue: 1.0),
+                            onIconTap: {
+                                audioBT.toggleSystemMute()
+                                actions.isMuted = audioBT.systemMuted
+                            },
+                            onChange: { v in
+                                audioBT.setSystemVolume(v)
+                                actions.isMuted = (v <= 0.005)
+                            }
+                        )
                     }
                 }
             }
@@ -1539,13 +1592,13 @@ struct PopoverView: View {
                     }
                 }
 
-                // 精雕交互进度条（带发光播放圆点，点击直跳进度）
+                // 精雕交互进度条 + 内联播放器独立音量微滑块（0px 增高，拖动直调 Spotify/Music/网易云音量）
                 if music.durationSec > 1 {
-                    HStack(spacing: 7) {
+                    HStack(spacing: 6) {
                         Text(MusicPlayerManager.formatTime(music.elapsedSec))
-                            .font(.system(size: 9, weight: .medium, design: .monospaced))
+                            .font(.system(size: 8.8, weight: .medium, design: .monospaced))
                             .foregroundColor(.secondary)
-                            .frame(width: 30, alignment: .leading)
+                            .frame(width: 28, alignment: .leading)
 
                         GeometryReader { geo in
                             let ratio = min(1.0, max(0.0, music.elapsedSec / max(1, music.durationSec)))
@@ -1573,12 +1626,16 @@ struct PopoverView: View {
                         .frame(height: 11)
 
                         Text(MusicPlayerManager.formatTime(music.durationSec))
-                            .font(.system(size: 9, weight: .medium, design: .monospaced))
+                            .font(.system(size: 8.8, weight: .medium, design: .monospaced))
                             .foregroundColor(.secondary)
-                            .frame(width: 30, alignment: .trailing)
+                            .frame(width: 28, alignment: .trailing)
+
+                        Rectangle().fill(hairline).frame(width: 0.6, height: 10)
+
+                        playerInlineVolumeSlider(accent: accent)
                     }
                 } else {
-                    // 无时长返回时保持视觉等高与精致音源状态条
+                    // 无时长返回时保留视觉等高 + 播放器音量滑块
                     HStack(spacing: 6) {
                         Circle()
                             .fill(music.isPlaying ? accent : Color.secondary.opacity(0.55))
@@ -1587,9 +1644,7 @@ struct PopoverView: View {
                             .font(.system(size: 9.5, weight: .medium))
                             .foregroundColor(.secondary)
                         Spacer()
-                        Text(music.isPlaying ? "正在实时同步歌词" : "点击播放键继续聆听")
-                            .font(.system(size: 9.5))
-                            .foregroundColor(.secondary.opacity(0.78))
+                        playerInlineVolumeSlider(accent: accent)
                     }
                     .frame(height: 11)
                 }
@@ -1900,9 +1955,19 @@ struct PopoverView: View {
                     .frame(width: 26, height: 26)
 
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("快捷翻译")
-                            .font(.system(size: 13, weight: .semibold))
-                        Text(actions.translateDetectedLabel.isEmpty ? "支持中/英/日/韩/法/德/西/俄互译" : "已识别源语言：\(actions.translateDetectedLabel)")
+                        HStack(spacing: 6) {
+                            Text("快捷翻译")
+                                .font(.system(size: 13, weight: .semibold))
+                            if !actions.translateLatencyLabel.isEmpty {
+                                Text(actions.translateLatencyLabel)
+                                    .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 1.5)
+                                    .background(Capsule().fill(Color.green.opacity(0.18)))
+                                    .foregroundColor(Color(red: 0.28, green: 0.86, blue: 0.62))
+                            }
+                        }
+                        Text(actions.translateDetectedLabel.isEmpty ? "支持中/英/日/韩/法/德/西/俄 · 输入自动极速译" : "已识别源语言：\(actions.translateDetectedLabel)")
                             .font(.system(size: 9.5))
                             .foregroundColor(.secondary)
                     }
@@ -1994,6 +2059,9 @@ struct PopoverView: View {
                         .padding(6)
                         .frame(height: 82)
                         .liquidGlassWell(cornerRadius: 10, isDark: isDark)
+                        .onChange(of: actions.translateInput) { _, _ in
+                            actions.scheduleAutoTranslate()
+                        }
                 }
 
                 // 翻译操作按钮（立即翻译 + 截屏翻译）
@@ -4055,13 +4123,13 @@ struct PopoverView: View {
                     .background(Capsule().fill(isDark ? Color.black.opacity(0.28) : Color.black.opacity(0.055)))
                     .clipShape(Capsule())
 
-                    // 来件确认横幅（如果此时弹窗正好打开，弹窗内也可直接点接收/拒绝）
+                    // 来件确认横幅（如果此时弹窗正好打开，弹窗内也可直接选择保存位置并接收/拒绝）
                     if let offer = lanShare.pendingOffer {
                         VStack(alignment: .leading, spacing: 6) {
                             HStack(spacing: 6) {
-                                Image(systemName: "arrow.down.doc.fill")
+                                Image(systemName: offer.isAppBundle ? "app.badge.fill" : "arrow.down.doc.fill")
                                     .font(.system(size: 11, weight: .semibold))
-                                    .foregroundColor(Color(red: 0.34, green: 0.74, blue: 1.0))
+                                    .foregroundColor(offer.isAppBundle ? Color(red: 0.72, green: 0.56, blue: 1.0) : Color(red: 0.34, green: 0.74, blue: 1.0))
                                 Text("「\(offer.senderName)」请求发送：\(offer.fileName)")
                                     .font(.system(size: 10.8, weight: .semibold))
                                     .lineLimit(1)
@@ -4070,13 +4138,35 @@ struct PopoverView: View {
                                     .font(.system(size: 9.5, design: .monospaced))
                                     .foregroundColor(.secondary)
                             }
+                            HStack(spacing: 5) {
+                                Image(systemName: "folder.fill")
+                                    .font(.system(size: 9.5))
+                                    .foregroundColor(Color(red: 0.34, green: 0.74, blue: 1.0))
+                                Text("保存到：\(lanShare.offerSaveDirectory.lastPathComponent)")
+                                    .font(.system(size: 10))
+                                    .foregroundColor(.secondary)
+                                    .lineLimit(1)
+                                Spacer()
+                                if offer.isAppBundle {
+                                    Button("应用程序") {
+                                        lanShare.setOfferSaveDirectoryToApplications()
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.mini)
+                                }
+                                Button("选择位置…") {
+                                    lanShare.pickSaveDirectoryForPendingOffer()
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.mini)
+                            }
                             HStack(spacing: 6) {
                                 Button("拒绝") {
                                     lanShare.respondToPendingOffer(accept: false)
                                 }
                                 .buttonStyle(.bordered)
                                 .controlSize(.small)
-                                Button("接收文件") {
+                                Button(offer.isAppBundle ? "接收应用" : "接收文件") {
                                     lanShare.respondToPendingOffer(accept: true)
                                 }
                                 .buttonStyle(.borderedProminent)
@@ -5022,10 +5112,117 @@ struct PopoverView: View {
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 6.5)
-            .liquidGlassInteractiveCard(cornerRadius: 13, tint: active ? tint.opacity(0.38) : nil, isDark: isDark)
+            .padding(.vertical, 5)
+            .liquidGlassInteractiveCard(cornerRadius: 12, tint: active ? tint.opacity(0.38) : nil, isDark: isDark)
         }
         .buttonStyle(TactilePressStyle())
+    }
+
+    /// 音乐播放器内联独立音量微滑块（点击图标静音/恢复，拖动实时调节播放器音量）
+    private func playerInlineVolumeSlider(accent: Color) -> some View {
+        HStack(spacing: 4) {
+            Button {
+                music.setPlayerVolume(music.playerVolume > 0.02 ? 0.0 : 0.72)
+            } label: {
+                Image(systemName: music.playerVolume <= 0.02 ? "speaker.slash.fill" : (music.playerVolume < 0.5 ? "speaker.wave.1.fill" : "speaker.wave.2.fill"))
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundColor(music.playerVolume <= 0.02 ? .secondary : accent)
+                    .frame(width: 13)
+            }
+            .buttonStyle(.plain)
+            .help("点击静音/恢复 \(music.source.rawValue) 音量")
+
+            GeometryReader { geo in
+                let ratio = min(1.0, max(0.0, music.playerVolume))
+                let fillW = max(4, geo.size.width * ratio)
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(isDark ? Color.white.opacity(0.13) : Color.black.opacity(0.09))
+                        .frame(height: 4)
+                    Capsule()
+                        .fill(LinearGradient(colors: [accent.opacity(0.80), accent], startPoint: .leading, endPoint: .trailing))
+                        .frame(width: fillW, height: 4)
+                    Circle()
+                        .fill(Color.white)
+                        .frame(width: 8, height: 8)
+                        .shadow(color: .black.opacity(0.35), radius: 1.5)
+                        .offset(x: max(0, min(geo.size.width - 8, fillW - 4)))
+                }
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { val in
+                            let frac = max(0, min(1, val.location.x / max(1, geo.size.width)))
+                            music.setPlayerVolume(frac)
+                        }
+                )
+            }
+            .frame(width: 56, height: 11)
+            .help("拖动调节 \(music.source.rawValue) 音量：\(Int(round(music.playerVolume * 100)))%")
+        }
+    }
+
+    /// Apple Control Center 液态玻璃宽胶囊滑块（系统音量 / 屏幕亮度，支持点击与顺滑拖动）
+    private func appleControlSlider(
+        icon: String,
+        title: String,
+        value: Double,
+        tint: Color,
+        onIconTap: @escaping () -> Void,
+        onChange: @escaping (Double) -> Void
+    ) -> some View {
+        let clamped = max(0.0, min(1.0, value))
+        return GeometryReader { geo in
+            let w = geo.size.width
+            let fillW = max(24, w * clamped)
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(isDark ? Color.black.opacity(0.32) : Color.black.opacity(0.08))
+                Capsule()
+                    .fill(
+                        LinearGradient(
+                            colors: [tint.opacity(isDark ? 0.88 : 0.82), tint.opacity(isDark ? 0.62 : 0.60)],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                    .frame(width: fillW)
+                Capsule()
+                    .stroke(Color.white.opacity(isDark ? 0.22 : 0.65), lineWidth: 0.6)
+                    .allowsHitTesting(false)
+
+                HStack(spacing: 5) {
+                    Button(action: onIconTap) {
+                        Image(systemName: icon)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(.white)
+                            .frame(width: 18, height: 18)
+                    }
+                    .buttonStyle(.plain)
+                    Text(title)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(.white.opacity(0.95))
+                        .shadow(color: .black.opacity(0.28), radius: 1.5)
+                    Spacer()
+                    Text("\(Int(round(clamped * 100)))%")
+                        .font(.system(size: 9.8, weight: .semibold, design: .monospaced))
+                        .foregroundColor(isDark ? .white.opacity(0.92) : .primary.opacity(0.85))
+                }
+                .padding(.horizontal, 8)
+                .allowsHitTesting(false)
+            }
+            .clipShape(Capsule())
+            .contentShape(Capsule())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { val in
+                        let frac = max(0.0, min(1.0, val.location.x / max(1, w)))
+                        onChange(frac)
+                    }
+            )
+        }
+        .frame(height: 25)
     }
 
     private func requestConfirm(

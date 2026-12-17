@@ -191,12 +191,18 @@ final class DiskCleanerManager: ObservableObject {
             for (id, name, sub, sym, hex, paths, contentsOnly) in defs {
                 var totalBytes: Int64 = 0
                 var count = 0
-                for p in paths {
-                    guard fm.fileExists(atPath: p) else { continue }
-                    let exclude = (id == "user_caches") ? browserDevSubpaths : []
-                    let (bytes, items) = Self.directorySize(atPath: p, excluding: exclude)
-                    totalBytes += bytes
-                    count += items
+                if id == "trash" {
+                    let stats = SystemMonitor.computeTrashStats()
+                    totalBytes = stats.bytes
+                    count = stats.count
+                } else {
+                    for p in paths {
+                        guard fm.fileExists(atPath: p) else { continue }
+                        let exclude = (id == "user_caches") ? browserDevSubpaths : []
+                        let (bytes, items) = Self.directorySize(atPath: p, excluding: exclude)
+                        totalBytes += bytes
+                        count += items
+                    }
                 }
                 scanned.append(CleanableCacheCategory(
                     id: id,
@@ -207,7 +213,7 @@ final class DiskCleanerManager: ObservableObject {
                     paths: paths,
                     sizeBytes: totalBytes,
                     itemCount: count,
-                    selected: totalBytes > 0,
+                    selected: totalBytes > 0 || count > 0,
                     cleanContentsOnly: contentsOnly
                 ))
             }
@@ -333,11 +339,9 @@ final class DiskCleanerManager: ObservableObject {
 
             for cat in targets {
                 if cat.id == "trash" {
-                    let (sz, cnt) = Self.directorySize(atPath: cat.paths[0], excluding: [])
-                    Self.emptyDirectorySafely(cat.paths[0], fm: fm)
-                    let (afterSz, _) = Self.directorySize(atPath: cat.paths[0], excluding: [])
-                    freedBytes += max(0, sz - afterSz)
-                    removedCount += cnt
+                    let res = SystemMonitor.emptyTrashSync()
+                    freedBytes += res.freedBytes
+                    removedCount += res.removed
                     continue
                 }
 
