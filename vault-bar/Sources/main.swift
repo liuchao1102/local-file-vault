@@ -43,6 +43,7 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
     private let cleaner = DiskCleanerManager()
     private let music = MusicPlayerManager()
     private let stickyNotes = StickyNotesManager()
+    private let lanShare = LANShareManager()
     private let vault = VaultBridge()
     private let appLauncher = AppLauncherManager()
     private let uiState = PopoverUIState()
@@ -60,6 +61,19 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
         monitor.start()
         clipboard.start()
         vault.refresh()
+
+        lanShare.onToast = { [weak self] msg in
+            self?.actions.showToast(msg)
+        }
+        lanShare.onFileReceivedForVault = { [weak self] url in
+            self?.vault.importFiles([url]) { _ in }
+        }
+        lanShare.onTextReceived = { [weak self] text, sender in
+            self?.clipboard.copyPlain(text)
+            self?.clipboard.insert(content: text, kind: text.hasPrefix("http") ? "url" : "text")
+            self?.actions.showToast("已收到「\(sender)」发来的文字并写入剪贴板")
+        }
+        lanShare.start()
 
         Publishers.CombineLatest4(monitor.$cpuUsage, monitor.$memPercent, monitor.$netDownBps, actions.$timerTickPulse)
             .receive(on: DispatchQueue.main)
@@ -88,6 +102,7 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
 
     func applicationWillTerminate(_ notification: Notification) {
         actions.disableKeepAwake()
+        lanShare.stop()
         monitor.stop()
         clipboard.stop()
         VaultWindowController.shared.shutdownOwnedServer()
@@ -188,6 +203,7 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
             cleaner: cleaner,
             music: music,
             stickyNotes: stickyNotes,
+            lanShare: lanShare,
             vault: vault,
             appLauncher: appLauncher,
             ui: uiState,

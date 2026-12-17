@@ -286,9 +286,10 @@ final class StickyNotesManager: ObservableObject {
     }
 
     func createNote(colorKey: String = "amber") -> StickyNoteItem {
+        let nextNum = notes.count + 1
         let item = StickyNoteItem(
             id: UUID().uuidString,
-            title: "新建便签",
+            title: "便签 \(nextNum)",
             content: "",
             colorKey: colorKey,
             pinned: false,

@@ -22,86 +22,128 @@ NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
 let ctx = NSGraphicsContext.current!.cgContext
 ctx.setAllowsAntialiasing(true)
 ctx.setShouldAntialias(true)
+ctx.interpolationQuality = .high
 
-// Apple macOS Big Sur / Sequoia squircle inset
-let inset: CGFloat = 100
+let cs = CGColorSpaceCreateDeviceRGB()
+
+// macOS 标准 Squircle 图标尺寸与圆角比例
+let inset: CGFloat = 96
 let tileRect = CGRect(x: inset, y: inset, width: size - inset * 2, height: size - inset * 2)
-let tilePath = NSBezierPath(roundedRect: tileRect, xRadius: 190, yRadius: 190)
+let tilePath = NSBezierPath(roundedRect: tileRect, xRadius: 196, yRadius: 196)
 
-// Soft studio drop shadow
+// 1. 精致柔和的底部立体投影
 ctx.saveGState()
-ctx.setShadow(offset: CGSize(width: 0, height: -26), blur: 52, color: NSColor(calibratedWhite: 0, alpha: 0.45).cgColor)
-NSColor(calibratedWhite: 0.08, alpha: 1.0).setFill()
+ctx.setShadow(offset: CGSize(width: 0, height: -24), blur: 48, color: NSColor(calibratedWhite: 0.0, alpha: 0.44).cgColor)
+NSColor(calibratedRed: 0.06, green: 0.065, blue: 0.08, alpha: 1.0).setFill()
 tilePath.fill()
 ctx.restoreGState()
 
-// Clip to squircle
+// 2. 裁切至圆角矩形内绘制纯正无缝深空钛黑金属质感（无任何矩形接缝）
 ctx.saveGState()
 tilePath.addClip()
 
-// Deep Obsidian Titanium gradient
-let bgGrad = NSGradient(colors: [
-    NSColor(calibratedRed: 0.17, green: 0.19, blue: 0.24, alpha: 1),
-    NSColor(calibratedRed: 0.08, green: 0.09, blue: 0.12, alpha: 1),
-    NSColor(calibratedRed: 0.04, green: 0.045, blue: 0.06, alpha: 1)
-])!
-bgGrad.draw(in: tileRect, angle: -90)
+// 主体曜石石墨线性渐变
+let bgGrad = NSGradient(colorsAndLocations:
+    (NSColor(calibratedRed: 0.23, green: 0.242, blue: 0.272, alpha: 1.0), 0.0),
+    (NSColor(calibratedRed: 0.135, green: 0.142, blue: 0.162, alpha: 1.0), 0.42),
+    (NSColor(calibratedRed: 0.068, green: 0.072, blue: 0.088, alpha: 1.0), 0.80),
+    (NSColor(calibratedRed: 0.042, green: 0.045, blue: 0.056, alpha: 1.0), 1.0)
+)!
+bgGrad.draw(in: tileRect, angle: -56)
 
-// Top subtle horizon sheen (representing macOS Menu Bar)
-let barRect = CGRect(x: tileRect.minX, y: tileRect.maxY - 128, width: tileRect.width, height: 128)
-let barGrad = NSGradient(colors: [
-    NSColor(calibratedWhite: 1.0, alpha: 0.16),
-    NSColor(calibratedWhite: 1.0, alpha: 0.04)
-])!
-barGrad.draw(in: barRect, angle: -90)
-
-// Hairline menu bar divider
-let div = NSBezierPath()
-div.move(to: NSPoint(x: tileRect.minX, y: tileRect.maxY - 128))
-div.line(to: NSPoint(x: tileRect.maxX, y: tileRect.maxY - 128))
-div.lineWidth = 2.5
-NSColor(calibratedWhite: 1.0, alpha: 0.16).setStroke()
-div.stroke()
-
-// Subtle 3 menu-bar status indicator pills on top bar
-for i in 0..<3 {
-    let px = tileRect.maxX - 108 - CGFloat(i) * 44
-    let py = tileRect.maxY - 76
-    let pill = NSBezierPath(ovalIn: CGRect(x: px, y: py, width: 18, height: 18))
-    NSColor(calibratedWhite: 1.0, alpha: i == 0 ? 0.72 : 0.34).setFill()
-    pill.fill()
+// 全画布无边界顶部柔和径向高光（完全消除矩形裁切痕迹）
+let topGlowColors = [
+    CGColor(colorSpace: cs, components: [1.0, 1.0, 1.0, 0.20])!,
+    CGColor(colorSpace: cs, components: [1.0, 1.0, 1.0, 0.06])!,
+    CGColor(colorSpace: cs, components: [1.0, 1.0, 1.0, 0.0])!
+] as CFArray
+if let topRadial = CGGradient(colorsSpace: cs, colors: topGlowColors, locations: [0.0, 0.45, 1.0]) {
+    ctx.drawRadialGradient(
+        topRadial,
+        startCenter: CGPoint(x: 380, y: 920),
+        startRadius: 0,
+        endCenter: CGPoint(x: 420, y: 860),
+        endRadius: 680,
+        options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+    )
 }
 
-// Radial studio glow behind V
-let glowGrad = NSGradient(starting: NSColor(calibratedRed: 0.45, green: 0.65, blue: 1.0, alpha: 0.28),
-                          ending: NSColor(calibratedRed: 0.45, green: 0.65, blue: 1.0, alpha: 0.0))!
-glowGrad.draw(in: CGRect(x: 240, y: 200, width: 544, height: 544), relativeCenterPosition: .zero)
+// 全画布无边界中心冷白星芒微光
+let centerGlowColors = [
+    CGColor(colorSpace: cs, components: [0.80, 0.86, 1.0, 0.16])!,
+    CGColor(colorSpace: cs, components: [0.80, 0.86, 1.0, 0.0])!
+] as CFArray
+if let centerRadial = CGGradient(colorsSpace: cs, colors: centerGlowColors, locations: [0.0, 1.0]) {
+    ctx.drawRadialGradient(
+        centerRadial,
+        startCenter: CGPoint(x: 512, y: 512),
+        startRadius: 0,
+        endCenter: CGPoint(x: 512, y: 512),
+        endRadius: 360,
+        options: [.drawsBeforeStartLocation]
+    )
+}
 
-// Sculpted Platinum V emblem
+// 3. 居中精雕银白 V 徽标 + 顶谷圆点（柔和白光外晕 + 钛银渐层）
+let vLeft = NSPoint(x: 344, y: 632)
+let vBottom = NSPoint(x: 512, y: 342)
+let vRight = NSPoint(x: 680, y: 632)
+
 ctx.saveGState()
-ctx.setShadow(offset: CGSize(width: 0, height: -10), blur: 32, color: NSColor(calibratedWhite: 1.0, alpha: 0.35).cgColor)
-let vPath = NSBezierPath()
-vPath.move(to: NSPoint(x: 334, y: 635))
-vPath.line(to: NSPoint(x: 512, y: 315))
-vPath.line(to: NSPoint(x: 690, y: 635))
-vPath.lineWidth = 62
-vPath.lineCapStyle = .round
-vPath.lineJoinStyle = .round
-NSColor(calibratedWhite: 0.96, alpha: 1.0).setStroke()
-vPath.stroke()
+ctx.setShadow(offset: CGSize(width: 0, height: 0), blur: 36, color: NSColor(calibratedRed: 0.88, green: 0.92, blue: 1.0, alpha: 0.62).cgColor)
+let vGlowPath = NSBezierPath()
+vGlowPath.move(to: vLeft)
+vGlowPath.line(to: vBottom)
+vGlowPath.line(to: vRight)
+vGlowPath.lineWidth = 54
+vGlowPath.lineCapStyle = .round
+vGlowPath.lineJoinStyle = .round
+NSColor(calibratedWhite: 0.98, alpha: 0.98).setStroke()
+vGlowPath.stroke()
+ctx.restoreGState()
 
-// Luminous center dot
-let dot = NSBezierPath(ovalIn: CGRect(x: 484, y: 584, width: 56, height: 56))
+ctx.saveGState()
+let cgVPath = CGMutablePath()
+cgVPath.move(to: vLeft)
+cgVPath.addLine(to: vBottom)
+cgVPath.addLine(to: vRight)
+let strokedV = cgVPath.copy(strokingWithWidth: 54, lineCap: .round, lineJoin: .round, miterLimit: 10)
+ctx.addPath(strokedV)
+ctx.clip()
+let vFillGrad = NSGradient(colors: [
+    NSColor(calibratedWhite: 1.0, alpha: 1.0),
+    NSColor(calibratedRed: 0.93, green: 0.95, blue: 0.99, alpha: 1.0),
+    NSColor(calibratedRed: 0.82, green: 0.86, blue: 0.93, alpha: 1.0)
+])!
+vFillGrad.draw(in: CGRect(x: 290, y: 290, width: 444, height: 400), angle: -90)
+ctx.restoreGState()
+
+// V 谷上方高光纯白圆点
+ctx.saveGState()
+ctx.setShadow(offset: CGSize(width: 0, height: 0), blur: 24, color: NSColor(calibratedWhite: 1.0, alpha: 0.78).cgColor)
+let dotRect = CGRect(x: 484, y: 598, width: 56, height: 56)
+let dotPath = NSBezierPath(ovalIn: dotRect)
 NSColor.white.setFill()
-dot.fill()
+dotPath.fill()
 ctx.restoreGState()
 
 ctx.restoreGState()
 
-// Metallic inner rim
-tilePath.lineWidth = 5
-NSColor(calibratedWhite: 1.0, alpha: 0.24).setStroke()
-tilePath.stroke()
+// 4. 苹果金属切角镜面描边（顶部亮银白高光 -> 底部含蓄暗银边）
+ctx.saveGState()
+let rimRect = tileRect.insetBy(dx: 3.5, dy: 3.5)
+let cgRimPath = CGPath(roundedRect: rimRect, cornerWidth: 192.5, cornerHeight: 192.5, transform: nil)
+let strokedRim = cgRimPath.copy(strokingWithWidth: 7.5, lineCap: .round, lineJoin: .round, miterLimit: 10)
+ctx.addPath(strokedRim)
+ctx.clip()
+let rimGrad = NSGradient(colorsAndLocations:
+    (NSColor(calibratedWhite: 1.0, alpha: 0.78), 0.0),
+    (NSColor(calibratedWhite: 0.92, alpha: 0.36), 0.36),
+    (NSColor(calibratedWhite: 0.65, alpha: 0.14), 0.78),
+    (NSColor(calibratedWhite: 1.0, alpha: 0.22), 1.0)
+)!
+rimGrad.draw(in: tileRect, angle: -72)
+ctx.restoreGState()
 
 NSGraphicsContext.restoreGraphicsState()
 

@@ -76,6 +76,7 @@ swiftc -O -swift-version 5 \
   "$ROOT_DIR/Sources/PermissionManager.swift" \
   "$ROOT_DIR/Sources/ScrollingCaptureManager.swift" \
   "$ROOT_DIR/Sources/StickyNotesManager.swift" \
+  "$ROOT_DIR/Sources/LANShareManager.swift" \
   "$ROOT_DIR/Sources/AppLauncherManager.swift" \
   "$ROOT_DIR/Sources/VaultWindowController.swift" \
   "$ROOT_DIR/Sources/VaultBridge.swift" \
@@ -86,6 +87,8 @@ swiftc -O -swift-version 5 \
   -framework WebKit \
   -framework Vision \
   -framework CoreImage \
+  -framework Network \
+  -framework CryptoKit \
   -framework IOKit \
   -framework ApplicationServices \
   -framework Combine \
@@ -136,6 +139,12 @@ cat > "$APP_DIR/Contents/Info.plist" << 'EOF'
   <string>Vault Bar 需要访问下载文件夹，用于扫描大文件排行、清理残留安装包（DMG/PKG）与冗余缓存。</string>
   <key>NSDocumentsFolderUsageDescription</key>
   <string>Vault Bar 需要访问文稿文件夹，用于大文件空间占用排行分析。</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Vault Bar 需要访问本地局域网，以发现同一 Wi-Fi 下的其他 Vault Bar 用户并支持手机扫码与设备间高速互传文件。</string>
+  <key>NSBonjourServices</key>
+  <array>
+    <string>_vaultbar._tcp</string>
+  </array>
 </dict>
 </plist>
 EOF

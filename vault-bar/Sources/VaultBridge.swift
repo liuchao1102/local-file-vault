@@ -212,10 +212,15 @@ final class VaultBridge: ObservableObject {
         }
     }
 
-    // MARK: - 拖放文件到顶部菜单栏图标一键导入 Vault 文件库
+    // MARK: - 拖放文件 / 文件夹 / 应用程序一键导入 Vault 文件库
     func importFiles(_ urls: [URL], completion: @escaping (String) -> Void) {
-        let validFiles = urls.filter { $0.isFileURL }
-        guard !validFiles.isEmpty else { return }
+        let validFiles = urls
+            .filter { $0.isFileURL }
+            .map { $0.standardizedFileURL }
+        guard !validFiles.isEmpty else {
+            DispatchQueue.main.async { completion("未识别到有效的本地文件路径") }
+            return
+        }
 
         DispatchQueue.global(qos: .userInitiated).async {
             let bootSem = DispatchSemaphore(value: 0)
@@ -223,54 +228,158 @@ final class VaultBridge: ObservableObject {
             _ = bootSem.wait(timeout: .now() + 8)
 
             var imported = 0
+            var duplicated = 0
             var failed = 0
-            for fileURL in validFiles {
-                if self.uploadFileHTTP(fileURL) {
-                    imported += 1
-                } else if self.importFileOffline(fileURL) {
-                    imported += 1
-                } else {
+
+            for rawURL in validFiles {
+                let path = rawURL.path
+                var isDir: ObjCBool = false
+                guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir) else {
                     failed += 1
+                    continue
+                }
+
+                // 1. .app 应用程序包：直接走 /api/import-apps
+                if rawURL.pathExtension.lowercased() == "app" {
+                    if self.importAppSync(appPath: path) {
+                        imported += 1
+                    } else {
+                        failed += 1
+                    }
+                    continue
+                }
+
+                // 2. 普通文件夹：递归保留完整子目录层级上传
+                if isDir.boolValue {
+                    let rootFolderName = rawURL.lastPathComponent
+                    var dirCount = 0
+                    if let enumerator = FileManager.default.enumerator(
+                        at: rawURL,
+                        includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey],
+                        options: [.skipsHiddenFiles, .skipsPackageDescendants]
+                    ) {
+                        for case let childURL as URL in enumerator {
+                            var childIsDir: ObjCBool = false
+                            guard FileManager.default.fileExists(atPath: childURL.path, isDirectory: &childIsDir) else { continue }
+                            if childURL.pathExtension.lowercased() == "app" {
+                                if self.importAppSync(appPath: childURL.path) { imported += 1; dirCount += 1 }
+                                enumerator.skipDescendants()
+                                continue
+                            }
+                            if childIsDir.boolValue { continue }
+                            let relParent = childURL.deletingLastPathComponent().path
+                                .replacingOccurrences(of: rawURL.path, with: "")
+                                .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                            let folderPath = relParent.isEmpty ? rootFolderName : "\(rootFolderName)/\(relParent)"
+                            let status = self.uploadFileHTTP(childURL, folderPath: folderPath)
+                            switch status {
+                            case .imported: imported += 1; dirCount += 1
+                            case .duplicate: duplicated += 1; dirCount += 1
+                            case .failed:
+                                if self.importFileOffline(childURL) { imported += 1; dirCount += 1 } else { failed += 1 }
+                            }
+                        }
+                    }
+                    if dirCount == 0 && failed == 0 {
+                        failed += 1
+                    }
+                    continue
+                }
+
+                // 3. 普通单文件
+                let status = self.uploadFileHTTP(rawURL, folderPath: nil)
+                switch status {
+                case .imported:
+                    imported += 1
+                case .duplicate:
+                    duplicated += 1
+                case .failed:
+                    if self.importFileOffline(rawURL) {
+                        imported += 1
+                    } else {
+                        failed += 1
+                    }
                 }
             }
+
             DispatchQueue.main.async {
                 self.refresh()
-                if imported > 0 && failed == 0 {
+                if imported > 0 && duplicated == 0 && failed == 0 {
                     completion("已存入 Vault 文件库（\(imported) 项）")
+                } else if imported > 0 && duplicated > 0 {
+                    completion("已存入 \(imported) 项，\(duplicated) 项已存在跳过")
+                } else if imported == 0 && duplicated > 0 {
+                    completion("文件已在 Vault 中（跳过 \(duplicated) 项重复）")
                 } else if imported > 0 {
-                    completion("已存入 \(imported) 项，\(failed) 项跳过")
+                    completion("已存入 \(imported) 项，\(failed) 项失败")
                 } else {
-                    completion("导入失败，请先打开 Vault 文件库")
+                    completion("导入失败，请确认文件可读并重试")
                 }
             }
         }
     }
 
-    private func uploadFileHTTP(_ fileURL: URL) -> Bool {
-        var isDir: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: fileURL.path, isDirectory: &isDir), !isDir.boolValue else {
-            return false
-        }
-        guard let url = URL(string: "\(baseURL)/api/import"),
-              let data = try? Data(contentsOf: fileURL) else { return false }
+    private enum UploadOutcome {
+        case imported
+        case duplicate
+        case failed
+    }
 
+    private func importAppSync(appPath: String) -> Bool {
+        guard let url = URL(string: "\(baseURL)/api/import-apps"),
+              let payload = try? JSONSerialization.data(withJSONObject: ["paths": [appPath]]) else { return false }
         var req = URLRequest(url: url, timeoutInterval: 15)
         req.httpMethod = "POST"
-        let encodedName = fileURL.lastPathComponent.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? fileURL.lastPathComponent
-        req.setValue(encodedName, forHTTPHeaderField: "X-File-Name")
-        req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-        req.httpBody = data
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = payload
 
         let sem = DispatchSemaphore(value: 0)
         var ok = false
         URLSession.shared.dataTask(with: req) { _, resp, err in
-            if err == nil, let http = resp as? HTTPURLResponse, http.statusCode == 200 {
+            if err == nil, let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) {
                 ok = true
             }
             sem.signal()
         }.resume()
         _ = sem.wait(timeout: .now() + 15)
         return ok
+    }
+
+    private func uploadFileHTTP(_ fileURL: URL, folderPath: String?) -> UploadOutcome {
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: fileURL.path, isDirectory: &isDir), !isDir.boolValue else {
+            return .failed
+        }
+        guard let url = URL(string: "\(baseURL)/api/import"),
+              let data = try? Data(contentsOf: fileURL) else { return .failed }
+
+        var req = URLRequest(url: url, timeoutInterval: 30)
+        req.httpMethod = "POST"
+        let encodedName = fileURL.lastPathComponent.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? fileURL.lastPathComponent
+        req.setValue(encodedName, forHTTPHeaderField: "X-File-Name")
+        if let fp = folderPath, !fp.isEmpty {
+            let encodedFolder = fp.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? fp
+            req.setValue(encodedFolder, forHTTPHeaderField: "X-Folder-Path")
+        }
+        req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        req.httpBody = data
+
+        let sem = DispatchSemaphore(value: 0)
+        var outcome: UploadOutcome = .failed
+        URLSession.shared.dataTask(with: req) { respData, resp, err in
+            if err == nil, let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) {
+                if let d = respData,
+                   let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+                   (obj["skipped"] as? Bool) == true || (obj["duplicate"] as? Bool) == true {
+                    outcome = .duplicate
+                } else {
+                    outcome = .imported
+                }
+            }
+            sem.signal()
+        }.resume()
+        _ = sem.wait(timeout: .now() + 30)
+        return outcome
     }
 
     private func importFileOffline(_ fileURL: URL) -> Bool {

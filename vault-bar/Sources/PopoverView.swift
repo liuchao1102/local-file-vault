@@ -68,6 +68,182 @@ struct VisualEffectBackdrop: NSViewRepresentable {
     }
 }
 
+// 原生 AppKit 拖放接收视图（100% 可靠接收 Finder / 桌面文件、文件夹与 .app，彻底替代不稳定的 SwiftUI onDrop）
+final class NativeFileDropNSView: NSView {
+    var onTargetedChange: ((Bool) -> Void)?
+    var onDropFiles: (([URL]) -> Void)?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        registerForDraggedTypes([.fileURL])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        DispatchQueue.main.async { self.onTargetedChange?(true) }
+        return .copy
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        return .copy
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        DispatchQueue.main.async { self.onTargetedChange?(false) }
+    }
+
+    override func draggingEnded(_ sender: NSDraggingInfo) {
+        DispatchQueue.main.async { self.onTargetedChange?(false) }
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        DispatchQueue.main.async { self.onTargetedChange?(false) }
+        guard let urls = sender.draggingPasteboard.readObjects(
+            forClasses: [NSURL.self],
+            options: [.urlReadingFileURLsOnly: true]
+        ) as? [URL], !urls.isEmpty else {
+            return false
+        }
+        let cleanURLs = urls.map { $0.standardizedFileURL }
+        DispatchQueue.main.async {
+            self.onDropFiles?(cleanURLs)
+        }
+        return true
+    }
+}
+
+struct NativeFileDropOverlay: NSViewRepresentable {
+    @Binding var isTargeted: Bool
+    var onDropFiles: ([URL]) -> Void
+
+    func makeNSView(context: Context) -> NativeFileDropNSView {
+        let v = NativeFileDropNSView()
+        v.onTargetedChange = { targeted in
+            if self.isTargeted != targeted {
+                self.isTargeted = targeted
+            }
+        }
+        v.onDropFiles = onDropFiles
+        return v
+    }
+
+    func updateNSView(_ nsView: NativeFileDropNSView, context: Context) {
+        nsView.onTargetedChange = { targeted in
+            if self.isTargeted != targeted {
+                self.isTargeted = targeted
+            }
+        }
+        nsView.onDropFiles = onDropFiles
+    }
+}
+
+/// 局域网在线用户卡片：支持点击「发文件」或直接把任意格式文件拖拽到此卡片发起高速直传（≤2GB）
+struct LANPeerDropCard: View {
+    let peer: LANPeer
+    let isDark: Bool
+    @Binding var dragTargetPeerId: String?
+    var onPickFiles: () -> Void
+    var onDropFiles: ([URL]) -> Void
+
+    private var isDropTargeted: Bool {
+        dragTargetPeerId == peer.id
+    }
+
+    var body: some View {
+        let targetBinding = Binding<Bool>(
+            get: { dragTargetPeerId == peer.id },
+            set: { hit in
+                if hit {
+                    dragTargetPeerId = peer.id
+                } else if dragTargetPeerId == peer.id {
+                    dragTargetPeerId = nil
+                }
+            }
+        )
+        ZStack {
+            NativeFileDropOverlay(isTargeted: targetBinding, onDropFiles: onDropFiles)
+
+            HStack(spacing: 9) {
+                ZStack {
+                    Circle()
+                        .fill(
+                            LinearGradient(
+                                colors: isDropTargeted
+                                    ? [Color(red: 0.24, green: 0.64, blue: 1.0), Color(red: 0.36, green: 0.44, blue: 1.0)]
+                                    : [Color(red: 0.20, green: 0.80, blue: 0.62).opacity(0.28), Color(red: 0.20, green: 0.60, blue: 1.0).opacity(0.22)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                    Image(systemName: isDropTargeted ? "tray.and.arrow.down.fill" : "laptopcomputer")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(isDropTargeted ? .white : Color(red: 0.30, green: 0.84, blue: 0.72))
+                }
+                .frame(width: 30, height: 30)
+                .allowsHitTesting(false)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(Color(red: 0.22, green: 0.86, blue: 0.54))
+                            .frame(width: 6, height: 6)
+                        Text(peer.name)
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundColor(.primary)
+                            .lineLimit(1)
+                    }
+                    Text(isDropTargeted ? "松开立即发送文件给「\(peer.name)」" : "\(peer.host):\(String(peer.port)) · 可直接拖文件到此发送")
+                        .font(.system(size: 9.5, design: isDropTargeted ? .default : .monospaced))
+                        .foregroundColor(isDropTargeted ? Color(red: 0.36, green: 0.76, blue: 1.0) : .secondary)
+                        .lineLimit(1)
+                }
+                .allowsHitTesting(false)
+
+                Spacer(minLength: 4)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 8)
+            .padding(.trailing, 74)
+        }
+        .background(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(isDropTargeted
+                      ? Color.blue.opacity(isDark ? 0.26 : 0.14)
+                      : (isDark ? Color.white.opacity(0.068) : Color.black.opacity(0.036)))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(
+                    isDropTargeted ? Color.blue.opacity(0.85) : Color.white.opacity(isDark ? 0.12 : 0.45),
+                    style: isDropTargeted ? StrokeStyle(lineWidth: 1.2, dash: [5, 3]) : StrokeStyle(lineWidth: 0.6)
+                )
+                .allowsHitTesting(false)
+        )
+        .overlay(alignment: .trailing) {
+            Button(action: onPickFiles) {
+                HStack(spacing: 3) {
+                    Image(systemName: "paperplane.fill")
+                        .font(.system(size: 9, weight: .semibold))
+                    Text("发文件")
+                        .font(.system(size: 10.2, weight: .semibold))
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5.5)
+                .foregroundColor(.white)
+                .background(
+                    Capsule().fill(LinearGradient(colors: [Color(red: 0.22, green: 0.58, blue: 1.0), Color(red: 0.38, green: 0.46, blue: 1.0)], startPoint: .leading, endPoint: .trailing))
+                )
+            }
+            .buttonStyle(TactilePressStyle())
+            .padding(.trailing, 8)
+            .help("选择任意格式文件发送给「\(peer.name)」（单文件 ≤ 2GB）")
+        }
+    }
+}
+
 struct VaultVMarkShape: Shape {
     func path(in rect: CGRect) -> Path {
         var p = Path()
@@ -100,6 +276,12 @@ final class PopoverUIState: ObservableObject {
     @Published var newSnippetTitle: String = ""
     @Published var newSnippetBody: String = ""
     @Published var qrInput: String = ""
+    @Published var lanSubTab: String = "peers" // "peers" | "mobile"
+    @Published var lanSearchQuery: String = ""
+    @Published var lanEditingNickname: Bool = false
+    @Published var lanNicknameDraft: String = ""
+    @Published var lanMobileDropTargeted: Bool = false
+    @Published var lanDragTargetPeerId: String? = nil
     @Published var generatedPassword: String = ""
     @Published var pwdLength: Int = 16
     @Published var pwdUseUpper: Bool = true
@@ -138,6 +320,7 @@ struct PopoverView: View {
     @ObservedObject var cleaner: DiskCleanerManager
     @ObservedObject var music: MusicPlayerManager
     @ObservedObject var stickyNotes: StickyNotesManager
+    @ObservedObject var lanShare: LANShareManager
     @ObservedObject var vault: VaultBridge
     @ObservedObject var appLauncher: AppLauncherManager
     @ObservedObject var ui: PopoverUIState
@@ -489,7 +672,13 @@ struct PopoverView: View {
             ui.showStickyNotesModal = false
             ui.pendingConfirm = nil
             if tab == .processes { monitor.refreshTopProcesses() }
-            if tab == .tools { actions.refreshListeningPorts() }
+            if tab == .tools {
+                actions.refreshListeningPorts()
+                lanShare.refreshPeers()
+                if ui.qrInput.isEmpty, !lanShare.shareURLString.isEmpty {
+                    ui.qrInput = lanShare.shareURLString
+                }
+            }
             if tab == .vault { vault.refresh() }
             if tab == .apps && appLauncher.apps.isEmpty { appLauncher.scanAllApps() }
             if tab == .cleaner && cleaner.lastScanAt == nil { cleaner.scanAll() }
@@ -498,8 +687,11 @@ struct PopoverView: View {
             if ui.generatedPassword.isEmpty {
                 regeneratePassword()
             }
-            if ui.qrInput.isEmpty && actions.localIP != "未连接" {
-                ui.qrInput = "http://\(actions.localIP):7788"
+            if ui.qrInput.isEmpty && !lanShare.shareURLString.isEmpty {
+                ui.qrInput = lanShare.shareURLString
+            }
+            if ui.lanNicknameDraft.isEmpty {
+                ui.lanNicknameDraft = lanShare.nickname
             }
         }
     }
@@ -1889,40 +2081,78 @@ struct PopoverView: View {
                     .buttonStyle(.plain)
                 }
 
-                // 多便签横向切换胶囊条
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(stickyNotes.sortedNotes) { item in
-                            let p = StickyNotePalette.from(item.colorKey)
-                            let selected = item.id == activeNote?.id
-                            Button {
-                                stickyNotes.selectedNoteId = item.id
-                            } label: {
-                                HStack(spacing: 4.5) {
-                                    Circle().fill(p.accent).frame(width: 6.5, height: 6.5)
-                                    if item.pinned {
-                                        Image(systemName: "pin.fill")
-                                            .font(.system(size: 8))
-                                            .foregroundColor(p.accent)
-                                    }
-                                    Text(item.title.isEmpty ? "未命名便签" : item.title)
-                                        .font(.system(size: 10.5, weight: selected ? .semibold : .medium))
-                                        .lineLimit(1)
-                                        .frame(maxWidth: 110)
+                // 多便签自适应 3 列网格（自动换行不截断，超过 9 条支持纵向顺滑滚动）
+                let noteItems = stickyNotes.sortedNotes
+                let gridContent = LazyVGrid(
+                    columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3),
+                    spacing: 6
+                ) {
+                    ForEach(noteItems) { item in
+                        let p = StickyNotePalette.from(item.colorKey)
+                        let selected = item.id == activeNote?.id
+                        let itemFloating = stickyNotes.floatingNoteIds.contains(item.id)
+                        Button {
+                            stickyNotes.selectedNoteId = item.id
+                        } label: {
+                            HStack(spacing: 4) {
+                                Circle()
+                                    .fill(p.accent)
+                                    .frame(width: 6.5, height: 6.5)
+                                if item.pinned {
+                                    Image(systemName: "pin.fill")
+                                        .font(.system(size: 7.5))
+                                        .foregroundColor(p.accent)
                                 }
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 5)
-                                .background(
-                                    Capsule().fill(selected ? p.accent.opacity(isDark ? 0.28 : 0.20) : (isDark ? Color.white.opacity(0.07) : Color.black.opacity(0.05)))
-                                )
-                                .overlay(
-                                    Capsule().stroke(selected ? p.accent.opacity(0.6) : Color.clear, lineWidth: 0.65)
-                                )
-                                .foregroundColor(selected ? .primary : .secondary)
+                                Text(item.title.isEmpty ? "未命名" : item.title)
+                                    .font(.system(size: 10.5, weight: selected ? .semibold : .medium))
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                Spacer(minLength: 0)
+                                if itemFloating {
+                                    Image(systemName: "macwindow")
+                                        .font(.system(size: 8.5, weight: .semibold))
+                                        .foregroundColor(p.accent.opacity(0.9))
+                                }
                             }
-                            .buttonStyle(TactilePressStyle())
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5.5)
+                            .background(
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .fill(selected ? p.accent.opacity(isDark ? 0.28 : 0.20) : (isDark ? Color.white.opacity(0.07) : Color.black.opacity(0.05)))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .strokeBorder(selected ? p.accent.opacity(0.65) : Color.white.opacity(isDark ? 0.08 : 0.4), lineWidth: 0.65)
+                            )
+                            .foregroundColor(selected ? .primary : .secondary)
+                        }
+                        .buttonStyle(TactilePressStyle())
+                        .contextMenu {
+                            Button(itemFloating ? "取消桌面悬浮" : "固定为桌面悬浮窗") {
+                                stickyNotes.toggleFloatingWindow(id: item.id)
+                            }
+                            Button(item.pinned ? "取消置顶" : "置顶该便签") {
+                                stickyNotes.togglePin(id: item.id)
+                            }
+                            Divider()
+                            Button("删除便签", role: .destructive) {
+                                stickyNotes.deleteNote(id: item.id)
+                                actions.showToast("已删除便签")
+                            }
                         }
                     }
+                }
+                .padding(.vertical, 1)
+
+                if noteItems.count > 9 {
+                    ScrollView(.vertical, showsIndicators: true) {
+                        gridContent
+                    }
+                    .frame(height: 98)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                } else {
+                    gridContent
                 }
 
                 if let note = activeNote {
@@ -3202,55 +3432,63 @@ struct PopoverView: View {
     // MARK: - Tab 4: Vault Integration & Dropzone
     private var vaultTab: some View {
         VStack(spacing: 11) {
-            VStack(spacing: 7) {
-                ZStack {
-                    Circle()
-                        .fill((ui.isDropTargeted ? Color.blue : Color.indigo).opacity(0.16))
-                        .frame(width: 40, height: 40)
-                    Image(systemName: ui.isDropTargeted ? "tray.and.arrow.down.fill" : "square.and.arrow.down.on.square.fill")
-                        .font(.system(size: 18))
-                        .foregroundColor(ui.isDropTargeted ? .blue : Color(red: 0.52, green: 0.62, blue: 1.0))
-                }
-                Text(ui.isDropTargeted ? "松开手立即存入 Vault 文件库" : "拖放文件到此处，或直接拖到顶部菜单栏 V 图标")
-                    .font(.system(size: 11.5, weight: .semibold))
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(vault.isVaultOnline ? Color(red: 0.22, green: 0.85, blue: 0.56) : Color.secondary)
-                        .frame(width: 6, height: 6)
-                    Text(vault.isVaultOnline ? "Vault 在线 · \(vault.activeCount) 个资产 (\(vault.totalSizeText))" : "离线索引 · \(vault.activeCount) 个资产 (\(vault.totalSizeText))")
-                        .font(.system(size: 10.5))
-                        .foregroundColor(.secondary)
-
-                    Button {
-                        ui.isPopoverPinned.toggle()
-                        actions.showToast(ui.isPopoverPinned ? "已钉住窗口，切去访达选文件也不会收起" : "已取消钉住窗口")
-                    } label: {
-                        HStack(spacing: 2.5) {
-                            Image(systemName: ui.isPopoverPinned ? "pin.fill" : "pin")
-                                .font(.system(size: 8.5, weight: .semibold))
-                            Text(ui.isPopoverPinned ? "已钉住" : "钉住")
-                                .font(.system(size: 9.5, weight: .medium))
-                        }
-                        .padding(.horizontal, 6.5)
-                        .padding(.vertical, 2.5)
-                        .foregroundColor(ui.isPopoverPinned ? .white : .secondary)
-                        .background(Capsule().fill(ui.isPopoverPinned ? Color.blue.opacity(0.82) : (isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.06))))
+            ZStack {
+                // 原生 AppKit 拖放层（铺满整个投放区，支持单文件 / 多文件 / 文件夹 / .app 应用）
+                NativeFileDropOverlay(isTargeted: $ui.isDropTargeted) { urls in
+                    vault.importFiles(urls) { msg in
+                        actions.showToast(msg)
                     }
-                    .buttonStyle(TactilePressStyle())
-                    .help("钉住弹窗，方便在访达中切换文件夹连续拖入文件")
                 }
+
+                VStack(spacing: 7) {
+                    ZStack {
+                        Circle()
+                            .fill((ui.isDropTargeted ? Color.blue : Color.indigo).opacity(0.16))
+                            .frame(width: 40, height: 40)
+                        Image(systemName: ui.isDropTargeted ? "tray.and.arrow.down.fill" : "square.and.arrow.down.on.square.fill")
+                            .font(.system(size: 18))
+                            .foregroundColor(ui.isDropTargeted ? .blue : Color(red: 0.52, green: 0.62, blue: 1.0))
+                    }
+                    Text(ui.isDropTargeted ? "松开手立即存入 Vault 文件库" : "拖放文件/文件夹/应用到此处，或拖到顶部 V 图标")
+                        .font(.system(size: 11.5, weight: .semibold))
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(vault.isVaultOnline ? Color(red: 0.22, green: 0.85, blue: 0.56) : Color.secondary)
+                            .frame(width: 6, height: 6)
+                        Text(vault.isVaultOnline ? "Vault 在线 · \(vault.activeCount) 个资产 (\(vault.totalSizeText))" : "离线索引 · \(vault.activeCount) 个资产 (\(vault.totalSizeText))")
+                            .font(.system(size: 10.5))
+                            .foregroundColor(.secondary)
+                    }
+                }
+                .allowsHitTesting(false)
+                .padding(.vertical, 15)
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 15)
             .liquidGlassInteractiveCard(cornerRadius: 16, tint: ui.isDropTargeted ? Color.blue.opacity(0.32) : nil, isDark: isDark)
             .overlay(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .strokeBorder(ui.isDropTargeted ? Color.blue.opacity(0.85) : (isDark ? Color.white.opacity(0.22) : Color.black.opacity(0.12)), style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
                     .allowsHitTesting(false)
             )
-            .onDrop(of: [.fileURL], isTargeted: $ui.isDropTargeted) { providers in
-                handleDroppedProviders(providers)
-                return true
+            .overlay(alignment: .topTrailing) {
+                Button {
+                    ui.isPopoverPinned.toggle()
+                    actions.showToast(ui.isPopoverPinned ? "已钉住窗口，切去访达选文件也不会收起" : "已取消钉住窗口")
+                } label: {
+                    HStack(spacing: 2.5) {
+                        Image(systemName: ui.isPopoverPinned ? "pin.fill" : "pin")
+                            .font(.system(size: 8.5, weight: .semibold))
+                        Text(ui.isPopoverPinned ? "已钉住" : "钉住")
+                            .font(.system(size: 9.5, weight: .medium))
+                    }
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .foregroundColor(ui.isPopoverPinned ? .white : .secondary)
+                    .background(Capsule().fill(ui.isPopoverPinned ? Color.blue.opacity(0.85) : (isDark ? Color.white.opacity(0.09) : Color.black.opacity(0.06))))
+                }
+                .buttonStyle(TactilePressStyle())
+                .padding(10)
+                .help("钉住弹窗，方便在访达中切换文件夹连续拖入文件")
             }
 
             if !vault.starredFiles.isEmpty {
@@ -3525,59 +3763,465 @@ struct PopoverView: View {
                 }
             }
 
-            // 3. 手机扫码快传 · 二维码 & 随机密码生成器
-            sectionCard(title: "手机扫码快传 · 二维码 & 随机密码", icon: "qrcode") {
-                VStack(spacing: 8) {
-                    HStack(spacing: 6) {
-                        TextField("输入任意链接或文字，手机扫码即传…", text: $ui.qrInput)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 11))
-                        Button("粘贴") {
-                            let clip = NSPasteboard.general.string(forType: .string) ?? ""
-                            if !clip.isEmpty {
-                                ui.qrInput = String(clip.prefix(320))
-                                actions.showToast("已读取剪贴板生成二维码")
-                            } else {
-                                actions.showToast("剪贴板暂无文本")
+            // 3. 局域网高速互传（同网段用户发现 + 昵称 + 隐身 + 拖拽/选择发文件 ≤2GB + 手机扫码快传）
+            sectionCard(title: "局域网互传 · 用户直传 & 手机扫码", icon: "dot.radiowaves.left.and.right", trailing: {
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(lanShare.isRunning ? Color(red: 0.22, green: 0.85, blue: 0.56) : Color.orange)
+                        .frame(width: 6, height: 6)
+                    Text(lanShare.isRunning ? ":\(String(lanShare.listenPort))" : "启动中")
+                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                        .foregroundColor(.secondary)
+
+                    Button {
+                        lanShare.refreshPeers()
+                        actions.showToast("正在扫描同局域网 Vault Bar 用户…")
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundColor(.secondary)
+                    }
+                    .buttonStyle(TactilePressStyle())
+                    .help("重新扫描局域网在线设备")
+                }
+            }) {
+                VStack(spacing: 8.5) {
+                    // 顶部 2 项切换：局域网用户互传 / 手机扫码快传
+                    HStack(spacing: 4) {
+                        ForEach([
+                            ("peers", "局域网用户 (\(lanShare.peers.count))", "person.2.wave.2.fill"),
+                            ("mobile", "手机扫码快传", "qrcode")
+                        ], id: \.0) { key, title, sym in
+                            let active = ui.lanSubTab == key
+                            Button {
+                                withAnimation(.easeOut(duration: 0.16)) {
+                                    ui.lanSubTab = key
+                                    if key == "mobile" && ui.qrInput.isEmpty && !lanShare.shareURLString.isEmpty {
+                                        ui.qrInput = lanShare.shareURLString
+                                    }
+                                }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: sym)
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundColor(active ? Color(red: 0.34, green: 0.72, blue: 1.0) : .secondary)
+                                    Text(title)
+                                        .font(.system(size: 10.8, weight: active ? .semibold : .medium))
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 5.5)
+                                .liquidGlassMorphThumb(active: active, id: "lanSubThumb", in: glassMorphNS, isDark: isDark)
+                                .foregroundColor(active ? .primary : .secondary)
+                                .contentShape(Capsule())
+                            }
+                            .buttonStyle(TactilePressStyle())
+                        }
+                    }
+                    .padding(3)
+                    .background(Capsule().fill(isDark ? Color.black.opacity(0.28) : Color.black.opacity(0.055)))
+                    .clipShape(Capsule())
+
+                    // 来件确认横幅（如果此时弹窗正好打开，弹窗内也可直接点接收/拒绝）
+                    if let offer = lanShare.pendingOffer {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "arrow.down.doc.fill")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundColor(Color(red: 0.34, green: 0.74, blue: 1.0))
+                                Text("「\(offer.senderName)」请求发送：\(offer.fileName)")
+                                    .font(.system(size: 10.8, weight: .semibold))
+                                    .lineLimit(1)
+                                Spacer()
+                                Text(ByteCountFormatter.string(fromByteCount: offer.fileSize, countStyle: .file))
+                                    .font(.system(size: 9.5, design: .monospaced))
+                                    .foregroundColor(.secondary)
+                            }
+                            HStack(spacing: 6) {
+                                Button("拒绝") {
+                                    lanShare.respondToPendingOffer(accept: false)
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                Button("接收文件") {
+                                    lanShare.respondToPendingOffer(accept: true)
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
                             }
                         }
-                        .controlSize(.small)
+                        .padding(8)
+                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.blue.opacity(isDark ? 0.16 : 0.10)))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.blue.opacity(0.40), lineWidth: 0.7))
                     }
 
-                    if let qrImg = actions.makeQRCodeImage(from: ui.qrInput) {
-                        HStack(spacing: 12) {
-                            Image(nsImage: qrImg)
-                                .interpolation(.none)
-                                .resizable()
-                                .frame(width: 84, height: 84)
-                                .padding(6)
-                                .background(Color.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                .shadow(color: .black.opacity(0.18), radius: 6, y: 2)
+                    if ui.lanSubTab == "peers" {
+                        // 本机昵称设置 + 隐身（隐藏设备）/ 钉住 / 自动接收 控制条
+                        VStack(spacing: 6) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "person.crop.circle.fill")
+                                    .font(.system(size: 13))
+                                    .foregroundColor(lanShare.isDiscoverable ? Color(red: 0.24, green: 0.84, blue: 0.62) : .secondary)
 
-                            VStack(alignment: .leading, spacing: 5) {
-                                Text("手机相机 / 微信扫码")
-                                    .font(.system(size: 11.5, weight: .semibold))
-                                Text(ui.qrInput)
-                                    .font(.system(size: 10, design: .monospaced))
-                                    .foregroundColor(.secondary)
-                                    .lineLimit(2)
-                                HStack(spacing: 6) {
-                                    Button("复制二维码") {
-                                        actions.copyImageToPasteboard(qrImg)
+                                if ui.lanEditingNickname {
+                                    TextField("输入我的局域网昵称…", text: $ui.lanNicknameDraft)
+                                        .textFieldStyle(.roundedBorder)
+                                        .font(.system(size: 11))
+                                        .onSubmit {
+                                            lanShare.updateNickname(ui.lanNicknameDraft)
+                                            ui.lanEditingNickname = false
+                                        }
+                                    Button("保存") {
+                                        lanShare.updateNickname(ui.lanNicknameDraft)
+                                        ui.lanEditingNickname = false
                                     }
                                     .buttonStyle(.borderedProminent)
                                     .controlSize(.small)
-                                    Button("清空") {
-                                        ui.qrInput = ""
+                                } else {
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text("我的昵称：\(lanShare.nickname)")
+                                            .font(.system(size: 11, weight: .semibold))
+                                            .lineLimit(1)
+                                        Text(lanShare.isDiscoverable ? "本机地址 \(lanShare.localIP):\(String(lanShare.listenPort)) · 不限格式 ≤2GB" : "已隐藏本机 · 其他设备无法搜索到你")
+                                            .font(.system(size: 9.2, design: .monospaced))
+                                            .foregroundColor(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer(minLength: 4)
+                                    Button("改昵称") {
+                                        ui.lanNicknameDraft = lanShare.nickname
+                                        ui.lanEditingNickname = true
                                     }
                                     .buttonStyle(.bordered)
                                     .controlSize(.small)
                                 }
                             }
-                            Spacer(minLength: 0)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 6)
+                            .background(subCardBg, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+
+                            // 快捷状态开关：隐藏设备 / 免确认自动接收 / 钉住防拖放收起
+                            HStack(spacing: 5) {
+                                Button {
+                                    lanShare.setDiscoverable(!lanShare.isDiscoverable)
+                                } label: {
+                                    HStack(spacing: 3.5) {
+                                        Image(systemName: lanShare.isDiscoverable ? "eye.fill" : "eye.slash.fill")
+                                            .font(.system(size: 9.5))
+                                        Text(lanShare.isDiscoverable ? "本机可见" : "已隐藏设备")
+                                            .font(.system(size: 10, weight: .medium))
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 4.5)
+                                    .foregroundColor(lanShare.isDiscoverable ? Color(red: 0.24, green: 0.86, blue: 0.62) : .orange)
+                                    .liquidGlassCapsule(tint: lanShare.isDiscoverable ? Color.green.opacity(0.18) : Color.orange.opacity(0.22), interactive: true, isDark: isDark)
+                                }
+                                .buttonStyle(TactilePressStyle())
+                                .help("切换隐藏后，同局域网其他设备将无法发现本机")
+
+                                Button {
+                                    lanShare.setAutoAccept(!lanShare.autoAcceptIncoming)
+                                    actions.showToast(lanShare.autoAcceptIncoming ? "已开启自动接收来件" : "已切换为接收前弹窗确认")
+                                } label: {
+                                    HStack(spacing: 3.5) {
+                                        Image(systemName: lanShare.autoAcceptIncoming ? "checkmark.seal.fill" : "hand.raised.fill")
+                                            .font(.system(size: 9.5))
+                                        Text(lanShare.autoAcceptIncoming ? "自动接收" : "接收需确认")
+                                            .font(.system(size: 10, weight: .medium))
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 4.5)
+                                    .foregroundColor(lanShare.autoAcceptIncoming ? Color(red: 0.36, green: 0.74, blue: 1.0) : .secondary)
+                                    .liquidGlassCapsule(tint: lanShare.autoAcceptIncoming ? Color.blue.opacity(0.22) : nil, interactive: true, isDark: isDark)
+                                }
+                                .buttonStyle(TactilePressStyle())
+
+                                Button {
+                                    ui.isPopoverPinned.toggle()
+                                    actions.showToast(ui.isPopoverPinned ? "已钉住窗口，方便拖拽多个文件发送" : "已取消钉住")
+                                } label: {
+                                    HStack(spacing: 3) {
+                                        Image(systemName: ui.isPopoverPinned ? "pin.fill" : "pin")
+                                            .font(.system(size: 9))
+                                        Text(ui.isPopoverPinned ? "已钉住" : "钉住")
+                                            .font(.system(size: 10, weight: .medium))
+                                    }
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 4.5)
+                                    .foregroundColor(ui.isPopoverPinned ? .white : .secondary)
+                                    .liquidGlassCapsule(tint: ui.isPopoverPinned ? Color.blue.opacity(0.82) : nil, interactive: true, isDark: isDark)
+                                }
+                                .buttonStyle(TactilePressStyle())
+                            }
                         }
-                        .padding(8)
-                        .background(subCardBg, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                        // 搜索同局域网用户 / 输入对方 IP 回车直连
+                        HStack(spacing: 6) {
+                            HStack(spacing: 5) {
+                                Image(systemName: "magnifyingglass")
+                                    .font(.system(size: 10))
+                                    .foregroundColor(.secondary)
+                                TextField("搜索局域网用户昵称，或输入对方 IP 直连…", text: $ui.lanSearchQuery)
+                                    .textFieldStyle(.plain)
+                                    .font(.system(size: 10.8))
+                                    .onSubmit {
+                                        let q = ui.lanSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+                                        if q.contains(".") {
+                                            lanShare.addManualPeer(input: q) { ok, msg in
+                                                actions.showToast(msg)
+                                                if ok { ui.lanSearchQuery = "" }
+                                            }
+                                        }
+                                    }
+                                if !ui.lanSearchQuery.isEmpty {
+                                    Button {
+                                        ui.lanSearchQuery = ""
+                                    } label: {
+                                        Image(systemName: "xmark.circle.fill")
+                                            .font(.system(size: 10))
+                                            .foregroundColor(.secondary)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5.5)
+                            .liquidGlassCapsule(tint: nil, interactive: false, isDark: isDark)
+
+                            if ui.lanSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).contains(".") {
+                                Button("连接 IP") {
+                                    let q = ui.lanSearchQuery
+                                    lanShare.addManualPeer(input: q) { ok, msg in
+                                        actions.showToast(msg)
+                                        if ok { ui.lanSearchQuery = "" }
+                                    }
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                            }
+                        }
+
+                        // 实时传输进度条 + 速率 + 一键取消（取消自动清理对端 .part 临时文件）
+                        if lanShare.isSending {
+                            VStack(spacing: 5) {
+                                HStack(spacing: 6) {
+                                    Text(lanShare.transferStatus)
+                                        .font(.system(size: 10.2, weight: .medium))
+                                        .lineLimit(1)
+                                    Spacer()
+                                    if !lanShare.sendSpeedText.isEmpty {
+                                        Text(lanShare.sendSpeedText)
+                                            .font(.system(size: 9.8, weight: .semibold, design: .monospaced))
+                                            .foregroundColor(Color(red: 0.34, green: 0.78, blue: 1.0))
+                                    }
+                                    Text("\(Int(lanShare.sendProgress * 100))%")
+                                        .font(.system(size: 9.8, weight: .semibold, design: .monospaced))
+                                        .foregroundColor(.secondary)
+                                    Button("取消") {
+                                        lanShare.cancelCurrentTransfer()
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.mini)
+                                }
+                                GeometryReader { geo in
+                                    ZStack(alignment: .leading) {
+                                        Capsule().fill(isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.08))
+                                        Capsule()
+                                            .fill(LinearGradient(colors: [Color(red: 0.24, green: 0.62, blue: 1.0), Color(red: 0.20, green: 0.86, blue: 0.68)], startPoint: .leading, endPoint: .trailing))
+                                            .frame(width: max(4, geo.size.width * lanShare.sendProgress))
+                                    }
+                                }
+                                .frame(height: 5)
+                            }
+                            .padding(8)
+                            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.blue.opacity(isDark ? 0.14 : 0.08)))
+                        }
+
+                        // 发现的局域网用户列表（每个用户卡片支持「点击选择」或「直接拖放文件到此卡片发送」）
+                        let filteredPeers = lanShare.peers.filter { p in
+                            let q = ui.lanSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if q.isEmpty { return true }
+                            return p.name.localizedCaseInsensitiveContains(q) || p.host.contains(q)
+                        }
+
+                        if filteredPeers.isEmpty {
+                            VStack(spacing: 5) {
+                                Image(systemName: "wifi.exclamationmark")
+                                    .font(.system(size: 16))
+                                    .foregroundColor(.secondary.opacity(0.7))
+                                Text(lanShare.peers.isEmpty ? "正在发现同一 Wi-Fi / 局域网下的 Vault Bar 用户…" : "没有匹配的在线用户")
+                                    .font(.system(size: 10.8, weight: .medium))
+                                    .foregroundColor(.secondary)
+                                Text("对方打开 Vault Bar 后 5 秒内自动出现，或在上方直接输入对方 IP 连接")
+                                    .font(.system(size: 9.5))
+                                    .foregroundColor(.secondary.opacity(0.75))
+                                    .multilineTextAlignment(.center)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .background(subCardBg, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        } else {
+                            VStack(spacing: 6) {
+                                ForEach(filteredPeers) { peer in
+                                    LANPeerDropCard(
+                                        peer: peer,
+                                        isDark: isDark,
+                                        dragTargetPeerId: $ui.lanDragTargetPeerId,
+                                        onPickFiles: { lanShare.pickAndSendFiles(to: peer) },
+                                        onDropFiles: { urls in lanShare.sendFiles(urls, to: peer) }
+                                    )
+                                }
+                            }
+                        }
+
+                        // 最近收到记录 + 打开接收目录
+                        if !lanShare.receivedItems.isEmpty {
+                            VStack(alignment: .leading, spacing: 5) {
+                                HStack {
+                                    Text("最近收到（\(lanShare.receivedItems.count)）")
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundColor(.secondary)
+                                    Spacer()
+                                    Button("打开接收目录") {
+                                        NSWorkspace.shared.open(lanShare.receiveDirectory)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundColor(Color(red: 0.36, green: 0.72, blue: 1.0))
+                                }
+
+                                ForEach(lanShare.receivedItems.prefix(4)) { rec in
+                                    HStack(spacing: 7) {
+                                        Image(systemName: rec.kind == "file" ? "doc.fill" : "text.bubble.fill")
+                                            .font(.system(size: 10.5))
+                                            .foregroundColor(Color(red: 0.24, green: 0.84, blue: 0.62))
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text(rec.title)
+                                                .font(.system(size: 10.8, weight: .medium))
+                                                .lineLimit(1)
+                                            Text("来自 \(rec.sender) · \(ByteCountFormatter.string(fromByteCount: rec.size, countStyle: .file))\(rec.sha256 != nil ? " · SHA256✓" : "")")
+                                                .font(.system(size: 9.2))
+                                                .foregroundColor(.secondary)
+                                        }
+                                        Spacer()
+                                        if let path = rec.filePath {
+                                            Button("访达") {
+                                                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+                                            }
+                                            .buttonStyle(.bordered)
+                                            .controlSize(.mini)
+                                        } else if let txt = rec.textContent {
+                                            Button("复制") {
+                                                clipboard.copyPlain(txt)
+                                                actions.showToast("已复制收到的文本")
+                                            }
+                                            .buttonStyle(.bordered)
+                                            .controlSize(.mini)
+                                        }
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 5)
+                                    .background(subCardBg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                }
+                            }
+                        }
+                    } else {
+                        // 手机扫码快传模式（真正可连接的 0.0.0.0:7789 局域网服务）
+                        HStack(spacing: 6) {
+                            TextField("输入链接或文字生成二维码…", text: $ui.qrInput)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(size: 11))
+                            Button("快传页") {
+                                if !lanShare.shareURLString.isEmpty {
+                                    ui.qrInput = lanShare.shareURLString
+                                    actions.showToast("已切换为手机扫码快传地址")
+                                }
+                            }
+                            .controlSize(.small)
+                            Button("粘贴") {
+                                let clip = NSPasteboard.general.string(forType: .string) ?? ""
+                                if !clip.isEmpty {
+                                    ui.qrInput = String(clip.prefix(320))
+                                    actions.showToast("已读取剪贴板生成二维码")
+                                } else {
+                                    actions.showToast("剪贴板暂无文本")
+                                }
+                            }
+                            .controlSize(.small)
+                        }
+
+                        let activeQRText = ui.qrInput.isEmpty ? lanShare.shareURLString : ui.qrInput
+                        if let qrImg = actions.makeQRCodeImage(from: activeQRText) {
+                            ZStack {
+                                NativeFileDropOverlay(isTargeted: $ui.lanMobileDropTargeted) { urls in
+                                    lanShare.addSharedFiles(urls)
+                                }
+                                HStack(spacing: 11) {
+                                    Image(nsImage: qrImg)
+                                        .interpolation(.none)
+                                        .resizable()
+                                        .frame(width: 84, height: 84)
+                                        .padding(6)
+                                        .background(Color.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                        .shadow(color: .black.opacity(0.18), radius: 6, y: 2)
+                                        .allowsHitTesting(false)
+
+                                    VStack(alignment: .leading, spacing: 5) {
+                                        Text(ui.lanMobileDropTargeted ? "松开添加到手机下载列表" : "手机相机 / 微信扫码互传")
+                                            .font(.system(size: 11.5, weight: .semibold))
+                                        Text(activeQRText)
+                                            .font(.system(size: 10, design: .monospaced))
+                                            .foregroundColor(.secondary)
+                                            .lineLimit(2)
+                                        HStack(spacing: 5) {
+                                            Button("分享给手机") {
+                                                lanShare.pickAndShareFilesForMobile()
+                                            }
+                                            .buttonStyle(.borderedProminent)
+                                            .controlSize(.small)
+                                            Button("复制二维码") {
+                                                actions.copyImageToPasteboard(qrImg)
+                                            }
+                                            .buttonStyle(.bordered)
+                                            .controlSize(.small)
+                                        }
+                                    }
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(8)
+                            }
+                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(ui.lanMobileDropTargeted ? Color.blue.opacity(0.22) : subCardBg))
+                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(ui.lanMobileDropTargeted ? Color.blue.opacity(0.75) : Color.clear, lineWidth: 1))
+                        }
+
+                        if !lanShare.sharedFiles.isEmpty {
+                            VStack(spacing: 4) {
+                                ForEach(lanShare.sharedFiles) { f in
+                                    HStack(spacing: 6) {
+                                        Image(systemName: "arrow.up.doc.fill")
+                                            .font(.system(size: 10))
+                                            .foregroundColor(Color(red: 0.34, green: 0.72, blue: 1.0))
+                                        Text(f.name)
+                                            .font(.system(size: 10.5, weight: .medium))
+                                            .lineLimit(1)
+                                        Spacer()
+                                        Text(ByteCountFormatter.string(fromByteCount: f.size, countStyle: .file))
+                                            .font(.system(size: 9.5, design: .monospaced))
+                                            .foregroundColor(.secondary)
+                                        Button {
+                                            lanShare.removeSharedFile(id: f.id)
+                                        } label: {
+                                            Image(systemName: "xmark")
+                                                .font(.system(size: 9))
+                                                .foregroundColor(.secondary)
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 5)
+                                    .background(subCardBg, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                }
+                            }
+                        }
                     }
 
                     Rectangle().fill(hairline).frame(height: 0.5)
@@ -4073,42 +4717,6 @@ struct PopoverView: View {
         }
     }
 
-    private func handleDroppedProviders(_ providers: [NSItemProvider]) {
-        let group = DispatchGroup()
-        var urls: [URL] = []
-        let lock = NSLock()
-        for provider in providers {
-            if provider.hasItemConformingToTypeIdentifier("public.file-url") {
-                group.enter()
-                provider.loadItem(forTypeIdentifier: "public.file-url", options: nil) { item, _ in
-                    defer { group.leave() }
-                    var resolved: URL?
-                    if let data = item as? Data {
-                        resolved = URL(dataRepresentation: data, relativeTo: nil)
-                    } else if let url = item as? URL {
-                        resolved = url
-                    } else if let str = item as? String {
-                        resolved = URL(string: str)
-                    }
-                    if let u = resolved {
-                        lock.lock(); urls.append(u); lock.unlock()
-                    }
-                }
-            } else if provider.canLoadObject(ofClass: URL.self) {
-                group.enter()
-                _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                    defer { group.leave() }
-                    if let url = url {
-                        lock.lock(); urls.append(url); lock.unlock()
-                    }
-                }
-            }
-        }
-        group.notify(queue: .main) {
-            guard !urls.isEmpty else { return }
-            vault.importFiles(urls) { msg in actions.showToast(msg) }
-        }
-    }
 }
 
 private extension View {
