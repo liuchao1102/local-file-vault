@@ -33,6 +33,8 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
     private var statusItem: NSStatusItem!
     private var popover: NSPopover!
     private var eventMonitor: Any?
+    private var outsideMouseDownPoint: NSPoint?
+    private var outsideDidDrag: Bool = false
     private var cancellables = Set<AnyCancellable>()
 
     private let monitor = SystemMonitor()
@@ -66,11 +68,13 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
             }
             .store(in: &cancellables)
 
-        // 实时同步深浅色外观到 NSPopover 外壳（含顶角箭头），点击切换立即生效
+        // 实时同步深浅色外观到 NSPopover 外壳（含顶角箭头）及悬浮便签窗
         actions.$isDarkAppearance
             .receive(on: DispatchQueue.main)
             .sink { [weak self] dark in
-                self?.popover.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                let app = NSAppearance(named: dark ? .darkAqua : .aqua)
+                self?.popover.appearance = app
+                self?.stickyNotes.applyAppearance(isDark: dark)
             }
             .store(in: &cancellables)
 
@@ -172,7 +176,8 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
         let size = NSSize(width: 448, height: 676)
         popover = NSPopover()
         popover.contentSize = size
-        popover.behavior = .transient
+        // 使用 applicationDefined 防止在桌面/Finder 按下拖动文件时弹窗被系统立即收起
+        popover.behavior = .applicationDefined
         popover.animates = true
         popover.delegate = self
 
@@ -230,10 +235,73 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
         popover.appearance = NSAppearance(named: actions.isDarkAppearance ? .darkAqua : .aqua)
         NSApp.activate(ignoringOtherApps: true)
         popover.show(relativeTo: btn.bounds, of: btn, preferredEdge: .minY)
+        // 保持浮在 Finder / 桌面之上，确保外部文件拖放至 Vault 投放区时不会被遮挡
+        if let popWin = popover.contentViewController?.view.window {
+            popWin.level = .floating
+        }
 
-        eventMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            if let pop = self?.popover, pop.isShown {
-                self?.closePopover()
+        if let m = eventMonitor {
+            NSEvent.removeMonitor(m)
+            eventMonitor = nil
+        }
+        outsideMouseDownPoint = nil
+        outsideDidDrag = false
+
+        // 智能区分「外部单击」与「从桌面/Finder 拖动文件」：
+        // - 按下鼠标准备拖动文件时不关闭弹窗；
+        // - 拖动距离 > 4px 判定为拖拽操作（文件拖入 / 拖移窗口），全程保持弹窗展开；
+        // - 仅当在外部纯点击（未拖动）且未命中悬浮便签窗 / 弹窗自身 / 顶栏图标时，松开后自动收起。
+        eventMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown]) { [weak self] event in
+            guard let self = self, self.popover.isShown else { return }
+            let screenPt = NSEvent.mouseLocation
+
+            let insideOwnWindow: Bool = {
+                if let popWin = self.popover.contentViewController?.view.window, popWin.frame.contains(screenPt) {
+                    return true
+                }
+                if let btnWin = self.statusItem.button?.window, btnWin.frame.contains(screenPt) {
+                    return true
+                }
+                if self.stickyNotes.containsPointInFloatingWindow(screenPt) {
+                    return true
+                }
+                return false
+            }()
+
+            switch event.type {
+            case .leftMouseDown:
+                if insideOwnWindow {
+                    self.outsideMouseDownPoint = nil
+                    self.outsideDidDrag = false
+                } else {
+                    self.outsideMouseDownPoint = screenPt
+                    self.outsideDidDrag = false
+                }
+            case .leftMouseDragged:
+                if let downPt = self.outsideMouseDownPoint {
+                    let dist = hypot(screenPt.x - downPt.x, screenPt.y - downPt.y)
+                    if dist > 4.0 {
+                        self.outsideDidDrag = true
+                    }
+                }
+            case .leftMouseUp:
+                let dist: CGFloat = {
+                    guard let downPt = self.outsideMouseDownPoint else { return 0 }
+                    return hypot(screenPt.x - downPt.x, screenPt.y - downPt.y)
+                }()
+                let wasDragging = self.outsideDidDrag || self.uiState.isDropTargeted || dist > 4.0
+                let startedOutside = (self.outsideMouseDownPoint != nil)
+                self.outsideMouseDownPoint = nil
+                self.outsideDidDrag = false
+                if startedOutside && !wasDragging && !insideOwnWindow && !self.uiState.isPopoverPinned {
+                    self.closePopover()
+                }
+            case .rightMouseDown:
+                if !insideOwnWindow && !self.uiState.isPopoverPinned {
+                    self.closePopover()
+                }
+            default:
+                break
             }
         }
     }

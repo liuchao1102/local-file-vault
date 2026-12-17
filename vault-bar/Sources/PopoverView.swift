@@ -107,6 +107,7 @@ final class PopoverUIState: ObservableObject {
     @Published var pwdUseDigits: Bool = true
     @Published var pwdUseSymbols: Bool = true
     @Published var isDropTargeted: Bool = false
+    @Published var isPopoverPinned: Bool = false
     @Published var statusMode: StatusDisplayMode = StatusDisplayMode(rawValue: UserDefaults.standard.string(forKey: "VaultBarStatusMode") ?? "cpumem") ?? .cpuMem
 
     // 应用启动台状态 & 右键编辑态
@@ -1928,15 +1929,18 @@ struct PopoverView: View {
                     let isFloating = stickyNotes.floatingNoteIds.contains(note.id)
 
                     VStack(spacing: 8) {
-                        // 标题 + 6 色切换点
+                        // 标题 + 6 色切换点（使用原生 NSTextField，杜绝中文输入法打字撤回）
                         HStack(spacing: 8) {
-                            TextField("输入便签标题…", text: Binding(
-                                get: { stickyNotes.note(by: note.id)?.title ?? "" },
-                                set: { stickyNotes.updateNote(id: note.id, title: $0) }
-                            ))
-                            .textFieldStyle(.plain)
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundColor(.primary)
+                            NativeNoteTitleField(
+                                noteId: note.id,
+                                text: note.title,
+                                placeholder: "输入便签标题…",
+                                isDark: isDark,
+                                fontSize: 13
+                            ) { newTitle in
+                                stickyNotes.updateNote(id: note.id, title: newTitle)
+                            }
+                            .frame(height: 22)
 
                             HStack(spacing: 4.5) {
                                 ForEach(StickyNotePalette.allCases, id: \.rawValue) { p in
@@ -1955,12 +1959,14 @@ struct PopoverView: View {
 
                         Rectangle().fill(palette.accent.opacity(0.26)).frame(height: 0.7)
 
-                        TextEditor(text: Binding(
-                            get: { stickyNotes.note(by: note.id)?.content ?? "" },
-                            set: { stickyNotes.updateNote(id: note.id, content: $0) }
-                        ))
-                        .font(.system(size: 12))
-                        .scrollContentBackground(.hidden)
+                        NativeNoteTextView(
+                            noteId: note.id,
+                            text: note.content,
+                            isDark: isDark,
+                            fontSize: 12.2
+                        ) { newContent in
+                            stickyNotes.updateNote(id: note.id, content: newContent)
+                        }
                         .frame(height: 192)
                         .padding(4)
                         .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(isDark ? Color.black.opacity(0.18) : Color.white.opacity(0.55)))
@@ -3214,6 +3220,24 @@ struct PopoverView: View {
                     Text(vault.isVaultOnline ? "Vault 在线 · \(vault.activeCount) 个资产 (\(vault.totalSizeText))" : "离线索引 · \(vault.activeCount) 个资产 (\(vault.totalSizeText))")
                         .font(.system(size: 10.5))
                         .foregroundColor(.secondary)
+
+                    Button {
+                        ui.isPopoverPinned.toggle()
+                        actions.showToast(ui.isPopoverPinned ? "已钉住窗口，切去访达选文件也不会收起" : "已取消钉住窗口")
+                    } label: {
+                        HStack(spacing: 2.5) {
+                            Image(systemName: ui.isPopoverPinned ? "pin.fill" : "pin")
+                                .font(.system(size: 8.5, weight: .semibold))
+                            Text(ui.isPopoverPinned ? "已钉住" : "钉住")
+                                .font(.system(size: 9.5, weight: .medium))
+                        }
+                        .padding(.horizontal, 6.5)
+                        .padding(.vertical, 2.5)
+                        .foregroundColor(ui.isPopoverPinned ? .white : .secondary)
+                        .background(Capsule().fill(ui.isPopoverPinned ? Color.blue.opacity(0.82) : (isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.06))))
+                    }
+                    .buttonStyle(TactilePressStyle())
+                    .help("钉住弹窗，方便在访达中切换文件夹连续拖入文件")
                 }
             }
             .frame(maxWidth: .infinity)
@@ -4054,7 +4078,23 @@ struct PopoverView: View {
         var urls: [URL] = []
         let lock = NSLock()
         for provider in providers {
-            if provider.canLoadObject(ofClass: URL.self) {
+            if provider.hasItemConformingToTypeIdentifier("public.file-url") {
+                group.enter()
+                provider.loadItem(forTypeIdentifier: "public.file-url", options: nil) { item, _ in
+                    defer { group.leave() }
+                    var resolved: URL?
+                    if let data = item as? Data {
+                        resolved = URL(dataRepresentation: data, relativeTo: nil)
+                    } else if let url = item as? URL {
+                        resolved = url
+                    } else if let str = item as? String {
+                        resolved = URL(string: str)
+                    }
+                    if let u = resolved {
+                        lock.lock(); urls.append(u); lock.unlock()
+                    }
+                }
+            } else if provider.canLoadObject(ofClass: URL.self) {
                 group.enter()
                 _ = provider.loadObject(ofClass: URL.self) { url, _ in
                     defer { group.leave() }

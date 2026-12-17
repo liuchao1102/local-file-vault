@@ -46,12 +46,216 @@ enum StickyNotePalette: String, CaseIterable {
     }
 }
 
+// MARK: - 原生 NSTextView 便签正文编辑器（彻底杜绝 SwiftUI 重绘导致打字撤回 / 中文输入法组词中断）
+struct NativeNoteTextView: NSViewRepresentable {
+    let noteId: String
+    var text: String
+    var isDark: Bool
+    var fontSize: CGFloat = 12.5
+    var onTextChange: (String) -> Void
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var parent: NativeNoteTextView
+        var lastNoteId: String = ""
+        var isApplyingProgrammaticChange = false
+
+        init(_ parent: NativeNoteTextView) {
+            self.parent = parent
+        }
+
+        func textDidChange(_ notification: Notification) {
+            guard !isApplyingProgrammaticChange,
+                  let tv = notification.object as? NSTextView else { return }
+            // 中文/日文输入法正在拼写组词（markedText）时，绝不触发回写，等待上屏或继续输入
+            if tv.hasMarkedText() { return }
+            let current = tv.string
+            if current != parent.text {
+                parent.onTextChange(current)
+            }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scrollView = NSScrollView()
+        scrollView.drawsBackground = false
+        scrollView.borderType = .noBorder
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = false
+        scrollView.autohidesScrollers = true
+        scrollView.scrollerStyle = .overlay
+
+        let textView = NSTextView()
+        textView.delegate = context.coordinator
+        textView.drawsBackground = false
+        textView.isRichText = false
+        textView.importsGraphics = false
+        textView.isAutomaticQuoteSubstitutionEnabled = false
+        textView.isAutomaticDashSubstitutionEnabled = false
+        textView.isAutomaticTextReplacementEnabled = false
+        textView.allowsUndo = true
+        textView.font = NSFont.systemFont(ofSize: fontSize, weight: .regular)
+        textView.textColor = isDark ? NSColor.white.withAlphaComponent(0.92) : NSColor.labelColor
+        textView.insertionPointColor = isDark ? NSColor.white : NSColor.controlAccentColor
+        textView.textContainerInset = NSSize(width: 6, height: 6)
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        textView.autoresizingMask = [.width]
+        textView.textContainer?.widthTracksTextView = true
+        textView.textContainer?.containerSize = NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude)
+        textView.string = text
+        context.coordinator.lastNoteId = noteId
+
+        scrollView.documentView = textView
+        return scrollView
+    }
+
+    func updateNSView(_ scrollView: NSScrollView, context: Context) {
+        context.coordinator.parent = self
+        guard let textView = scrollView.documentView as? NSTextView else { return }
+
+        let targetColor = isDark ? NSColor.white.withAlphaComponent(0.92) : NSColor.labelColor
+        if textView.textColor != targetColor {
+            textView.textColor = targetColor
+            textView.insertionPointColor = isDark ? NSColor.white : NSColor.controlAccentColor
+        }
+
+        // 切换便签时立即替换文本
+        if context.coordinator.lastNoteId != noteId {
+            context.coordinator.lastNoteId = noteId
+            context.coordinator.isApplyingProgrammaticChange = true
+            textView.string = text
+            textView.undoManager?.removeAllActions()
+            context.coordinator.isApplyingProgrammaticChange = false
+            return
+        }
+
+        // 正在输入（本输入框为焦点或处于输入法组词态）时，绝不用外部旧值覆盖，彻底杜绝打字撤回
+        if textView.hasMarkedText() { return }
+        let isFocused = (textView.window?.firstResponder === textView)
+        if !isFocused && textView.string != text {
+            context.coordinator.isApplyingProgrammaticChange = true
+            textView.string = text
+            context.coordinator.isApplyingProgrammaticChange = false
+        }
+    }
+}
+
+// MARK: - 原生 NSTextField 便签标题输入框（同步杜绝输入法打字撤回）
+struct NativeNoteTitleField: NSViewRepresentable {
+    let noteId: String
+    var text: String
+    var placeholder: String
+    var isDark: Bool
+    var fontSize: CGFloat = 13
+    var onTextChange: (String) -> Void
+
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var parent: NativeNoteTitleField
+        var lastNoteId: String = ""
+        var isApplying = false
+
+        init(_ parent: NativeNoteTitleField) {
+            self.parent = parent
+        }
+
+        func controlTextDidChange(_ obj: Notification) {
+            guard !isApplying, let tf = obj.object as? NSTextField else { return }
+            if let editor = tf.currentEditor() as? NSTextView, editor.hasMarkedText() {
+                return
+            }
+            let current = tf.stringValue
+            if current != parent.text {
+                parent.onTextChange(current)
+            }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
+
+    func makeNSView(context: Context) -> NSTextField {
+        let tf = NSTextField()
+        tf.delegate = context.coordinator
+        tf.isBordered = false
+        tf.isBezeled = false
+        tf.drawsBackground = false
+        tf.focusRingType = .none
+        tf.font = NSFont.systemFont(ofSize: fontSize, weight: .semibold)
+        tf.textColor = isDark ? NSColor.white.withAlphaComponent(0.95) : NSColor.labelColor
+        tf.placeholderString = placeholder
+        tf.lineBreakMode = .byTruncatingTail
+        tf.stringValue = text
+        context.coordinator.lastNoteId = noteId
+        return tf
+    }
+
+    func updateNSView(_ tf: NSTextField, context: Context) {
+        context.coordinator.parent = self
+        tf.textColor = isDark ? NSColor.white.withAlphaComponent(0.95) : NSColor.labelColor
+
+        if context.coordinator.lastNoteId != noteId {
+            context.coordinator.lastNoteId = noteId
+            context.coordinator.isApplying = true
+            tf.stringValue = text
+            context.coordinator.isApplying = false
+            return
+        }
+
+        if let editor = tf.currentEditor() as? NSTextView {
+            if editor.hasMarkedText() { return }
+            // 当前正在编辑标题，不覆写
+            return
+        }
+        if tf.stringValue != text {
+            context.coordinator.isApplying = true
+            tf.stringValue = text
+            context.coordinator.isApplying = false
+        }
+    }
+}
+
+// MARK: - 原生窗口拖动热区（直接调用 NSWindow.performDrag，解决悬浮窗无法拖动问题）
+final class DraggableWindowNSView: NSView {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        window?.performDrag(with: event)
+    }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .openHand)
+    }
+}
+
+struct WindowDragHandleArea: NSViewRepresentable {
+    func makeNSView(context: Context) -> DraggableWindowNSView {
+        let v = DraggableWindowNSView()
+        v.wantsLayer = true
+        v.layer?.backgroundColor = NSColor.clear.cgColor
+        return v
+    }
+
+    func updateNSView(_ nsView: DraggableWindowNSView, context: Context) {}
+}
+
+// MARK: - 可流畅获焦与拖动的桌面悬浮便签面板
+final class StickyNotePanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
+}
+
 final class StickyNotesManager: ObservableObject {
     @Published var notes: [StickyNoteItem] = []
     @Published var selectedNoteId: String? = nil
     @Published var floatingNoteIds: Set<String> = []
 
     private var floatingWindows: [String: NSPanel] = [:]
+    private var currentIsDark: Bool = true
     private var saveWorkItem: DispatchWorkItem?
 
     private var storageURL: URL {
@@ -98,12 +302,27 @@ final class StickyNotesManager: ObservableObject {
 
     func updateNote(id: String, title: String? = nil, content: String? = nil, colorKey: String? = nil, pinned: Bool? = nil) {
         guard let idx = notes.firstIndex(where: { $0.id == id }) else { return }
-        if let t = title { notes[idx].title = t }
-        if let c = content { notes[idx].content = c }
-        if let k = colorKey { notes[idx].colorKey = k }
-        if let p = pinned { notes[idx].pinned = p }
-        notes[idx].updatedAt = Date()
-        scheduleSave()
+        var changed = false
+        if let t = title, notes[idx].title != t {
+            notes[idx].title = t
+            changed = true
+        }
+        if let c = content, notes[idx].content != c {
+            notes[idx].content = c
+            changed = true
+        }
+        if let k = colorKey, notes[idx].colorKey != k {
+            notes[idx].colorKey = k
+            changed = true
+        }
+        if let p = pinned, notes[idx].pinned != p {
+            notes[idx].pinned = p
+            changed = true
+        }
+        if changed {
+            notes[idx].updatedAt = Date()
+            scheduleSave()
+        }
     }
 
     func togglePin(id: String) {
@@ -122,7 +341,7 @@ final class StickyNotesManager: ObservableObject {
         saveNow()
     }
 
-    // MARK: - 桌面置顶悬浮便签窗（双向实时同步编辑）
+    // MARK: - 桌面置顶悬浮便签窗（双向实时同步编辑 + 顺滑拖拽位置）
     func toggleFloatingWindow(id: String) {
         if floatingWindows[id] != nil {
             closeFloatingWindow(id: id)
@@ -145,31 +364,48 @@ final class StickyNotesManager: ObservableObject {
         let hc = NSHostingController(rootView: view)
         let offset = CGFloat(floatingWindows.count * 26)
         let screenFrame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let x = screenFrame.maxX - 310 - offset
-        let y = screenFrame.maxY - 310 - offset
+        let x = screenFrame.maxX - 314 - offset
+        let y = screenFrame.maxY - 318 - offset
 
-        let panel = NSPanel(
-            contentRect: NSRect(x: x, y: y, width: 276, height: 268),
-            styleMask: [.titled, .closable, .resizable, .fullSizeContentView, .nonactivatingPanel],
+        let panel = StickyNotePanel(
+            contentRect: NSRect(x: x, y: y, width: 282, height: 278),
+            styleMask: [.borderless, .resizable],
             backing: .buffered,
             defer: false
         )
-        panel.titleVisibility = .hidden
-        panel.titlebarAppearsTransparent = true
-        panel.standardWindowButton(.closeButton)?.isHidden = true
-        panel.standardWindowButton(.miniaturizeButton)?.isHidden = true
-        panel.standardWindowButton(.zoomButton)?.isHidden = true
+        panel.isFloatingPanel = true
+        panel.hidesOnDeactivate = false
+        panel.isMovable = true
         panel.isMovableByWindowBackground = true
         panel.level = .floating
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.backgroundColor = .clear
         panel.isOpaque = false
-        panel.minSize = NSSize(width: 220, height: 190)
+        panel.hasShadow = true
+        panel.appearance = NSAppearance(named: currentIsDark ? .darkAqua : .aqua)
+        panel.minSize = NSSize(width: 224, height: 196)
         panel.contentViewController = hc
 
         floatingWindows[id] = panel
         floatingNoteIds.insert(id)
-        panel.orderFrontRegardless()
+        panel.makeKeyAndOrderFront(nil)
+    }
+
+    func applyAppearance(isDark: Bool) {
+        currentIsDark = isDark
+        let appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
+        for (_, win) in floatingWindows {
+            win.appearance = appearance
+        }
+    }
+
+    func containsPointInFloatingWindow(_ screenPoint: NSPoint) -> Bool {
+        for (_, win) in floatingWindows where win.isVisible {
+            if win.frame.contains(screenPoint) {
+                return true
+            }
+        }
+        return false
     }
 
     func closeFloatingWindow(id: String) {
@@ -205,7 +441,7 @@ final class StickyNotesManager: ObservableObject {
                     StickyNoteItem(
                         id: UUID().uuidString,
                         title: "今日待办与灵感",
-                        content: "· 支持多条便签与 6 种色标分类\n· 点击下方「桌面悬浮」可固定在屏幕角落\n· 所有修改实时本地自动保存",
+                        content: "· 支持多条便签与 6 种色标分类\n· 点击下方「桌面悬浮」可固定在屏幕角落\n· 悬浮窗按住顶部拖动条即可自由移动位置",
                         colorKey: "amber",
                         pinned: true,
                         updatedAt: Date()
@@ -237,7 +473,7 @@ final class StickyNotesManager: ObservableObject {
     }
 }
 
-// MARK: - 桌面独立悬浮便签窗口视图（苹果磨砂玻璃便签纸）
+// MARK: - 桌面独立悬浮便签窗口视图（苹果磨砂玻璃便签纸 · 支持顶部热区顺滑拖动）
 struct FloatingStickyNoteWindowView: View {
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var manager: StickyNotesManager
@@ -256,69 +492,97 @@ struct FloatingStickyNoteWindowView: View {
 
         ZStack {
             VisualEffectBackdrop(isDark: isDark)
+                .allowsHitTesting(false)
             (isDark
              ? Color(red: 0.08, green: 0.09, blue: 0.13).opacity(0.45)
              : Color.white.opacity(0.68))
+                .allowsHitTesting(false)
             LinearGradient(
                 colors: [palette.accent.opacity(isDark ? 0.22 : 0.18), palette.accent.opacity(0.03)],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
+            .allowsHitTesting(false)
 
-            VStack(spacing: 8) {
-                // 顶部可拖拽标题条 + 色标点 + 关闭
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(palette.accent)
-                        .frame(width: 8, height: 8)
-                    TextField("标题", text: Binding(
-                        get: { currentNote?.title ?? "" },
-                        set: { manager.updateNote(id: noteId, title: $0) }
-                    ))
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundColor(.primary)
+            VStack(spacing: 0) {
+                // 顶部专属拖拽手柄条（按住任意位置即可顺滑拖动悬浮窗）
+                ZStack {
+                    WindowDragHandleArea()
+                    HStack(spacing: 6) {
+                        Capsule()
+                            .fill(palette.accent.opacity(isDark ? 0.65 : 0.72))
+                            .frame(width: 34, height: 3.5)
+                    }
+                    .allowsHitTesting(false)
+                }
+                .frame(height: 18)
+                .frame(maxWidth: .infinity)
+                .help("按住此处拖动便签位置")
 
-                    Spacer(minLength: 4)
+                VStack(spacing: 7) {
+                    // 标题栏（空隙处同样支持拖动）+ 色标点 + 关闭按钮
+                    ZStack {
+                        WindowDragHandleArea()
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(palette.accent)
+                                .frame(width: 8, height: 8)
+                                .allowsHitTesting(false)
 
-                    // 快速换色点
-                    HStack(spacing: 4) {
-                        ForEach(StickyNotePalette.allCases, id: \.rawValue) { p in
-                            Button {
-                                manager.updateNote(id: noteId, colorKey: p.rawValue)
-                            } label: {
-                                Circle()
-                                    .fill(p.accent)
-                                    .frame(width: note.colorKey == p.rawValue ? 9 : 7, height: note.colorKey == p.rawValue ? 9 : 7)
-                                    .overlay(Circle().stroke(Color.white.opacity(note.colorKey == p.rawValue ? 0.9 : 0), lineWidth: 1))
+                            NativeNoteTitleField(
+                                noteId: noteId,
+                                text: note.title,
+                                placeholder: "标题",
+                                isDark: isDark,
+                                fontSize: 12.5
+                            ) { newTitle in
+                                manager.updateNote(id: noteId, title: newTitle)
+                            }
+                            .frame(height: 20)
+
+                            // 快速换色点
+                            HStack(spacing: 4) {
+                                ForEach(StickyNotePalette.allCases, id: \.rawValue) { p in
+                                    Button {
+                                        manager.updateNote(id: noteId, colorKey: p.rawValue)
+                                    } label: {
+                                        Circle()
+                                            .fill(p.accent)
+                                            .frame(width: note.colorKey == p.rawValue ? 9 : 7, height: note.colorKey == p.rawValue ? 9 : 7)
+                                            .overlay(Circle().stroke(Color.white.opacity(note.colorKey == p.rawValue ? 0.9 : 0), lineWidth: 1))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+
+                            Button(action: onClose) {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 13.5))
+                                    .foregroundColor(.secondary.opacity(0.8))
                             }
                             .buttonStyle(.plain)
+                            .help("关闭桌面悬浮（内容保留在 Vault Bar 便签中）")
                         }
                     }
+                    .frame(height: 22)
 
-                    Button(action: onClose) {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 13.5))
-                            .foregroundColor(.secondary.opacity(0.8))
+                    Rectangle()
+                        .fill(palette.accent.opacity(0.24))
+                        .frame(height: 0.6)
+
+                    NativeNoteTextView(
+                        noteId: noteId,
+                        text: note.content,
+                        isDark: isDark,
+                        fontSize: 12.2
+                    ) { newContent in
+                        manager.updateNote(id: noteId, content: newContent)
                     }
-                    .buttonStyle(.plain)
-                    .help("关闭桌面悬浮（内容保留在 Vault Bar 便签中）")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-
-                Rectangle()
-                    .fill(palette.accent.opacity(0.24))
-                    .frame(height: 0.6)
-
-                TextEditor(text: Binding(
-                    get: { currentNote?.content ?? "" },
-                    set: { manager.updateNote(id: noteId, content: $0) }
-                ))
-                .font(.system(size: 12))
-                .scrollContentBackground(.hidden)
-                .foregroundColor(.primary)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.horizontal, 12)
+                .padding(.bottom, 12)
             }
-            .padding(12)
         }
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(
