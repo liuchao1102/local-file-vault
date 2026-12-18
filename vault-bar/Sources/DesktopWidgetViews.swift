@@ -4293,13 +4293,13 @@ struct DesktopWidgetCardView: View {
         let cols = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
 
         if isObsidianCrystal {
-            let orbSizes: [CGFloat] = [30, 38, 48, 37, 31]
+            let orbSizes: [CGFloat] = [32, 36, 46, 36, 32]
             let orbOffsets: [CGSize] = [
-                CGSize(width: -46, height: -6),
-                CGSize(width: -25, height: 8),
-                CGSize(width: 0, height: -2),
-                CGSize(width: 25, height: 8),
-                CGSize(width: 46, height: -5)
+                CGSize(width: -58, height: -12),
+                CGSize(width: -34, height: 15),
+                CGSize(width: 0, height: -4),
+                CGSize(width: 34, height: 15),
+                CGSize(width: 58, height: -10)
             ]
             let orbZ: [Double] = [1, 3, 5, 3, 1]
             let orbBaseGrad: [Color] = isDark
@@ -4357,7 +4357,7 @@ struct DesktopWidgetCardView: View {
                             }
                         }
                         .frame(maxWidth: .infinity)
-                        .frame(height: 66)
+                        .frame(height: 80)
                         .padding(.bottom, 2)
                     }
                 }
