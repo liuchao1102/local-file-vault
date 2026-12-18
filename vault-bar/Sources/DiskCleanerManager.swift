@@ -43,7 +43,20 @@ final class DiskCleanerManager: ObservableObject {
     private var scanToken: Int = 0
 
     init() {
-        iconCache.countLimit = 80
+        iconCache.countLimit = 20
+    }
+
+    func reclaimMemory() {
+        iconCache.removeAllObjects()
+        DispatchQueue.main.async {
+            if !self.isScanningLarge && !self.largeFiles.isEmpty {
+                self.largeFiles.removeAll(keepingCapacity: false)
+                self.selectedLargePaths.removeAll(keepingCapacity: false)
+            }
+            if !self.isScanningLarge && !self.installerFiles.isEmpty {
+                self.installerFiles.removeAll(keepingCapacity: false)
+            }
+        }
     }
 
     var totalReclaimableBytes: Int64 {
@@ -65,8 +78,7 @@ final class DiskCleanerManager: ObservableObject {
     func icon(for path: String) -> NSImage {
         let key = path as NSString
         if let cached = iconCache.object(forKey: key) { return cached }
-        let img = NSWorkspace.shared.icon(forFile: path)
-        img.size = NSSize(width: 28, height: 28)
+        let img = NSImage.lightweightIcon(forFile: path, pixelSize: 56)
         iconCache.setObject(img, forKey: key)
         return img
     }
@@ -103,8 +115,13 @@ final class DiskCleanerManager: ObservableObject {
     }
 
     // MARK: - 1. 扫描可一键清理的安全缓存
-    func scanCaches() {
-        guard !isScanningCaches else { return }
+    func scanCaches(completion: (() -> Void)? = nil) {
+        if isScanningCaches {
+            if let cb = completion {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { cb() }
+            }
+            return
+        }
         DispatchQueue.main.async { self.isScanningCaches = true }
 
         DispatchQueue.global(qos: .userInitiated).async {
@@ -231,6 +248,7 @@ final class DiskCleanerManager: ObservableObject {
                 self.dsStoreBytes = dsBytes
                 self.isScanningCaches = false
                 self.lastScanAt = Date()
+                completion?()
             }
         }
     }
@@ -324,7 +342,7 @@ final class DiskCleanerManager: ObservableObject {
 
     // MARK: - 3. 一键清理已勾选缓存
     func cleanSelectedCaches(completion: @escaping (String) -> Void) {
-        let targets = categories.filter { $0.selected && $0.sizeBytes > 0 }
+        let targets = categories.filter { $0.selected && ($0.sizeBytes > 0 || $0.itemCount > 0) }
         guard !targets.isEmpty else {
             completion("请先勾选需要清理的缓存项")
             return

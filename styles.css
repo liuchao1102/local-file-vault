@@ -82,27 +82,23 @@ html, body {
 .spatial-orb {
   position: absolute;
   border-radius: 50%;
-  filter: blur(110px);
   opacity: 0.42;
-  will-change: transform;
 }
 
 .spatial-orb-1 {
-  width: 560px;
-  height: 560px;
-  top: -220px;
-  right: 8%;
-  background: radial-gradient(circle, rgba(59, 130, 246, 0.16) 0%, transparent 70%);
-  animation: orbDriftA 18s ease-in-out infinite alternate;
+  width: 780px;
+  height: 780px;
+  top: -320px;
+  right: 2%;
+  background: radial-gradient(circle, rgba(59, 130, 246, 0.14) 0%, rgba(59, 130, 246, 0.04) 42%, transparent 72%);
 }
 
 .spatial-orb-2 {
-  width: 480px;
-  height: 480px;
-  bottom: -200px;
-  left: 22%;
-  background: radial-gradient(circle, rgba(139, 92, 246, 0.12) 0%, transparent 70%);
-  animation: orbDriftB 22s ease-in-out infinite alternate;
+  width: 680px;
+  height: 680px;
+  bottom: -290px;
+  left: 16%;
+  background: radial-gradient(circle, rgba(139, 92, 246, 0.11) 0%, rgba(139, 92, 246, 0.03) 44%, transparent 72%);
 }
 
 .spatial-grid {
@@ -4903,7 +4899,8 @@ button {
   transition: transform 0.32s cubic-bezier(0.16, 1, 0.3, 1), background 0.26s ease, border-color 0.26s ease, box-shadow 0.32s ease;
   animation: cascadeIn3d 0.48s cubic-bezier(0.22, 1, 0.36, 1) backwards;
   animation-delay: calc(var(--idx, 0) * 45ms);
-  will-change: transform;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 206px;
 }
 
 /* 光标实时镜面高光 + 底部微弱主题色环境折射池 */
@@ -5181,14 +5178,14 @@ button {
   padding: 10px 12px;
 }
 
-/* 磨砂玻璃喷砂微雾颗粒质感层（极细触感噪点，零性能负担） */
+/* 磨砂玻璃微雾肌理层（纯 CSS 零 SVG 滤镜光栅开销） */
 .f3d-front::after {
   content: "";
   position: absolute;
   inset: 0;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)' opacity='0.28'/%3E%3C/svg%3E");
-  background-size: 120px 120px;
-  opacity: 0.22;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.12) 0.55px, transparent 0.55px);
+  background-size: 6px 6px;
+  opacity: 0.24;
   mix-blend-mode: overlay;
   pointer-events: none;
   z-index: 1;
@@ -5426,7 +5423,6 @@ button {
   box-shadow: 0 1px 0 rgba(255, 255, 255, 0.06) inset, 0 10px 24px rgba(0, 0, 0, 0.34);
   animation: cardFadeIn3d 0.38s cubic-bezier(0.22, 1, 0.36, 1) backwards;
   animation-delay: calc(var(--idx, 0) * 24ms);
-  will-change: transform;
 }
 
 @keyframes cardFadeIn3d {
@@ -10538,4 +10534,50 @@ body.is-folder-dragging .folder-card {
   margin-left: auto;
   font-size: 11px;
   color: #7c8192;
+}
+
+/* ==================== 独立单文件预览窗模式（仅显示 Vault 预览/编辑页，不展示 3D 主库） ==================== */
+html.vault-standalone-preview,
+html.vault-standalone-preview body {
+  overflow: hidden !important;
+  background: var(--bg-surface, #0d1017) !important;
+}
+
+html.vault-standalone-preview #vault-splash,
+html.vault-standalone-preview #app,
+html.vault-standalone-preview .ambient-bg {
+  display: none !important;
+}
+
+html.vault-standalone-preview #preview-modal {
+  position: fixed !important;
+  inset: 0 !important;
+  padding: 0 !important;
+  background: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  align-items: stretch !important;
+  justify-content: stretch !important;
+  animation: none !important;
+}
+
+html.vault-standalone-preview #preview-modal .modal-preview {
+  width: 100vw !important;
+  height: 100vh !important;
+  max-width: none !important;
+  max-height: none !important;
+  border-radius: 0 !important;
+  border: none !important;
+  box-shadow: none !important;
+  margin: 0 !important;
+}
+
+html.vault-standalone-preview #preview-modal .modal-header {
+  padding-left: 84px !important;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+html.vault-standalone-preview #preview-position {
+  display: none !important;
 }

@@ -67,11 +67,14 @@ fs.writeFileSync(dir + "/AppIcon.icns", Buffer.concat([head, body]));
 cp "$BUILD_TMP/AppIcon.icns" "$APP_DIR/Contents/Resources/AppIcon.icns"
 
 echo "3/6 Compiling unified native Swift (Menu Bar + Full 3D Vault Window)..."
-swiftc -O -swift-version 5 \
+swiftc -O -j "$(sysctl -n hw.ncpu)" -swift-version 5 \
   "$ROOT_DIR/Sources/SystemMonitor.swift" \
   "$ROOT_DIR/Sources/ClipboardManager.swift" \
   "$ROOT_DIR/Sources/SystemActions.swift" \
   "$ROOT_DIR/Sources/DiskCleanerManager.swift" \
+  "$ROOT_DIR/Sources/AppUninstallerManager.swift" \
+  "$ROOT_DIR/Sources/SystemDataAnalyzer.swift" \
+  "$ROOT_DIR/Sources/CleanerAdvancedViews.swift" \
   "$ROOT_DIR/Sources/MusicPlayerManager.swift" \
   "$ROOT_DIR/Sources/PermissionManager.swift" \
   "$ROOT_DIR/Sources/ScrollingCaptureManager.swift" \
@@ -83,20 +86,38 @@ swiftc -O -swift-version 5 \
   "$ROOT_DIR/Sources/AppLauncherManager.swift" \
   "$ROOT_DIR/Sources/VaultWindowController.swift" \
   "$ROOT_DIR/Sources/VaultBridge.swift" \
+  "$ROOT_DIR/Sources/AITokenUsageManager.swift" \
+  "$ROOT_DIR/Sources/AppPreferencesManager.swift" \
+  "$ROOT_DIR/Sources/LiquidGlassViews.swift" \
+  "$ROOT_DIR/Sources/WidgetLifestyleManager.swift" \
+  "$ROOT_DIR/Sources/OpticPebbleViews.swift" \
+  "$ROOT_DIR/Sources/GlobalShortcutManager.swift" \
+  "$ROOT_DIR/Sources/DynamicNotchManager.swift" \
+  "$ROOT_DIR/Sources/DynamicNotchView.swift" \
+  "$ROOT_DIR/Sources/AppleControlCenterPanels.swift" \
+  "$ROOT_DIR/Sources/DesktopWidgetManager.swift" \
+  "$ROOT_DIR/Sources/DesktopWidgetViews.swift" \
   "$ROOT_DIR/Sources/PopoverView.swift" \
+  "$ROOT_DIR/Sources/SettingsView.swift" \
   "$ROOT_DIR/Sources/main.swift" \
   -framework Cocoa \
+  -framework Carbon \
   -framework SwiftUI \
   -framework WebKit \
   -framework Vision \
   -framework CoreImage \
   -framework CoreAudio \
+  -framework CoreWLAN \
+  -framework IOBluetooth \
   -framework AVFoundation \
   -framework CoreMedia \
   -framework Network \
   -framework CryptoKit \
   -framework IOKit \
   -framework ApplicationServices \
+  -framework CoreLocation \
+  -framework EventKit \
+  -framework Accelerate \
   -framework Combine \
   -o "$APP_DIR/Contents/MacOS/VaultBar"
 
@@ -147,6 +168,12 @@ cat > "$APP_DIR/Contents/Info.plist" << 'EOF'
   <string>Vault Bar 需要访问文稿文件夹，用于大文件空间占用排行分析。</string>
   <key>NSLocalNetworkUsageDescription</key>
   <string>Vault Bar 需要访问本地局域网，以发现同一 Wi-Fi 下的其他 Vault Bar 用户并支持手机扫码与设备间高速互传文件。</string>
+  <key>NSBluetoothAlwaysUsageDescription</key>
+  <string>Vault Bar 需要访问蓝牙状态，用于在控制中心一键开关蓝牙及展示 AirPods 等蓝牙设备电量。</string>
+  <key>NSLocationUsageDescription</key>
+  <string>Vault Bar 需要获取当前地理位置，用于在「实时天气」桌面小组件中精准展示你所在城市的实时天气与预报（不受代理 IP 影响）。</string>
+  <key>NSLocationWhenInUseUsageDescription</key>
+  <string>Vault Bar 需要获取当前地理位置，用于在「实时天气」桌面小组件中精准展示你所在城市的实时天气与预报（不受代理 IP 影响）。</string>
   <key>NSBonjourServices</key>
   <array>
     <string>_vaultbar._tcp</string>

@@ -2072,7 +2072,13 @@
         state.customFolderId = '';
         if (state.folderPage && state.folderPage.kind === 'custom') state.folderPage = null;
       }
-      renderAll();
+      if (standalonePreviewId) {
+        if (!state.previewId) {
+          openPreview(standalonePreviewId, true);
+        }
+      } else {
+        renderAll();
+      }
     }).catch(function (err) {
       state.loading = false;
       els.loadingSkeleton.classList.add('hidden');
@@ -6003,6 +6009,12 @@
       els.metaEditorPanel.classList.add('hidden');
       els.previewModal.classList.add('hidden');
       syncModalBodyState();
+      if (standalonePreviewId) {
+        var wh = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.vaultWindow;
+        if (wh) {
+          try { wh.postMessage('close-standalone'); } catch (_) {}
+        }
+      }
     });
   }
 
@@ -8861,12 +8873,13 @@
       return !!(node && node.closest && node.closest('button, a, input, textarea, select, [role="button"], .custom-select, .search-box, .brand-badge'));
     }
 
-    // 侧栏顶部 40px 交通灯空白带 + 主顶栏空白区：按住拖动窗口，双击缩放最大化
+    // 侧栏顶部 40px 交通灯空白带 + 主顶栏空白区 + 独立预览窗标题栏：按住拖动窗口，双击缩放最大化
     document.addEventListener('mousedown', function (e) {
       if (e.button !== 0 || isInteractiveEl(e.target)) return;
       var inTopbar = e.target && e.target.closest && e.target.closest('.topbar');
       var inSidebarTop = e.target && e.target.closest && e.target.closest('.sidebar') && e.clientY <= 52;
-      if (inTopbar || inSidebarTop) {
+      var inStandaloneHeader = standalonePreviewId && e.target && e.target.closest && e.target.closest('#preview-modal .modal-header');
+      if (inTopbar || inSidebarTop || inStandaloneHeader) {
         try { handler.postMessage('drag'); } catch (_) {}
       }
     });
@@ -8875,14 +8888,40 @@
       if (isInteractiveEl(e.target)) return;
       var inTopbar = e.target && e.target.closest && e.target.closest('.topbar');
       var inSidebarTop = e.target && e.target.closest && e.target.closest('.sidebar') && e.clientY <= 52;
-      if (inTopbar || inSidebarTop) {
+      var inStandaloneHeader = standalonePreviewId && e.target && e.target.closest && e.target.closest('#preview-modal .modal-header');
+      if (inTopbar || inSidebarTop || inStandaloneHeader) {
         try { handler.postMessage('zoom'); } catch (_) {}
       }
     });
   })();
 
+  // ==================== 独立单文件预览模式（从桌面小组件/菜单栏直达 Vault 预览页，不打开 3D 主界面） ====================
+  var standalonePreviewId = '';
+  try {
+    standalonePreviewId = (new URLSearchParams(window.location.search).get('standalonePreview') || '').trim();
+  } catch (_) {}
+  if (standalonePreviewId) {
+    document.documentElement.classList.add('vault-standalone-preview');
+  }
+
+  window.vaultOpenStandalonePreview = function (targetId) {
+    if (!targetId) return;
+    standalonePreviewId = String(targetId);
+    document.documentElement.classList.add('vault-standalone-preview');
+    var existing = findItemById(standalonePreviewId);
+    if (existing) {
+      openPreview(standalonePreviewId, true);
+    } else {
+      loadData(true).then(function () {
+        openPreview(standalonePreviewId, true);
+      });
+    }
+  };
+
   // ==================== 启动初始化 ====================
-  runVaultSplash(false);
+  if (!standalonePreviewId) {
+    runVaultSplash(false);
+  }
   bindEvents();
   loadData();
 })();

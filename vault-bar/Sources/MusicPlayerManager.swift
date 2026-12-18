@@ -69,10 +69,15 @@ final class MusicPlayerManager: ObservableObject {
     @Published var playerVolume: Double = 0.75
 
     private var lastPlayerVolWriteAt: CFAbsoluteTime = 0
+    private var lastPlayToggleAt: CFAbsoluteTime = 0
+    private var expectedPlayingState: Bool = false
     private var playerVolThrottleWork: DispatchWorkItem?
+    private var distObservers: [NSObjectProtocol] = []
 
     private var pollTimer: Timer?
     private var tickTimer: Timer?
+    private var notchPollTimer: Timer?
+    private var notchPollingEnabled: Bool = false
     private var lastTrackKey: String = ""
     private var lastArtworkURL: String = ""
     private var popoverVisible: Bool = false
@@ -80,9 +85,61 @@ final class MusicPlayerManager: ObservableObject {
     private let lyricsCache = NSCache<NSString, NSArray>()
 
     init() {
-        artworkCache.countLimit = 24
-        lyricsCache.countLimit = 24
+        artworkCache.countLimit = 4
+        lyricsCache.countLimit = 6
         detectInstalledPlayers()
+        installPlaybackNotifications()
+    }
+
+    deinit {
+        for obs in distObservers {
+            DistributedNotificationCenter.default().removeObserver(obs)
+        }
+    }
+
+    /// 零功耗监听 Spotify / Apple Music 系统级播放状态广播，切歌与播放/暂停 0ms 即时同步到灵动岛与小组件
+    private func installPlaybackNotifications() {
+        let names = [
+            Notification.Name("com.spotify.client.PlaybackStateChanged"),
+            Notification.Name("com.apple.Music.playerInfo")
+        ]
+        for name in names {
+            let obs = DistributedNotificationCenter.default().addObserver(
+                forName: name,
+                object: nil,
+                queue: .main
+            ) { [weak self] note in
+                guard let self = self else { return }
+                let info = note.userInfo ?? [:]
+                let rawState = (info["Player State"] as? String ?? "").lowercased()
+                let isSpotify = (name.rawValue.contains("spotify"))
+                let src: MusicPlayerSource = isSpotify ? .spotify : .appleMusic
+                if rawState == "stopped" {
+                    if self.source == src {
+                        self.isPlaying = false
+                    }
+                    return
+                }
+                if rawState == "playing" || rawState == "paused" {
+                    let playing = (rawState == "playing")
+                    self.source = src
+                    self.isPlaying = playing
+                    self.expectedPlayingState = playing
+                    if let t = info["Name"] as? String, !t.isEmpty {
+                        self.title = t
+                    }
+                    if let ar = info["Artist"] as? String, !ar.isEmpty {
+                        self.artist = ar
+                    }
+                    if let al = info["Album"] as? String, !al.isEmpty {
+                        self.album = al
+                    }
+                    // 异步补全精确进度、高清封面与同步歌词
+                    self.refreshNowPlaying()
+                }
+            }
+            distObservers.append(obs)
+        }
     }
 
     var hasActiveTrack: Bool {
@@ -137,34 +194,32 @@ final class MusicPlayerManager: ObservableObject {
     }
 
     func icon(for app: InstalledMusicApp) -> NSImage {
-        let img = NSWorkspace.shared.icon(forFile: app.path)
-        img.size = NSSize(width: 24, height: 24)
-        return img
+        return NSImage.lightweightIcon(forFile: app.path, pixelSize: 48)
     }
 
     func sourceAppIcon() -> NSImage? {
         guard let p = source.appPaths.first(where: { FileManager.default.fileExists(atPath: $0) }) else { return nil }
-        let img = NSWorkspace.shared.icon(forFile: p)
-        img.size = NSSize(width: 18, height: 18)
-        return img
+        return NSImage.lightweightIcon(forFile: p, pixelSize: 36)
     }
 
     func onPopoverOpened() {
         popoverVisible = true
         refreshNowPlaying()
         pollTimer?.invalidate()
-        pollTimer = Timer.scheduledTimer(withTimeInterval: 2.2, repeats: true) { [weak self] _ in
+        pollTimer = Timer.scheduledTimer(withTimeInterval: 2.6, repeats: true) { [weak self] _ in
             self?.refreshNowPlaying()
         }
+        pollTimer?.tolerance = 0.5
         tickTimer?.invalidate()
-        tickTimer = Timer.scheduledTimer(withTimeInterval: 0.45, repeats: true) { [weak self] _ in
+        tickTimer = Timer.scheduledTimer(withTimeInterval: 0.75, repeats: true) { [weak self] _ in
             guard let self = self, self.isPlaying else { return }
             if self.durationSec > 0 {
-                self.elapsedSec = min(self.durationSec, self.elapsedSec + 0.45)
+                self.elapsedSec = min(self.durationSec, self.elapsedSec + 0.75)
             } else {
-                self.elapsedSec += 0.45
+                self.elapsedSec += 0.75
             }
         }
+        tickTimer?.tolerance = 0.15
     }
 
     func onPopoverClosed() {
@@ -175,25 +230,78 @@ final class MusicPlayerManager: ObservableObject {
         tickTimer = nil
     }
 
+    /// 灵动刘海屏模式专用超轻量后台音乐探测：先零开销检查进程列表，无音乐 App 运行时 0 子进程 0% CPU
+    func setNotchBackgroundPolling(_ enabled: Bool) {
+        notchPollingEnabled = enabled
+        notchPollTimer?.invalidate()
+        notchPollTimer = nil
+        guard enabled else { return }
+        let check = { [weak self] in
+            guard let self = self, self.notchPollingEnabled, !self.popoverVisible else { return }
+            let musicBundleIds: Set<String> = [
+                MusicPlayerSource.appleMusic.bundleId,
+                MusicPlayerSource.spotify.bundleId,
+                MusicPlayerSource.netease.bundleId,
+                MusicPlayerSource.qqMusic.bundleId
+            ]
+            let anyRunning = NSWorkspace.shared.runningApplications.contains { app in
+                if let bid = app.bundleIdentifier { return musicBundleIds.contains(bid) }
+                return false
+            }
+            if anyRunning {
+                self.refreshNowPlaying()
+            } else if self.source != .none || self.isPlaying {
+                DispatchQueue.main.async {
+                    self.source = .none
+                    self.isPlaying = false
+                    self.title = ""
+                    self.artist = ""
+                    self.artworkImage = nil
+                }
+            }
+        }
+        check()
+        let t = Timer.scheduledTimer(withTimeInterval: 4.0, repeats: true) { _ in check() }
+        t.tolerance = 1.0
+        t.tolerance = 0.6
+        notchPollTimer = t
+    }
+
+    func reclaimIdleMemory() {
+        artworkCache.removeAllObjects()
+        lyricsCache.removeAllObjects()
+    }
+
     func openPlayerApp(_ target: MusicPlayerSource? = nil) {
         let src = target ?? source
         guard let path = src.appPaths.first(where: { FileManager.default.fileExists(atPath: $0) }) else { return }
         NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: path), configuration: NSWorkspace.OpenConfiguration())
     }
 
-    // MARK: - 播放控制（AppleScript 精确控制 + HID 媒体键通用于网易云/QQ音乐）
+    // MARK: - 播放控制（显式 play/pause 指令 + 竞态防回弹保护 + HID 媒体键通用于网易云/QQ音乐）
     func togglePlayPause() {
+        let nextPlaying = !isPlaying
+        lastPlayToggleAt = CFAbsoluteTimeGetCurrent()
+        expectedPlayingState = nextPlaying
         switch source {
         case .spotify:
-            isPlaying.toggle()
-            runAppleScriptAsync("tell application \"Spotify\" to playpause") { self.refreshNowPlaying() }
+            isPlaying = nextPlaying
+            let cmd = nextPlaying ? "tell application \"Spotify\" to play" : "tell application \"Spotify\" to pause"
+            runAppleScriptAsync(cmd) {
+                self.refreshNowPlaying()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { self.refreshNowPlaying() }
+            }
         case .appleMusic:
-            isPlaying.toggle()
-            runAppleScriptAsync("tell application \"Music\" to playpause") { self.refreshNowPlaying() }
+            isPlaying = nextPlaying
+            let cmd = nextPlaying ? "tell application \"Music\" to play" : "tell application \"Music\" to pause"
+            runAppleScriptAsync(cmd) {
+                self.refreshNowPlaying()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { self.refreshNowPlaying() }
+            }
         case .netease, .qqMusic:
-            isPlaying.toggle()
+            isPlaying = nextPlaying
             sendMediaKey(16) // NX_KEYTYPE_PLAY
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { self.refreshNowPlaying() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) { self.refreshNowPlaying() }
         case .none:
             if let first = installedPlayers.first {
                 openPlayerApp(first.source)
@@ -357,7 +465,11 @@ final class MusicPlayerManager: ObservableObject {
                 let newKey = "\(src.rawValue)|\(t)|\(ar)"
 
                 self.source = src
-                self.isPlaying = playing
+                // 防止刚点击播放/暂停的 1.6 秒内被旧的在途轮询结果回弹覆盖导致灵动岛切换失败
+                let withinToggleGrace = (CFAbsoluteTimeGetCurrent() - self.lastPlayToggleAt) < 1.6
+                if !withinToggleGrace || playing == self.expectedPlayingState {
+                    self.isPlaying = playing
+                }
                 self.title = t
                 self.artist = ar
                 if let v = queriedVol, CFAbsoluteTimeGetCurrent() - self.lastPlayerVolWriteAt > 1.2 {
@@ -490,7 +602,8 @@ final class MusicPlayerManager: ObservableObject {
             }
             if let url = URL(string: directURL) {
                 URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
-                    guard let self = self, let data = data, let img = NSImage(data: data) else { return }
+                    guard let self = self, let data = data,
+                          let img = NSImage.downsampledImage(fromData: data, maxPixel: 220) else { return }
                     self.artworkCache.setObject(img, forKey: directURL as NSString)
                     let accent = Self.dominantColor(of: img) ?? source.accentColor
                     DispatchQueue.main.async {
@@ -530,7 +643,8 @@ final class MusicPlayerManager: ObservableObject {
             }
             guard let imgURL = URL(string: artHiRes) else { return }
             URLSession.shared.dataTask(with: imgURL) { imgData, _, _ in
-                guard let imgData = imgData, let img = NSImage(data: imgData) else { return }
+                guard let imgData = imgData,
+                      let img = NSImage.downsampledImage(fromData: imgData, maxPixel: 220) else { return }
                 self.artworkCache.setObject(img, forKey: term as NSString)
                 let accent = Self.dominantColor(of: img) ?? source.accentColor
                 DispatchQueue.main.async {

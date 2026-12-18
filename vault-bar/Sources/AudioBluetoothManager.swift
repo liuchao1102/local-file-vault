@@ -63,6 +63,10 @@ final class AudioBluetoothManager: ObservableObject {
     private var lastBTScanAt: Date = .distantPast
     private var lastVolumeWriteAt: CFAbsoluteTime = 0
     private var lastBrightnessWriteAt: CFAbsoluteTime = 0
+    private var pendingVolumeScalar: Float32? = nil
+    private var volumeFlushInFlight: Bool = false
+    private var pendingBrightnessScalar: Float? = nil
+    private var brightnessFlushInFlight: Bool = false
 
     // DisplayServices 动态符号（支持 Apple Silicon 内置屏与 Apple Studio Display 硬件背光）
     private typealias DSGetBrightnessFn = @convention(c) (UInt32, UnsafeMutablePointer<Float>) -> Int32
@@ -125,8 +129,16 @@ final class AudioBluetoothManager: ObservableObject {
         lastVolumeWriteAt = CFAbsoluteTimeGetCurrent()
         systemVolume = clamped
         systemMuted = (clamped <= 0.005)
-        workQueue.async {
-            Self.writeSystemVolume(Float32(clamped))
+        workQueue.async { [weak self] in
+            guard let self = self else { return }
+            self.pendingVolumeScalar = Float32(clamped)
+            guard !self.volumeFlushInFlight else { return }
+            self.volumeFlushInFlight = true
+            while let next = self.pendingVolumeScalar {
+                self.pendingVolumeScalar = nil
+                Self.writeSystemVolume(next)
+            }
+            self.volumeFlushInFlight = false
         }
     }
 
@@ -156,9 +168,20 @@ final class AudioBluetoothManager: ObservableObject {
         lastBrightnessWriteAt = CFAbsoluteTimeGetCurrent()
         screenBrightness = clamped
         workQueue.async { [weak self] in
-            let usedSoft = Self.writeScreenBrightness(Float(clamped))
+            guard let self = self else { return }
+            self.pendingBrightnessScalar = Float(clamped)
+            guard !self.brightnessFlushInFlight else { return }
+            self.brightnessFlushInFlight = true
+            var lastSoft = false
+            while let next = self.pendingBrightnessScalar {
+                self.pendingBrightnessScalar = nil
+                lastSoft = Self.writeScreenBrightness(next)
+            }
+            self.brightnessFlushInFlight = false
             DispatchQueue.main.async {
-                self?.isSoftwareBrightness = usedSoft
+                if self.isSoftwareBrightness != lastSoft {
+                    self.isSoftwareBrightness = lastSoft
+                }
             }
         }
     }

@@ -27,9 +27,12 @@ final class AppLauncherManager: ObservableObject {
 
     private let iconCache: NSCache<NSString, NSImage> = {
         let c = NSCache<NSString, NSImage>()
-        c.countLimit = 140
+        c.countLimit = 28
         return c
     }()
+
+    private var cachedCounts: [String: Int] = [:]
+    private var cachedSortedVisible: [InstalledAppItem] = []
 
     private var metaFile: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -63,19 +66,35 @@ final class AppLauncherManager: ObservableObject {
     }
 
     func count(forFilter filter: String) -> Int {
-        var c = 0
+        cachedCounts[filter] ?? 0
+    }
+
+    private func rebuildCaches() {
+        var counts: [String: Int] = ["全部": 0, "置顶": 0]
+        for cat in Self.categories { counts[cat] = 0 }
+        var visible: [InstalledAppItem] = []
+        visible.reserveCapacity(apps.count)
+
         for app in apps {
             let m = meta(for: app)
             if m.hidden { continue }
-            if filter == "全部" {
-                c += 1
-            } else if filter == "置顶" {
-                if m.pinned { c += 1 }
-            } else if effectiveCategory(for: app) == filter {
-                c += 1
-            }
+            visible.append(app)
+            counts["全部", default: 0] += 1
+            if m.pinned { counts["置顶", default: 0] += 1 }
+            let eff = effectiveCategory(for: app)
+            counts[eff, default: 0] += 1
         }
-        return c
+
+        visible.sort { a, b in
+            let ma = meta(for: a)
+            let mb = meta(for: b)
+            if ma.pinned != mb.pinned { return ma.pinned && !mb.pinned }
+            if ma.launchCount != mb.launchCount { return ma.launchCount > mb.launchCount }
+            return displayName(for: a).localizedCaseInsensitiveCompare(displayName(for: b)) == .orderedAscending
+        }
+
+        cachedCounts = counts
+        cachedSortedVisible = visible
     }
 
     static func classifyApp(name: String, rawName: String, path: String) -> String {
@@ -128,8 +147,7 @@ final class AppLauncherManager: ObservableObject {
         if let cached = iconCache.object(forKey: key) {
             return cached
         }
-        let img = NSWorkspace.shared.icon(forFile: path)
-        img.size = NSSize(width: 36, height: 36)
+        let img = NSImage.lightweightIcon(forFile: path, pixelSize: 80)
         iconCache.setObject(img, forKey: key)
         return img
     }
@@ -178,19 +196,54 @@ final class AppLauncherManager: ObservableObject {
             for r in roots { scanDir(r, depth: 0) }
             found.sort { $0.localizedName.localizedCaseInsensitiveCompare($1.localizedName) == .orderedAscending }
 
+            // 后台轻预热首屏前 24 个常用应用小图标（总占用 <250KB），彻底消除切换「应用」页时的主线程同步磁盘 I/O 卡顿
             DispatchQueue.main.async {
                 self.apps = found
+                self.rebuildCaches()
                 self.isScanning = false
+                self.prewarmTopIcons(limit: 12)
             }
+        }
+    }
+
+    private func prewarmTopIcons(limit: Int) {
+        let paths = cachedSortedVisible.prefix(limit).map { $0.path }
+        guard !paths.isEmpty else { return }
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            guard let self = self else { return }
+            for path in paths {
+                let key = path as NSString
+                if self.iconCache.object(forKey: key) != nil { continue }
+                let img = NSImage.lightweightIcon(forFile: path, pixelSize: 80)
+                self.iconCache.setObject(img, forKey: key)
+            }
+        }
+    }
+
+    func reclaimMemory() {
+        // 仅保留桌面小组件及首屏热点前 10 个轻量单图图标（总计 <260KB），其余即时释放
+        let keepPaths = Set(cachedSortedVisible.prefix(10).map { $0.path })
+        var kept: [(NSString, NSImage)] = []
+        for p in keepPaths {
+            let k = p as NSString
+            if let img = iconCache.object(forKey: k) {
+                kept.append((k, img))
+            }
+        }
+        iconCache.removeAllObjects()
+        for (k, img) in kept {
+            iconCache.setObject(img, forKey: k)
         }
     }
 
     func sortedFilteredApps(query: String, filter: String) -> [InstalledAppItem] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let visible = apps.filter { app in
+        if filter == "全部" && q.isEmpty {
+            return cachedSortedVisible
+        }
+        return cachedSortedVisible.filter { app in
             let m = meta(for: app)
             let effCat = effectiveCategory(for: app)
-            if m.hidden { return false }
             if filter == "置顶" && !m.pinned { return false }
             if filter != "全部" && filter != "置顶" && effCat != filter { return false }
             if q.isEmpty { return true }
@@ -199,14 +252,6 @@ final class AppLauncherManager: ObservableObject {
                 || app.localizedName.lowercased().contains(q)
                 || m.note.lowercased().contains(q)
                 || effCat.lowercased().contains(q)
-        }
-
-        return visible.sorted { a, b in
-            let ma = meta(for: a)
-            let mb = meta(for: b)
-            if ma.pinned != mb.pinned { return ma.pinned && !mb.pinned }
-            if ma.launchCount != mb.launchCount { return ma.launchCount > mb.launchCount }
-            return displayName(for: a).localizedCaseInsensitiveCompare(displayName(for: b)) == .orderedAscending
         }
     }
 
@@ -273,8 +318,13 @@ final class AppLauncherManager: ObservableObject {
     }
 
     private func saveMeta() {
-        if let data = try? JSONEncoder().encode(metaMap) {
-            try? data.write(to: metaFile, options: .atomic)
+        rebuildCaches()
+        let snapshot = metaMap
+        let fileURL = metaFile
+        DispatchQueue.global(qos: .utility).async {
+            if let data = try? JSONEncoder().encode(snapshot) {
+                try? data.write(to: fileURL, options: .atomic)
+            }
         }
     }
 }

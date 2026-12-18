@@ -1,6 +1,9 @@
 import Foundation
 import AppKit
+import SwiftUI
+import ImageIO
 import CryptoKit
+import Darwin
 
 struct ClipboardItem: Identifiable, Codable, Hashable {
     let id: UUID
@@ -25,44 +28,47 @@ final class ClipboardManager: ObservableObject {
     @Published var history: [ClipboardItem] = []
     @Published var snippets: [QuickSnippet] = []
     @Published var scratchpad: String = ""
+    @Published var thumbRevision: Int = 0
 
     private let maxItems = 80
     private var lastChangeCount: Int = NSPasteboard.general.changeCount
     private var timer: Timer?
     private var scratchSaveWorkItem: DispatchWorkItem?
-    private let thumbCache = NSCache<NSString, NSImage>()
+    private var thumbDict: [String: NSImage] = [:]
+    private var thumbOrder: [String] = []
+    private let maxCachedThumbs = 40
+    private let thumbLock = NSLock()
+    private var loadingThumbKeys = Set<String>()
     private let ioQueue = DispatchQueue(label: "com.vault.bar.clipboard.io", qos: .utility)
 
-    private var dataDir: URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
-        let dir = base.appendingPathComponent("VaultBar", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
-    }
-
-    private var imagesDir: URL {
-        let dir = dataDir.appendingPathComponent("clip-images", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
-    }
-
-    private var historyFile: URL { dataDir.appendingPathComponent("clipboard.json") }
-    private var snippetsFile: URL { dataDir.appendingPathComponent("snippets.json") }
-    private var scratchFile: URL { dataDir.appendingPathComponent("scratchpad.txt") }
+    private let dataDir: URL
+    private let imagesDir: URL
+    private let historyFile: URL
+    private let snippetsFile: URL
+    private let scratchFile: URL
 
     init() {
-        thumbCache.countLimit = 48
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
+        let dDir = base.appendingPathComponent("VaultBar", isDirectory: true)
+        let iDir = dDir.appendingPathComponent("clip-images", isDirectory: true)
+        try? FileManager.default.createDirectory(at: iDir, withIntermediateDirectories: true)
+        self.dataDir = dDir
+        self.imagesDir = iDir
+        self.historyFile = dDir.appendingPathComponent("clipboard.json")
+        self.snippetsFile = dDir.appendingPathComponent("snippets.json")
+        self.scratchFile = dDir.appendingPathComponent("scratchpad.txt")
+
         load()
     }
 
     func start() {
         lastChangeCount = NSPasteboard.general.changeCount
         timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 0.9, repeats: true) { [weak self] _ in
+        timer = Timer.scheduledTimer(withTimeInterval: 1.2, repeats: true) { [weak self] _ in
             self?.checkPasteboard()
         }
-        timer?.tolerance = 0.25
+        timer?.tolerance = 0.4
     }
 
     func stop() {
@@ -70,32 +76,148 @@ final class ClipboardManager: ObservableObject {
         timer = nil
     }
 
+    func reclaimMemory() {
+        thumbLock.lock()
+        let had = !thumbDict.isEmpty
+        thumbDict.removeAll(keepingCapacity: false)
+        thumbOrder.removeAll(keepingCapacity: false)
+        loadingThumbKeys.removeAll(keepingCapacity: false)
+        thumbLock.unlock()
+        if had {
+            DispatchQueue.main.async { [weak self] in
+                self?.thumbRevision &+= 1
+            }
+        }
+    }
+
+    private func storeThumb(_ img: NSImage, forKey key: String) {
+        thumbLock.lock()
+        thumbDict[key] = img
+        if let idx = thumbOrder.firstIndex(of: key) {
+            thumbOrder.remove(at: idx)
+        }
+        thumbOrder.append(key)
+        while thumbOrder.count > maxCachedThumbs {
+            let oldest = thumbOrder.removeFirst()
+            thumbDict.removeValue(forKey: oldest)
+        }
+        thumbLock.unlock()
+    }
+
+    private func cachedThumb(forKey key: String) -> NSImage? {
+        thumbLock.lock()
+        let img = thumbDict[key]
+        thumbLock.unlock()
+        return img
+    }
+
     func imageURL(for item: ClipboardItem) -> URL? {
         guard let rel = item.imageFile, !rel.isEmpty else { return nil }
         return imagesDir.appendingPathComponent(rel)
     }
 
+    func loadFullImage(for item: ClipboardItem) -> NSImage? {
+        guard item.kind == "image", let url = imageURL(for: item),
+              FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return NSImage(contentsOf: url)
+    }
+
+    /// 零阻塞缩略图读取：稳定有界 LRU 内存缓存命中（不再被 NSCache 静默清空），未命中时后台解码并立即驱动视图刷新
     func thumbnail(for item: ClipboardItem) -> NSImage? {
         guard item.kind == "image", let url = imageURL(for: item) else { return nil }
-        let key = url.lastPathComponent as NSString
-        if let cached = thumbCache.object(forKey: key) {
+        let keyStr = url.lastPathComponent
+        if let cached = cachedThumb(forKey: keyStr) {
             return cached
         }
-        guard FileManager.default.fileExists(atPath: url.path),
-              let src = CGImageSourceCreateWithURL(url as CFURL, nil) else {
-            return nil
+        thumbLock.lock()
+        let alreadyLoading = loadingThumbKeys.contains(keyStr)
+        if !alreadyLoading {
+            loadingThumbKeys.insert(keyStr)
         }
-        let opts: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: 180
-        ]
-        if let cgThumb = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) {
-            let img = NSImage(cgImage: cgThumb, size: NSSize(width: cgThumb.width, height: cgThumb.height))
-            thumbCache.setObject(img, forKey: key)
-            return img
+        thumbLock.unlock()
+
+        if !alreadyLoading {
+            ioQueue.async { [weak self] in
+                guard let self = self else { return }
+                let decoded = Self.decodeThumbnailSync(at: url)
+                self.thumbLock.lock()
+                self.loadingThumbKeys.remove(keyStr)
+                self.thumbLock.unlock()
+                if let img = decoded {
+                    self.storeThumb(img, forKey: keyStr)
+                    DispatchQueue.main.async {
+                        self.thumbRevision &+= 1
+                    }
+                }
+            }
         }
         return nil
+    }
+
+    private static func decodeThumbnailSync(at url: URL) -> NSImage? {
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        if let src = CGImageSourceCreateWithURL(url as CFURL, nil) {
+            let opts: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceShouldCacheImmediately: true,
+                kCGImageSourceThumbnailMaxPixelSize: 160
+            ]
+            if let cgThumb = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) {
+                return NSImage(cgImage: cgThumb, size: NSSize(width: CGFloat(cgThumb.width) * 0.5, height: CGFloat(cgThumb.height) * 0.5))
+            }
+            if let cgFull = CGImageSourceCreateImageAtIndex(src, 0, nil) {
+                return NSImage(cgImage: cgFull, size: NSSize(width: cgFull.width, height: cgFull.height)).downsampledBitmap(maxPixel: 160)
+            }
+        }
+        // 兜底解码：兼容任何特殊 PNG/TIFF/色彩配置，统一降采样至 160px 以内控制内存
+        guard let full = NSImage(contentsOf: url) else { return nil }
+        return full.downsampledBitmap(maxPixel: 160)
+    }
+
+    /// 后台按需预热前 8 条图片缩略图（每张 <60KB），兼顾秒开与极低常驻内存
+    private func prewarmThumbnails(for items: [ClipboardItem]) {
+        let targets: [(String, URL)] = items.prefix(8).compactMap { item in
+            guard item.kind == "image", let url = imageURL(for: item) else { return nil }
+            return (url.lastPathComponent, url)
+        }
+        guard !targets.isEmpty else { return }
+        ioQueue.async { [weak self] in
+            guard let self = self else { return }
+            var added = 0
+            for (keyStr, url) in targets {
+                if self.cachedThumb(forKey: keyStr) != nil { continue }
+                if let img = Self.decodeThumbnailSync(at: url) {
+                    self.storeThumb(img, forKey: keyStr)
+                    added += 1
+                }
+            }
+            if added > 0 {
+                DispatchQueue.main.async {
+                    self.thumbRevision &+= 1
+                }
+            }
+        }
+    }
+
+    /// 快速截断预览文本（绝不把 40KB 超长文本直接交给 CoreText 排版，消除切页卡顿）
+    static func previewText(for content: String) -> String {
+        let prefixSlice = content.prefix(160)
+        var out = ""
+        out.reserveCapacity(prefixSlice.count)
+        var lastWasSpace = false
+        for ch in prefixSlice {
+            if ch == "\n" || ch == "\r" || ch == "\t" || ch == " " {
+                if !lastWasSpace && !out.isEmpty {
+                    out.append(" ")
+                    lastWasSpace = true
+                }
+            } else {
+                out.append(ch)
+                lastWasSpace = false
+            }
+        }
+        return out
     }
 
     private func checkPasteboard() {
@@ -186,10 +308,13 @@ final class ClipboardManager: ObservableObject {
                     return
                 }
 
-                // 写入磁盘后再加入历史列表
+                // 写入磁盘并同步后台生成缩略图后再加入历史列表
                 self.ioQueue.async {
                     do {
                         try pngData.write(to: destURL, options: .atomic)
+                        if let thumb = Self.decodeThumbnailSync(at: destURL) {
+                            self.storeThumb(thumb, forKey: fileName)
+                        }
                         DispatchQueue.main.async {
                             let newItem = ClipboardItem(
                                 id: itemId,
@@ -296,7 +421,11 @@ final class ClipboardManager: ObservableObject {
     private func cleanupImageFiles(for items: [ClipboardItem]) {
         for item in items where item.kind == "image" {
             if let url = imageURL(for: item) {
-                thumbCache.removeObject(forKey: url.lastPathComponent as NSString)
+                let k = url.lastPathComponent
+                thumbLock.lock()
+                thumbDict.removeValue(forKey: k)
+                thumbOrder.removeAll { $0 == k }
+                thumbLock.unlock()
                 try? FileManager.default.removeItem(at: url)
             }
         }
@@ -340,6 +469,7 @@ final class ClipboardManager: ObservableObject {
                 }
                 return true
             }
+            prewarmThumbnails(for: history)
         }
         if let data = try? Data(contentsOf: snippetsFile),
            let decoded = try? JSONDecoder().decode([QuickSnippet].self, from: data) {
@@ -355,14 +485,332 @@ final class ClipboardManager: ObservableObject {
     }
 
     private func saveHistory() {
-        if let data = try? JSONEncoder().encode(history) {
-            try? data.write(to: historyFile, options: .atomic)
+        let snapshot = history
+        let file = historyFile
+        ioQueue.async {
+            if let data = try? JSONEncoder().encode(snapshot) {
+                try? data.write(to: file, options: .atomic)
+            }
         }
     }
 
     private func saveSnippets() {
-        if let data = try? JSONEncoder().encode(snippets) {
-            try? data.write(to: snippetsFile, options: .atomic)
+        let snapshot = snippets
+        let file = snippetsFile
+        ioQueue.async {
+            if let data = try? JSONEncoder().encode(snapshot) {
+                try? data.write(to: file, options: .atomic)
+            }
         }
+    }
+}
+
+// MARK: - 独立响应式剪贴板缩略图子视图（直接订阅 thumbRevision，彻底解决 LazyVStack 行缓存不刷新导致的占位图加载不出来问题！）
+struct ClipboardThumbImageView: View {
+    @ObservedObject var clipboard: ClipboardManager
+    let item: ClipboardItem
+    let width: CGFloat
+    let height: CGFloat
+    let cornerRadius: CGFloat
+    let isDark: Bool
+
+    var body: some View {
+        let rev = clipboard.thumbRevision
+        let thumb = clipboard.thumbnail(for: item)
+        return Group {
+            if let img = thumb {
+                Image(nsImage: img)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fill)
+            } else {
+                ZStack {
+                    Color.purple.opacity(isDark ? 0.18 : 0.12)
+                    Image(systemName: "photo.fill")
+                        .font(.system(size: min(13, height * 0.36)))
+                        .foregroundColor(Color(red: 0.68, green: 0.56, blue: 1.0))
+                }
+            }
+        }
+        .id("\(item.id.uuidString)-\(thumb != nil ? 1 : 0)-\(rev)")
+        .frame(width: width, height: height)
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .stroke(Color.white.opacity(isDark ? 0.18 : 0.60), lineWidth: 0.6)
+        )
+    }
+}
+
+// MARK: - 剪贴板图片独立悬浮大图预览控制器（桌面小组件与主剪贴页共用，无需展开菜单栏，关闭立即销毁归还内存）
+final class ClipboardImagePreviewController {
+    static let shared = ClipboardImagePreviewController()
+
+    private var panel: NSPanel?
+    private var activeItemID: UUID?
+    private var globalMouseMonitor: Any?
+    private var localMouseMonitor: Any?
+    private var keyMonitor: Any?
+
+    func present(
+        item: ClipboardItem,
+        clipboard: ClipboardManager,
+        actions: SystemActions,
+        vault: VaultBridge
+    ) {
+        if activeItemID == item.id && panel != nil {
+            dismiss()
+            return
+        }
+        dismiss()
+
+        guard let fullImg = clipboard.loadFullImage(for: item) else {
+            actions.showToast("图片文件不存在或已清理")
+            return
+        }
+
+        let imgW = max(1, fullImg.size.width)
+        let imgH = max(1, fullImg.size.height)
+        let aspect = imgW / imgH
+        let maxBodyW: CGFloat = 520
+        let maxBodyH: CGFloat = 380
+        let bodyW: CGFloat
+        let bodyH: CGFloat
+        if aspect >= maxBodyW / maxBodyH {
+            bodyW = max(320, min(maxBodyW, imgW))
+            bodyH = max(160, min(maxBodyH, round(bodyW / aspect)))
+        } else {
+            bodyH = max(200, min(maxBodyH, imgH))
+            bodyW = max(320, min(maxBodyW, round(bodyH * aspect)))
+        }
+        let winSize = NSSize(width: max(360, bodyW + 28), height: bodyH + 102)
+
+        let mouse = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }) ?? NSScreen.main ?? NSScreen.screens.first
+        let vf = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        // 优先紧贴鼠标左侧展示（不遮挡右侧桌面小组件），空间不足时自动居中
+        var ox = mouse.x - winSize.width - 28
+        if ox < vf.minX + 12 {
+            ox = mouse.x + 28
+        }
+        if ox + winSize.width > vf.maxX - 12 {
+            ox = vf.midX - winSize.width * 0.5
+        }
+        let oy = min(max(mouse.y - winSize.height * 0.5, vf.minY + 14), vf.maxY - winSize.height - 14)
+        let origin = NSPoint(x: round(ox), y: round(oy))
+
+        let p = StickyNotePanel(
+            contentRect: NSRect(origin: origin, size: winSize),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        p.isFloatingPanel = true
+        p.hidesOnDeactivate = false
+        p.level = .floating
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        p.backgroundColor = .clear
+        p.isOpaque = false
+        p.hasShadow = true
+        p.isMovableByWindowBackground = true
+        p.appearance = NSAppearance(named: actions.isDarkAppearance ? .darkAqua : .aqua)
+
+        let view = ClipboardImagePreviewView(
+            item: item,
+            image: fullImg,
+            actions: actions,
+            size: winSize,
+            onCopy: { [weak self] in
+                if clipboard.copyImageItem(item) {
+                    actions.showToast("已复制原图到剪贴板，可直接 ⌘V 粘贴")
+                }
+                self?.dismiss()
+            },
+            onPinAnnotate: { [weak self] in
+                self?.dismiss()
+                if let url = clipboard.imageURL(for: item) {
+                    PinCaptureManager.shared.pinImageFile(at: url, vault: vault, actions: actions)
+                }
+            },
+            onOCR: { [weak self] in
+                self?.dismiss()
+                if let url = clipboard.imageURL(for: item) {
+                    actions.ocrImageFile(url, clipboard: clipboard)
+                }
+            },
+            onTranslate: { [weak self] in
+                self?.dismiss()
+                if let url = clipboard.imageURL(for: item) {
+                    actions.translateImageFile(url) {
+                        actions.presentQuickTranslatorPanel(clipboard: clipboard, autoTranslate: true)
+                    }
+                }
+            },
+            onSaveVault: { [weak self] in
+                self?.dismiss()
+                if let url = clipboard.imageURL(for: item) {
+                    vault.importFiles([url]) { msg in
+                        actions.showToast(msg)
+                    }
+                }
+            },
+            onClose: { [weak self] in
+                self?.dismiss()
+            }
+        )
+
+        let hc = NSHostingController(rootView: view)
+        if #available(macOS 13.0, *) {
+            hc.sizingOptions = []
+        }
+        hc.preferredContentSize = winSize
+        p.contentViewController = hc
+        p.setContentSize(winSize)
+        p.setFrameOrigin(origin)
+        self.panel = p
+        self.activeItemID = item.id
+
+        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            DispatchQueue.main.async { self?.dismiss() }
+        }
+        localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] ev in
+            guard let self = self, let win = self.panel else { return ev }
+            if !win.frame.contains(NSEvent.mouseLocation) {
+                self.dismiss()
+            }
+            return ev
+        }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] ev in
+            if ev.keyCode == 53 { // Esc
+                self?.dismiss()
+                return nil
+            }
+            return ev
+        }
+
+        NSApp.activate(ignoringOtherApps: true)
+        p.makeKeyAndOrderFront(nil)
+    }
+
+    func dismiss() {
+        if let m = globalMouseMonitor { NSEvent.removeMonitor(m); globalMouseMonitor = nil }
+        if let m = localMouseMonitor { NSEvent.removeMonitor(m); localMouseMonitor = nil }
+        if let m = keyMonitor { NSEvent.removeMonitor(m); keyMonitor = nil }
+        if let p = panel {
+            p.orderOut(nil)
+            p.contentViewController = nil
+            panel = nil
+            activeItemID = nil
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                malloc_zone_pressure_relief(nil, 0)
+            }
+        }
+    }
+}
+
+private struct ClipboardImagePreviewView: View {
+    let item: ClipboardItem
+    let image: NSImage
+    @ObservedObject var actions: SystemActions
+    @ObservedObject var prefs: AppPreferencesManager = .shared
+    let size: NSSize
+    var onCopy: () -> Void
+    var onPinAnnotate: () -> Void
+    var onOCR: () -> Void
+    var onTranslate: () -> Void
+    var onSaveVault: () -> Void
+    var onClose: () -> Void
+
+    private var isDark: Bool { actions.isDarkAppearance }
+    private var radius: CGFloat { prefs.uiTheme.cardCornerRadius }
+
+    var body: some View {
+        let op = prefs.panelOpacity
+        ZStack {
+            VisualEffectBackdrop(isDark: isDark, cornerRadius: radius)
+            (isDark
+             ? LinearGradient(colors: [Color(red: 0.11, green: 0.12, blue: 0.15).opacity(0.92 * op), Color(red: 0.065, green: 0.072, blue: 0.095).opacity(0.94 * op)], startPoint: .top, endPoint: .bottom)
+             : LinearGradient(colors: [Color.white.opacity(0.96 * op), Color(red: 0.968, green: 0.974, blue: 0.990).opacity(0.96 * op)], startPoint: .top, endPoint: .bottom))
+
+            VStack(spacing: 10) {
+                HStack(spacing: 8) {
+                    Image(systemName: "photo.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(Color(red: 0.30, green: 0.78, blue: 0.98))
+                    Text(item.content)
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundColor(.primary)
+                        .lineLimit(1)
+                    Spacer()
+                    Text("Esc 关闭")
+                        .font(.system(size: 9.5))
+                        .foregroundColor(.secondary)
+                    Button(action: onClose) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundColor(.secondary)
+                            .frame(width: 22, height: 22)
+                            .background(Circle().fill(isDark ? Color.white.opacity(0.09) : Color.black.opacity(0.06)))
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                ZStack {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(isDark ? Color.black.opacity(0.45) : Color.black.opacity(0.06))
+                    Image(nsImage: image)
+                        .resizable()
+                        .interpolation(.high)
+                        .aspectRatio(contentMode: .fit)
+                        .padding(6)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(isDark ? Color.white.opacity(0.12) : Color.black.opacity(0.07), lineWidth: 0.6)
+                )
+
+                HStack(spacing: 7) {
+                    previewActionBtn(icon: "doc.on.doc.fill", title: "复制图片", primary: true, action: onCopy)
+                    previewActionBtn(icon: "pin.fill", title: "贴图标注", primary: false, action: onPinAnnotate)
+                    previewActionBtn(icon: "text.viewfinder", title: "OCR", primary: false, action: onOCR)
+                    previewActionBtn(icon: "character.bubble.fill", title: "翻译", primary: false, action: onTranslate)
+                    previewActionBtn(icon: "archivebox.fill", title: "存 Vault", primary: false, action: onSaveVault)
+                }
+            }
+            .padding(14)
+        }
+        .frame(width: size.width, height: size.height)
+        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .stroke(isDark ? Color.white.opacity(0.22) : Color.black.opacity(0.09), lineWidth: 0.8)
+                .allowsHitTesting(false)
+        )
+        .preferredColorScheme(isDark ? .dark : .light)
+    }
+
+    private func previewActionBtn(icon: String, title: String, primary: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: icon).font(.system(size: 10, weight: .semibold))
+                Text(title).font(.system(size: 10.5, weight: primary ? .bold : .semibold)).fixedSize(horizontal: true, vertical: false)
+            }
+            .frame(maxWidth: primary ? .infinity : nil)
+            .padding(.horizontal, primary ? 10 : 9)
+            .padding(.vertical, 6.5)
+            .foregroundColor(primary ? prefs.uiTheme.primaryCtaForeground(isDark: isDark) : .primary)
+            .background(
+                Group {
+                    if primary {
+                        Capsule().fill(prefs.uiTheme.primaryCtaGradient(isDark: isDark))
+                    } else {
+                        Capsule().fill(isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.06))
+                    }
+                }
+            )
+        }
+        .buttonStyle(.plain)
     }
 }

@@ -110,7 +110,7 @@ final class VaultBridge: ObservableObject {
             self.activeCount = items.count
             self.totalSizeText = SystemMonitor.formatBytes(totalBytes)
             self.starredApps = Array(apps.prefix(8))
-            self.starredFiles = Array(sFiles.prefix(8))
+            self.starredFiles = Array(sFiles.prefix(24))
             self.recentFiles = Array(recents.prefix(8))
             self.starredFolders = Array(folders.prefix(6))
         }
@@ -141,9 +141,42 @@ final class VaultBridge: ObservableObject {
         VaultWindowController.shared.openVaultWindow()
     }
 
+    func resolvedLocalURL(for item: VaultQuickItem) -> URL? {
+        let fm = FileManager.default
+        if let lp = item.localPath, fm.fileExists(atPath: lp) {
+            return URL(fileURLWithPath: lp)
+        }
+        for dir in candidateStoreDirs {
+            let direct = "\(dir)/files/\(item.id)/\(item.name)"
+            if fm.fileExists(atPath: direct) {
+                return URL(fileURLWithPath: direct)
+            }
+            let itemDir = "\(dir)/files/\(item.id)"
+            if let entries = try? fm.contentsOfDirectory(atPath: itemDir) {
+                if let match = entries.first(where: { !$0.hasPrefix(".") }) {
+                    return URL(fileURLWithPath: "\(itemDir)/\(match)")
+                }
+            }
+        }
+        return nil
+    }
+
+    /// 独立弹出 Vault 单文件预览/编辑页（不打开 3D Vault 主界面）
+    func previewItemStandalone(_ item: VaultQuickItem) {
+        if item.isApp {
+            openItem(item)
+            return
+        }
+        VaultWindowController.shared.openStandalonePreview(itemId: item.id, title: item.name)
+    }
+
     func openItem(_ item: VaultQuickItem) {
         if item.isApp, let ap = item.appPath, FileManager.default.fileExists(atPath: ap) {
             NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: ap), configuration: NSWorkspace.OpenConfiguration())
+            return
+        }
+        if let localURL = resolvedLocalURL(for: item) {
+            NSWorkspace.shared.open(localURL)
             return
         }
         if isVaultOnline, let url = URL(string: "\(baseURL)/api/open?id=\(item.id)") {
@@ -152,11 +185,21 @@ final class VaultBridge: ObservableObject {
             URLSession.shared.dataTask(with: req).resume()
             return
         }
-        if let lp = item.localPath, FileManager.default.fileExists(atPath: lp) {
-            NSWorkspace.shared.open(URL(fileURLWithPath: lp))
-        } else {
-            openVaultApp()
+        openVaultApp()
+    }
+
+    func revealItemInFinder(_ item: VaultQuickItem) {
+        if let localURL = resolvedLocalURL(for: item) {
+            NSWorkspace.shared.activateFileViewerSelecting([localURL])
+            return
         }
+        if isVaultOnline, let url = URL(string: "\(baseURL)/api/reveal?id=\(item.id)") {
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            URLSession.shared.dataTask(with: req).resume()
+            return
+        }
+        openVaultApp()
     }
 
     func cleanVaultThumbs(completion: @escaping (String) -> Void) {
@@ -189,12 +232,14 @@ final class VaultBridge: ObservableObject {
 
     func importAppToVault(appPath: String, completion: @escaping (String) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
+            let wasWindowOpen = VaultWindowController.shared.isWindowOpen
             let bootSem = DispatchSemaphore(value: 0)
             VaultWindowController.shared.ensureServerRunning { _ in bootSem.signal() }
             _ = bootSem.wait(timeout: .now() + 8)
 
             guard let url = URL(string: "\(self.baseURL)/api/import-apps"),
                   let payload = try? JSONSerialization.data(withJSONObject: ["paths": [appPath]]) else {
+                if !wasWindowOpen { VaultWindowController.shared.shutdownOwnedServerIfWindowClosed() }
                 DispatchQueue.main.async { completion("添加到 Vault 失败") }
                 return
             }
@@ -204,6 +249,7 @@ final class VaultBridge: ObservableObject {
             req.httpBody = payload
             URLSession.shared.dataTask(with: req) { _, resp, err in
                 let ok = (err == nil && (resp as? HTTPURLResponse)?.statusCode == 200)
+                if !wasWindowOpen { VaultWindowController.shared.shutdownOwnedServerIfWindowClosed() }
                 DispatchQueue.main.async {
                     if ok { self.refresh() }
                     completion(ok ? "已添加到 Vault「应用程序」" : "添加失败，请先打开 Vault")
@@ -212,7 +258,7 @@ final class VaultBridge: ObservableObject {
         }
     }
 
-    // MARK: - 拖放文件 / 文件夹 / 应用程序一键导入 Vault 文件库
+    // MARK: - 拖放文件 / 文件夹 / 应用程序一键导入 Vault 文件库（未开主窗口时不残留后台 :7788 进程）
     func importFiles(_ urls: [URL], completion: @escaping (String) -> Void) {
         let validFiles = urls
             .filter { $0.isFileURL }
@@ -223,9 +269,24 @@ final class VaultBridge: ObservableObject {
         }
 
         DispatchQueue.global(qos: .userInitiated).async {
-            let bootSem = DispatchSemaphore(value: 0)
-            VaultWindowController.shared.ensureServerRunning { _ in bootSem.signal() }
-            _ = bootSem.wait(timeout: .now() + 8)
+            let wasWindowOpen = VaultWindowController.shared.isWindowOpen
+            var needsServer = wasWindowOpen
+            if !needsServer {
+                // 仅当包含 .app 或文件夹时才临时拉起 :7788 服务，并在导入完毕后立刻关闭；普通单文件直接走零常驻离线入库脚本
+                for rawURL in validFiles {
+                    var isDir: ObjCBool = false
+                    if rawURL.pathExtension.lowercased() == "app" ||
+                       (FileManager.default.fileExists(atPath: rawURL.path, isDirectory: &isDir) && isDir.boolValue) {
+                        needsServer = true
+                        break
+                    }
+                }
+            }
+            if needsServer {
+                let bootSem = DispatchSemaphore(value: 0)
+                VaultWindowController.shared.ensureServerRunning { _ in bootSem.signal() }
+                _ = bootSem.wait(timeout: .now() + 8)
+            }
 
             var imported = 0
             var duplicated = 0
@@ -286,7 +347,16 @@ final class VaultBridge: ObservableObject {
                     continue
                 }
 
-                // 3. 普通单文件
+                // 3. 普通单文件：未打开 Vault 主窗时直接离线原子写入（用完即退 0 内存），打开主窗时走在线 HTTP
+                if !needsServer {
+                    if self.importFileOffline(rawURL) {
+                        imported += 1
+                    } else {
+                        failed += 1
+                    }
+                    continue
+                }
+
                 let status = self.uploadFileHTTP(rawURL, folderPath: nil)
                 switch status {
                 case .imported:
@@ -300,6 +370,10 @@ final class VaultBridge: ObservableObject {
                         failed += 1
                     }
                 }
+            }
+
+            if needsServer && !wasWindowOpen {
+                VaultWindowController.shared.shutdownOwnedServerIfWindowClosed()
             }
 
             DispatchQueue.main.async {

@@ -121,6 +121,7 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
 
     // 独立桌面来件确认浮窗（即便 Popover 关闭，接收方也能立即点「接受/拒绝」）
     private var offerPanel: NSPanel?
+    private var isPickingSaveDirectory: Bool = false
 
     private lazy var uploadSession: URLSession = {
         let cfg = URLSessionConfiguration.ephemeral
@@ -680,20 +681,46 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
         }
     }
 
-    // MARK: - 3. 接收方审批确认（支持悬浮确认卡片接受/拒绝 + 接收时自选保存目录）
+    // MARK: - 3. 接收方审批确认（支持悬浮确认卡片接受/拒绝 + 接收时强制顶置弹出系统保存目录选择窗）
     func pickSaveDirectoryForPendingOffer() {
         DispatchQueue.main.async {
+            self.stateLock.lock()
+            self.isPickingSaveDirectory = true
+            self.stateLock.unlock()
+
+            let prevLevel = self.offerPanel?.level
+            self.offerPanel?.level = .normal
+
             let panel = NSOpenPanel()
             panel.title = "选择文件保存位置"
+            panel.message = "请选择接收文件要保存到的文件夹"
             panel.prompt = "保存到此处"
             panel.canChooseFiles = false
             panel.canChooseDirectories = true
             panel.canCreateDirectories = true
             panel.allowsMultipleSelection = false
             panel.directoryURL = self.offerSaveDirectory
+            // 提升窗口层级高于 .floating 浮窗与 Popover，确保在菜单栏模式下 100% 置顶弹出
+            panel.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 3)
+
             NSApp.activate(ignoringOtherApps: true)
-            if panel.runModal() == .OK, let dir = panel.url {
+            panel.orderFrontRegardless()
+            let resp = panel.runModal()
+
+            self.stateLock.lock()
+            self.isPickingSaveDirectory = false
+            self.stateLock.unlock()
+
+            if let pl = prevLevel {
+                self.offerPanel?.level = pl
+            }
+            if resp == .OK, let dir = panel.url {
                 self.offerSaveDirectory = dir
+                self.onToast?("已选择保存位置：\(dir.lastPathComponent)")
+            }
+            if let win = self.offerPanel {
+                NSApp.activate(ignoringOtherApps: true)
+                win.makeKeyAndOrderFront(nil)
             }
         }
     }
@@ -745,8 +772,21 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
             self.showOfferPanel(for: offer)
         }
 
-        // 等待用户响应（最多 60 秒，留足选择保存目录时间）
-        let waitRes = sem.wait(timeout: .now() + 60)
+        // 等待用户响应（60 秒，若用户正在系统目录选择弹窗中浏览文件夹则自动暂停超时）
+        var waited: TimeInterval = 0
+        var waitRes: DispatchTimeoutResult = .timedOut
+        while waited < 60 {
+            if sem.wait(timeout: .now() + 1.0) == .success {
+                waitRes = .success
+                break
+            }
+            stateLock.lock()
+            let picking = isPickingSaveDirectory
+            stateLock.unlock()
+            if !picking {
+                waited += 1.0
+            }
+        }
         stateLock.lock()
         let decision = offerDecisions.removeValue(forKey: offer.id) ?? false
         offerSemaphores.removeValue(forKey: offer.id)
@@ -2594,29 +2634,103 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
               }
             }
 
-            // 网页端手动确认接收（支持拒绝并通知发件人 / 支持弹出系统保存位置选择器另存为）
-            async function respondWebInbox(fid, fname, accept) {
+            // 网页端手动确认接收：优先直接同步呼出系统保存位置选择窗；若局域网 HTTP 环境受浏览器限制，则弹出确认保存位置与文件名弹窗，绝不静默直接下载
+            let pendingSaveModal = null;
+            function openWebSaveConfirmModal(fid, fname, fsizeText, senderName) {
+              closeWebSaveConfirmModal();
+              const overlay = document.createElement('div');
+              overlay.id = 'vbSaveModal';
+              overlay.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(4,6,12,0.72);backdrop-filter:blur(10px);display:flex;align-items:center;justify-content:center;padding:18px';
+              overlay.innerHTML = `
+                <div style="width:100%;max-width:410px;background:rgba(22,25,34,0.96);border:1px solid rgba(255,255,255,0.16);border-radius:18px;padding:18px;box-shadow:0 24px 60px rgba(0,0,0,0.55);color:#f3f6ff">
+                  <div style="font-size:15px;font-weight:700;margin-bottom:4px">选择保存位置并接收</div>
+                  <div style="font-size:12px;color:rgba(235,240,255,0.68);margin-bottom:12px">来自「${escapeHtml(senderName || '局域网用户')}」· ${escapeHtml(fsizeText || '')}</div>
+                  <label style="display:block;font-size:11px;color:rgba(235,240,255,0.65);margin-bottom:5px">保存文件名</label>
+                  <input id="vbSaveNameInput" type="text" value="${escapeHtml(fname)}" style="width:100%;box-sizing:border-box;padding:9px 11px;border-radius:10px;border:1px solid rgba(255,255,255,0.16);background:rgba(8,10,16,0.75);color:#fff;font-size:13px;outline:none;margin-bottom:11px" />
+                  <div style="font-size:11.5px;line-height:1.5;color:rgba(235,240,255,0.72);background:rgba(59,130,246,0.12);border:1px solid rgba(96,165,250,0.28);border-radius:11px;padding:9px 11px;margin-bottom:14px">
+                    提示：局域网 HTTP 网页受浏览器安全策略限制无法由网页直接弹出系统目录窗。若需每次自由选择文件夹，请在浏览器开启 <b>「设置 → 下载内容 → 下载前询问每个文件的保存位置」</b>，开启后点击下方确认下载将自动弹出系统位置选择窗口。
+                  </div>
+                  <div style="display:flex;gap:8px;justify-content:flex-end">
+                    <button class="btn sec" style="padding:8px 14px;font-size:12.5px" onclick="closeWebSaveConfirmModal()">取消</button>
+                    <button class="btn" style="padding:8px 16px;font-size:12.5px" onclick="confirmWebSaveModal('${escapeHtml(fid)}')">确认下载保存</button>
+                  </div>
+                </div>`;
+              document.body.appendChild(overlay);
+              pendingSaveModal = overlay;
+            }
+            function closeWebSaveConfirmModal() {
+              if (pendingSaveModal) { pendingSaveModal.remove(); pendingSaveModal = null; }
+            }
+            async function confirmWebSaveModal(fid) {
+              const inp = document.getElementById('vbSaveNameInput');
+              const finalName = (inp && inp.value.trim()) ? inp.value.trim() : 'download';
+              closeWebSaveConfirmModal();
               try {
                 await fetch('/api/web-offer-respond', {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ id: fid, peerId: peerId, accept: !!accept })
+                  body: JSON.stringify({ id: fid, peerId: peerId, accept: true })
                 });
               } catch (_) {}
+              triggerDirectDownload(fid, finalName);
+              pollInbox();
+            }
+            function triggerDirectDownload(fid, fname) {
+              const dlUrl = '/api/download/' + encodeURIComponent(fid);
+              const a = document.createElement('a');
+              a.href = dlUrl;
+              a.download = fname;
+              document.body.appendChild(a);
+              a.click();
+              a.remove();
+            }
+
+            async function respondWebInbox(fid, fname, accept, fsizeText, senderName) {
               if (!accept) {
+                try {
+                  await fetch('/api/web-offer-respond', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ id: fid, peerId: peerId, accept: false })
+                  });
+                } catch (_) {}
                 pollInbox();
                 return;
               }
-              await downloadWithSavePicker(fid, fname);
-              pollInbox();
+              // 若浏览器支持原生保存位置选择窗（HTTPS / localhost），必须在点击手势内第一时间同步调用 showSaveFilePicker！
+              if (typeof window.showSaveFilePicker === 'function') {
+                try {
+                  const handle = await window.showSaveFilePicker({ suggestedName: fname });
+                  await fetch('/api/web-offer-respond', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ id: fid, peerId: peerId, accept: true })
+                  }).catch(() => {});
+                  const resp = await fetch('/api/download/' + encodeURIComponent(fid));
+                  if (!resp.ok) throw new Error('HTTP ' + resp.status);
+                  const writable = await handle.createWritable();
+                  if (resp.body && resp.body.pipeTo) {
+                    await resp.body.pipeTo(writable);
+                  } else {
+                    const blob = await resp.blob();
+                    await writable.write(blob);
+                    await writable.close();
+                  }
+                  pollInbox();
+                  return;
+                } catch (e) {
+                  if (e && e.name === 'AbortError') return; // 用户取消了保存位置选择窗，绝不自动保存！
+                }
+              }
+              // 非 HTTPS 局域网环境：弹出清晰的「确认保存位置与文件名」弹窗，绝不静默直接保存
+              openWebSaveConfirmModal(fid, fname, fsizeText || '', senderName || '');
             }
 
             async function downloadWithSavePicker(fid, fname) {
-              const dlUrl = '/api/download/' + encodeURIComponent(fid);
-              if (window.showSaveFilePicker) {
+              if (typeof window.showSaveFilePicker === 'function') {
                 try {
                   const handle = await window.showSaveFilePicker({ suggestedName: fname });
-                  const resp = await fetch(dlUrl);
+                  const resp = await fetch('/api/download/' + encodeURIComponent(fid));
                   if (!resp.ok) throw new Error('HTTP ' + resp.status);
                   const writable = await handle.createWritable();
                   if (resp.body && resp.body.pipeTo) {
@@ -2631,12 +2745,7 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
                   if (e && e.name === 'AbortError') return;
                 }
               }
-              const a = document.createElement('a');
-              a.href = dlUrl;
-              a.download = fname;
-              document.body.appendChild(a);
-              a.click();
-              a.remove();
+              openWebSaveConfirmModal(fid, fname, '', '');
             }
 
             // 轮询收到的文件（支持待确认接收卡片：拒绝 / 选择保存位置并接收）
@@ -2654,6 +2763,8 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
                     const sender = escapeHtml(f.senderName || '局域网用户');
                     const safeName = escapeHtml(f.name);
                     const safeJsName = JSON.stringify(f.name).replace(/"/g, '&quot;');
+                    const safeJsSize = JSON.stringify(f.sizeText || '').replace(/"/g, '&quot;');
+                    const safeJsSender = JSON.stringify(f.senderName || '局域网用户').replace(/"/g, '&quot;');
                     if (isPending) {
                       return `<div class="item" style="flex-direction:column;align-items:stretch;gap:9px;border-color:rgba(96,165,250,0.42);background:rgba(37,99,235,0.16)">
                         <div class="meta">
@@ -2661,8 +2772,8 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
                           <div class="sub">${escapeHtml(f.sizeText)} · 请手动确认是否接收（支持选择保存文件夹）</div>
                         </div>
                         <div style="display:flex;gap:8px">
-                          <button class="btn sec" style="padding:7px 12px;font-size:12px" onclick="respondWebInbox('${escapeHtml(f.id)}', ${safeJsName}, false)">拒绝</button>
-                          <button class="btn" style="padding:7px 12px;font-size:12px" onclick="respondWebInbox('${escapeHtml(f.id)}', ${safeJsName}, true)">选择保存位置并接收</button>
+                          <button class="btn sec" style="padding:7px 12px;font-size:12px" onclick="respondWebInbox('${escapeHtml(f.id)}', ${safeJsName}, false, ${safeJsSize}, ${safeJsSender})">拒绝</button>
+                          <button class="btn" style="padding:7px 12px;font-size:12px" onclick="respondWebInbox('${escapeHtml(f.id)}', ${safeJsName}, true, ${safeJsSize}, ${safeJsSender})">选择保存位置并接收</button>
                         </div>
                       </div>`;
                     }
@@ -2742,41 +2853,52 @@ struct IncomingTransferOfferView: View {
     let offer: IncomingTransferOffer
 
     private var isDark: Bool { colorScheme == .dark }
+    private var ctaFg: Color { isDark ? Color(red: 0.06, green: 0.07, blue: 0.10) : .white }
+    private var ctaFill: LinearGradient {
+        isDark
+            ? LinearGradient(colors: [Color.white, Color(white: 0.91)], startPoint: .top, endPoint: .bottom)
+            : LinearGradient(colors: [Color(red: 0.15, green: 0.16, blue: 0.21), Color(red: 0.075, green: 0.085, blue: 0.115)], startPoint: .top, endPoint: .bottom)
+    }
 
     var body: some View {
+        let accent = offer.isAppBundle ? Color(red: 0.64, green: 0.48, blue: 1.0) : Color(red: 0.22, green: 0.84, blue: 0.58)
         ZStack {
             VisualEffectBackdrop(isDark: isDark)
-            (isDark ? Color(red: 0.08, green: 0.095, blue: 0.14).opacity(0.72) : Color.white.opacity(0.86))
+            (isDark
+             ? LinearGradient(colors: [Color(red: 0.115, green: 0.125, blue: 0.158).opacity(0.92), Color(red: 0.078, green: 0.086, blue: 0.112).opacity(0.92)], startPoint: .top, endPoint: .bottom)
+             : LinearGradient(colors: [Color.white.opacity(0.96), Color(red: 0.980, green: 0.984, blue: 0.995).opacity(0.96)], startPoint: .top, endPoint: .bottom))
+            RadialGradient(
+                colors: [accent.opacity(isDark ? 0.18 : 0.10), Color.clear],
+                center: UnitPoint(x: 0.18, y: 0.0),
+                startRadius: 6,
+                endRadius: 200
+            )
+            .allowsHitTesting(false)
 
-            VStack(alignment: .leading, spacing: 9) {
-                HStack(spacing: 9) {
+            VStack(alignment: .leading, spacing: 9.5) {
+                HStack(spacing: 9.5) {
                     ZStack {
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .fill(LinearGradient(
-                                colors: offer.isAppBundle
-                                    ? [Color(red: 0.56, green: 0.36, blue: 1.0), Color(red: 0.24, green: 0.62, blue: 1.0)]
-                                    : [Color(red: 0.24, green: 0.62, blue: 1.0), Color(red: 0.44, green: 0.42, blue: 1.0)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ))
+                        Circle()
+                            .fill(accent.opacity(isDark ? 0.18 : 0.12))
+                            .overlay(Circle().stroke(accent.opacity(0.42), lineWidth: 0.6))
                         Image(systemName: offer.isAppBundle ? "app.badge.fill" : "arrow.down.doc.fill")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundColor(.white)
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundColor(accent)
                     }
-                    .frame(width: 30, height: 30)
+                    .frame(width: 32, height: 32)
 
-                    VStack(alignment: .leading, spacing: 1.5) {
-                        HStack(spacing: 5) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 5.5) {
                             Text(offer.isAppBundle ? "应用软件接收请求" : "局域网文件接收请求")
-                                .font(.system(size: 12.5, weight: .semibold))
+                                .font(.system(size: 13, weight: .bold))
                                 .foregroundColor(.primary)
                             if offer.isAppBundle {
                                 Text("应用包")
                                     .font(.system(size: 9, weight: .semibold))
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 1)
-                                    .background(Capsule().fill(Color.purple.opacity(0.24)))
-                                    .foregroundColor(Color(red: 0.78, green: 0.62, blue: 1.0))
+                                    .padding(.horizontal, 5.5)
+                                    .padding(.vertical, 1.5)
+                                    .background(Capsule().fill(accent.opacity(0.20)))
+                                    .foregroundColor(accent)
                             }
                         }
                         Text("来自「\(offer.senderName)」")
@@ -2788,24 +2910,31 @@ struct IncomingTransferOfferView: View {
 
                 HStack(spacing: 6) {
                     Text(offer.fileName)
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.system(size: 11.5, weight: .semibold))
                         .foregroundColor(.primary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                     Spacer()
                     Text(ByteCountFormatter.string(fromByteCount: offer.fileSize, countStyle: .file))
-                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                        .font(.system(size: 10.5, weight: .bold, design: .monospaced))
                         .foregroundColor(.secondary)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5.5)
-                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.05)))
+                .padding(.horizontal, 10.5)
+                .padding(.vertical, 6.5)
+                .background(
+                    RoundedRectangle(cornerRadius: 10.5, style: .continuous)
+                        .fill(isDark ? Color(red: 0.056, green: 0.062, blue: 0.082).opacity(0.90) : Color(red: 0.952, green: 0.958, blue: 0.974))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10.5, style: .continuous)
+                        .stroke(isDark ? Color.white.opacity(0.09) : Color.black.opacity(0.05), lineWidth: 0.55)
+                )
 
                 // 保存位置选择条（支持每次接收自选文件夹，应用包额外提供一键「应用程序」）
                 HStack(spacing: 6) {
                     Image(systemName: "folder.fill")
                         .font(.system(size: 10))
-                        .foregroundColor(Color(red: 0.34, green: 0.74, blue: 1.0))
+                        .foregroundColor(accent)
                     Text("保存到：\(manager.offerSaveDirectory.lastPathComponent)")
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundColor(.secondary)
@@ -2818,32 +2947,33 @@ struct IncomingTransferOfferView: View {
                         }
                         .buttonStyle(.plain)
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundColor(Color(red: 0.74, green: 0.58, blue: 1.0))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2.5)
-                        .background(Capsule().fill(Color.purple.opacity(0.18)))
+                        .foregroundColor(accent)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(accent.opacity(0.16)))
                     }
                     Button("选择位置…") {
                         manager.pickSaveDirectoryForPendingOffer()
                     }
                     .buttonStyle(.plain)
                     .font(.system(size: 10, weight: .semibold))
-                    .foregroundColor(Color(red: 0.36, green: 0.74, blue: 1.0))
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2.5)
-                    .background(Capsule().fill(Color.blue.opacity(0.18)))
+                    .foregroundColor(.primary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.06)))
                 }
 
-                HStack(spacing: 8) {
+                HStack(spacing: 8.5) {
                     Button {
                         manager.respondToPendingOffer(accept: false)
                     } label: {
                         Text("拒绝")
                             .font(.system(size: 11.5, weight: .semibold))
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6.5)
+                            .padding(.vertical, 7.5)
                             .foregroundColor(.primary)
-                            .background(Capsule().fill(isDark ? Color.white.opacity(0.12) : Color.black.opacity(0.07)))
+                            .background(Capsule().fill(isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.065)))
+                            .overlay(Capsule().stroke(isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.06), lineWidth: 0.55))
                     }
                     .buttonStyle(.plain)
 
@@ -2851,22 +2981,30 @@ struct IncomingTransferOfferView: View {
                         manager.respondToPendingOffer(accept: true)
                     } label: {
                         Text(offer.isAppBundle ? "接收应用" : "接收文件")
-                            .font(.system(size: 11.5, weight: .semibold))
+                            .font(.system(size: 11.5, weight: .bold))
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6.5)
-                            .foregroundColor(.white)
-                            .background(Capsule().fill(LinearGradient(colors: [Color(red: 0.20, green: 0.58, blue: 1.0), Color(red: 0.36, green: 0.44, blue: 1.0)], startPoint: .leading, endPoint: .trailing)))
+                            .padding(.vertical, 7.5)
+                            .foregroundColor(ctaFg)
+                            .background(Capsule().fill(ctaFill))
+                            .shadow(color: .black.opacity(isDark ? 0.28 : 0.16), radius: 7, y: 2.5)
                     }
                     .buttonStyle(.plain)
                 }
             }
-            .padding(14)
+            .padding(15)
         }
         .frame(width: 372, height: 196)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(isDark ? Color.white.opacity(0.22) : Color.black.opacity(0.08), lineWidth: 0.8)
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(
+                    LinearGradient(
+                        colors: isDark ? [Color.white.opacity(0.22), Color.white.opacity(0.06)] : [Color.white, Color.black.opacity(0.08)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 0.8
+                )
                 .allowsHitTesting(false)
         )
     }

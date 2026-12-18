@@ -4,6 +4,7 @@ import SwiftUI
 import CoreGraphics
 import AVFoundation
 import CoreMedia
+import Darwin
 
 // MARK: - 捕获模式：滚动长截图 / 区域录屏 / 框选即标注
 enum CaptureStudioMode: String, CaseIterable {
@@ -57,6 +58,7 @@ private final class RegionSelectCanvasView: NSView {
     private var cancelBtnRect: CGRect = .zero
 
     override var acceptsFirstResponder: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func resetCursorRects() {
         addCursorRect(bounds, cursor: .crosshair)
@@ -66,6 +68,10 @@ private final class RegionSelectCanvasView: NSView {
         if event.keyCode == 53 { // Esc
             onCancel?()
         }
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        onCancel?()
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -107,7 +113,9 @@ private final class RegionSelectCanvasView: NSView {
             return
         }
         let winRect = window?.convertToScreen(rect) ?? rect
-        let primaryHeight = NSScreen.screens.first?.frame.height ?? screen.frame.height
+        let primaryHeight = NSScreen.screens.first(where: { $0.frame.origin == .zero })?.frame.height
+            ?? NSScreen.screens.first?.frame.height
+            ?? screen.frame.height
         let cgY = primaryHeight - (winRect.origin.y + winRect.height)
         let cgRect = CGRect(x: winRect.origin.x, y: cgY, width: winRect.width, height: winRect.height).integral
         onConfirm?(cgRect, screen, mode)
@@ -124,7 +132,7 @@ private final class RegionSelectCanvasView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.black.withAlphaComponent(0.30).setFill()
+        NSColor(calibratedRed: 0.02, green: 0.03, blue: 0.05, alpha: 0.44).setFill()
         bounds.fill()
 
         if let sel = selectedViewRect(), sel.width > 2, sel.height > 2 {
@@ -243,6 +251,29 @@ private final class RegionSelectCanvasView: NSView {
         let cAttrs: [NSAttributedString.Key: Any] = [.font: btnFont, .foregroundColor: NSColor.white.withAlphaComponent(0.82)]
         let cs = (cancelText as NSString).size(withAttributes: cAttrs)
         (cancelText as NSString).draw(at: NSPoint(x: cr.midX - cs.width / 2, y: cr.midY - cs.height / 2), withAttributes: cAttrs)
+
+        // 顶部模式条正下方清晰提示语，明确引导用户拖动框选需要截取的内容
+        let subHint: String = {
+            switch mode {
+            case .scroll:   return "拖动鼠标框选需要滚动长截图的内容 · 右键或 Esc 取消"
+            case .video:    return "拖动鼠标框选需要录屏的区域，或点击上方「全屏录制」· Esc 取消"
+            case .annotate: return "拖动鼠标框选需要截图标注的内容 · 右键或 Esc 取消"
+            }
+        }()
+        let subAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 11.8, weight: .medium),
+            .foregroundColor: NSColor.white.withAlphaComponent(0.90)
+        ]
+        let subSz = (subHint as NSString).size(withAttributes: subAttrs)
+        let subRect = CGRect(
+            x: round((bounds.width - (subSz.width + 24)) / 2),
+            y: barRect.minY - 34,
+            width: subSz.width + 24,
+            height: 26
+        )
+        NSColor(calibratedRed: 0.06, green: 0.075, blue: 0.11, alpha: 0.80).setFill()
+        NSBezierPath(roundedRect: subRect, xRadius: 13, yRadius: 13).fill()
+        (subHint as NSString).draw(at: NSPoint(x: subRect.minX + 12, y: subRect.midY - subSz.height / 2), withAttributes: subAttrs)
     }
 }
 
@@ -510,7 +541,7 @@ private struct VideoRecordHUDView: View {
 final class ScrollingCaptureManager: NSObject, AVCaptureFileOutputRecordingDelegate {
     static let shared = ScrollingCaptureManager()
 
-    private var selectorWindow: NSWindow?
+    private var selectorWindows: [NSWindow] = []
     private var borderWindow: NSWindow?
     private var hudWindow: NSPanel?
     private var escMonitor: Any?
@@ -554,53 +585,82 @@ final class ScrollingCaptureManager: NSObject, AVCaptureFileOutputRecordingDeleg
         start(onClosePopover: onClosePopover, vault: vault, actions: actions, initialMode: .video)
     }
 
+    private func dismissSelectorWindows() {
+        for w in selectorWindows {
+            w.orderOut(nil)
+            w.contentView = nil
+        }
+        selectorWindows.removeAll()
+    }
+
     private func showRegionSelector(initialMode: CaptureStudioMode) {
+        dismissSelectorWindows()
         let mouseLoc = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first(where: { NSMouseInRect(mouseLoc, $0.frame, false) }) ?? NSScreen.main ?? NSScreen.screens[0]
+        let primaryScreen = NSScreen.screens.first(where: { NSMouseInRect(mouseLoc, $0.frame, false) }) ?? NSScreen.main ?? NSScreen.screens[0]
 
-        let win = RegionSelectOverlayWindow(
-            contentRect: screen.frame,
-            styleMask: [.borderless],
-            backing: .buffered,
-            defer: false
-        )
-        win.level = .screenSaver
-        win.backgroundColor = .clear
-        win.isOpaque = false
-        win.hasShadow = false
-        win.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        var primaryWin: RegionSelectOverlayWindow?
+        var primaryCanvas: RegionSelectCanvasView?
 
-        let canvas = RegionSelectCanvasView(frame: NSRect(origin: .zero, size: screen.frame.size))
-        canvas.mode = initialMode
-        canvas.onCancel = { [weak self] in
-            self?.cancelAll()
-        }
-        canvas.onFullScreenVideo = { [weak self] targetScreen in
-            self?.selectorWindow?.orderOut(nil)
-            self?.selectorWindow = nil
-            let primaryH = NSScreen.screens.first?.frame.height ?? targetScreen.frame.height
-            let f = targetScreen.frame
-            let cgRect = CGRect(x: f.origin.x, y: primaryH - (f.origin.y + f.height), width: f.width, height: f.height).integral
-            self?.beginVideoRecording(cgRect: cgRect, screen: targetScreen, isFullScreen: true)
-        }
-        canvas.onConfirm = { [weak self] cgRect, targetScreen, chosenMode in
-            self?.selectorWindow?.orderOut(nil)
-            self?.selectorWindow = nil
-            switch chosenMode {
-            case .scroll:
-                self?.beginScrollingSession(cgRect: cgRect)
-            case .video:
-                self?.beginVideoRecording(cgRect: cgRect, screen: targetScreen, isFullScreen: false)
-            case .annotate:
-                self?.captureRegionAndAnnotate(cgRect: cgRect)
+        for screen in NSScreen.screens {
+            let win = RegionSelectOverlayWindow(
+                contentRect: screen.frame,
+                styleMask: [.borderless],
+                backing: .buffered,
+                defer: false
+            )
+            win.level = .screenSaver
+            win.backgroundColor = .clear
+            win.isOpaque = false
+            win.hasShadow = false
+            win.alphaValue = 0.0
+            win.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+
+            let canvas = RegionSelectCanvasView(frame: NSRect(origin: .zero, size: screen.frame.size))
+            canvas.mode = initialMode
+            canvas.onCancel = { [weak self] in
+                self?.cancelAll()
+            }
+            canvas.onFullScreenVideo = { [weak self] targetScreen in
+                self?.dismissSelectorWindows()
+                let primaryH = NSScreen.screens.first(where: { $0.frame.origin == .zero })?.frame.height ?? targetScreen.frame.height
+                let f = targetScreen.frame
+                let cgRect = CGRect(x: f.origin.x, y: primaryH - (f.origin.y + f.height), width: f.width, height: f.height).integral
+                self?.beginVideoRecording(cgRect: cgRect, screen: targetScreen, isFullScreen: true)
+            }
+            canvas.onConfirm = { [weak self] cgRect, targetScreen, chosenMode in
+                self?.dismissSelectorWindows()
+                switch chosenMode {
+                case .scroll:
+                    self?.beginScrollingSession(cgRect: cgRect)
+                case .video:
+                    self?.beginVideoRecording(cgRect: cgRect, screen: targetScreen, isFullScreen: false)
+                case .annotate:
+                    self?.captureRegionAndAnnotate(cgRect: cgRect)
+                }
+            }
+            win.contentView = canvas
+            selectorWindows.append(win)
+            if screen == primaryScreen {
+                primaryWin = win
+                primaryCanvas = canvas
             }
         }
-        win.contentView = canvas
-        selectorWindow = win
 
         NSApp.activate(ignoringOtherApps: true)
-        win.makeKeyAndOrderFront(nil)
-        win.makeFirstResponder(canvas)
+        for w in selectorWindows {
+            w.orderFrontRegardless()
+        }
+        if let pw = primaryWin, let pc = primaryCanvas {
+            pw.makeKeyAndOrderFront(nil)
+            pw.makeFirstResponder(pc)
+        }
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.10
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            for w in selectorWindows {
+                w.animator().alphaValue = 1.0
+            }
+        }
     }
 
     // MARK: - 模式 A：框选即进入 120fps 截图标注
@@ -1053,7 +1113,7 @@ final class ScrollingCaptureManager: NSObject, AVCaptureFileOutputRecordingDeleg
     private func grabRegionCGImage(cgRect: CGRect) -> CGImage? {
         let tmpPath = "/tmp/vaultbar_scroll_\(Int(Date().timeIntervalSince1970 * 1000)).png"
         let rArg = "\(Int(cgRect.origin.x)),\(Int(cgRect.origin.y)),\(Int(cgRect.width)),\(Int(cgRect.height))"
-        ShellRunner.run("/usr/sbin/screencapture", args: ["-x", "-R", rArg, tmpPath], timeout: 4.0)
+        ShellRunner.run("/usr/sbin/screencapture", args: ["-x", "-t", "png", "-R", rArg, tmpPath], timeout: 4.0)
         defer { try? FileManager.default.removeItem(atPath: tmpPath) }
         guard FileManager.default.fileExists(atPath: tmpPath),
               let data = try? Data(contentsOf: URL(fileURLWithPath: tmpPath)),
@@ -1148,15 +1208,18 @@ final class ScrollingCaptureManager: NSObject, AVCaptureFileOutputRecordingDeleg
             NSEvent.removeMonitor(m)
             escMonitor = nil
         }
-        selectorWindow?.orderOut(nil)
-        selectorWindow = nil
+        dismissSelectorWindows()
         borderWindow?.orderOut(nil)
         borderWindow = nil
         hudWindow?.orderOut(nil)
+        hudWindow?.contentViewController = nil
         hudWindow = nil
         stitchedImage = nil
         lastFrameImage = nil
         isCapturingFrame = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            malloc_zone_pressure_relief(nil, 0)
+        }
     }
 
     // MARK: - 像素级垂直滚动位移匹配算法（忽略左右滚动条边缘 & 抗吸顶导航栏干扰）

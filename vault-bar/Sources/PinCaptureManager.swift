@@ -1,6 +1,7 @@
 import Cocoa
 import SwiftUI
 import CoreImage
+import Darwin
 
 // MARK: - 标注工具类型与矢量/自由笔迹/文字/序号/马赛克图元（归一化 0...1 坐标，任意缩放锐利无锯齿）
 enum PinAnnotateTool: String, CaseIterable {
@@ -919,11 +920,19 @@ final class PinnedScreenshotSession: ObservableObject {
             NotificationCenter.default.removeObserver(obs)
             frameObserver = nil
         }
+        // 关闭贴图窗口后立即释放马赛克高分辨率 CGImage 缓冲与子控制器，归还内存页给系统
+        canvas.mosaicCGImage = nil
         panel.orderOut(nil)
+        panel.contentView = nil
         toolbarPanel.orderOut(nil)
+        toolbarPanel.contentViewController = nil
         unlockPanel?.orderOut(nil)
+        unlockPanel?.contentViewController = nil
         unlockPanel = nil
         onCloseSelf?()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            malloc_zone_pressure_relief(nil, 0)
+        }
     }
 }
 
@@ -1143,20 +1152,21 @@ final class PinCaptureManager {
     static let shared = PinCaptureManager()
     private var sessions: [UUID: PinnedScreenshotSession] = [:]
 
-    /// 框选屏幕区域后直接生成 120fps 可缩放/透明/穿透/全能标注的桌面悬浮贴图
+    /// 框选屏幕区域（全屏变暗框选提示）后直接生成 120fps 可缩放/透明/穿透/全能标注的桌面悬浮贴图
     func startCaptureAndPin(onClosePopover: () -> Void, vault: VaultBridge, actions: SystemActions, initialTool: PinAnnotateTool = .rect) {
         onClosePopover()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
-            DispatchQueue.global(qos: .userInitiated).async {
-                let tmpPath = "/tmp/vaultbar_pin_\(Int(Date().timeIntervalSince1970 * 1000)).png"
-                ShellRunner.run("/usr/sbin/screencapture", args: ["-i", "-x", tmpPath], timeout: 60)
-                defer { try? FileManager.default.removeItem(atPath: tmpPath) }
-                guard FileManager.default.fileExists(atPath: tmpPath),
-                      let img = NSImage(contentsOfFile: tmpPath) else {
-                    return
-                }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.10) {
+            let spec = CapturePromptSpec(
+                badgeTitle: "贴图与标注",
+                instruction: "拖动鼠标框选需要贴图或标注的内容",
+                releaseHint: "松开立即进入 120fps 悬浮标注贴图",
+                accentColor: NSColor(calibratedRed: 0.16, green: 0.80, blue: 0.64, alpha: 1.0)
+            )
+            DimmedScreenCaptureOverlay.shared.captureRegion(spec: spec) { cgImg, logicalSize in
+                guard let cg = cgImg else { return }
+                let nsImg = NSImage(cgImage: cg, size: logicalSize)
                 DispatchQueue.main.async {
-                    self.pinImage(img, vault: vault, actions: actions, initialTool: initialTool)
+                    self.pinImage(nsImg, vault: vault, actions: actions, initialTool: initialTool)
                 }
             }
         }

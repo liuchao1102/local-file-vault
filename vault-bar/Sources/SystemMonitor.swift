@@ -52,14 +52,14 @@ final class SystemMonitor: ObservableObject {
             guard let self = self else { return }
             self.sampleFast()
             let now = Date().timeIntervalSince1970
-            if self.isPopoverOpen || (now - self.lastSlowTick > 30) {
+            if self.isPopoverOpen || (now - self.lastSlowTick > 60) {
                 self.sampleSlow()
             }
             if self.isPopoverOpen {
                 self.refreshTopProcesses()
             }
         }
-        timer?.tolerance = 0.4
+        timer?.tolerance = 0.8
     }
 
     func stop() {
@@ -76,6 +76,15 @@ final class SystemMonitor: ObservableObject {
 
     func onPopoverClosed() {
         isPopoverOpen = false
+    }
+
+    func reclaimIdleMemory() {
+        procIconCache.removeAllObjects()
+        DispatchQueue.main.async {
+            if !self.isPopoverOpen && !self.topProcesses.isEmpty {
+                self.topProcesses.removeAll(keepingCapacity: false)
+            }
+        }
     }
 
     // MARK: - Fast Telemetry (Pure Kernel Syscalls, Zero Subprocess)
@@ -245,60 +254,126 @@ final class SystemMonitor: ObservableObject {
         return (cur, charging, batteryCycles)
     }
 
-    /// 精准统计废纸篓真实体积与项数（优先直读 ~/.Trash 递归算总大小；受 macOS TCC 限制时自动通过 Finder 实时读取，绝不误报 0 B）
+    /// 计算单个文件或目录（含 .app 包与隐藏子文件）的真实物理占用体积
+    private static func allocatedDiskSize(of url: URL, fm: FileManager = .default) -> Int64 {
+        let keys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .totalFileAllocatedSizeKey, .fileAllocatedSizeKey, .fileSizeKey]
+        guard let vals = try? url.resourceValues(forKeys: keys) else { return 0 }
+        if vals.isSymbolicLink == true {
+            return Int64(vals.totalFileAllocatedSize ?? vals.fileAllocatedSize ?? vals.fileSize ?? 0)
+        }
+        if vals.isDirectory == true {
+            var sum: Int64 = 0
+            if let en = fm.enumerator(at: url, includingPropertiesForKeys: Array(keys), options: []) {
+                for case let sub as URL in en {
+                    guard let sv = try? sub.resourceValues(forKeys: keys) else { continue }
+                    if sv.isSymbolicLink == true {
+                        sum += Int64(sv.totalFileAllocatedSize ?? sv.fileAllocatedSize ?? sv.fileSize ?? 0)
+                        continue
+                    }
+                    if sv.isRegularFile == true {
+                        sum += Int64(sv.totalFileAllocatedSize ?? sv.fileAllocatedSize ?? sv.fileSize ?? 0)
+                    }
+                }
+            }
+            return sum
+        }
+        return Int64(vals.totalFileAllocatedSize ?? vals.fileAllocatedSize ?? vals.fileSize ?? 0)
+    }
+
+    /// 精准统计废纸篓真实体积与项数（支持文件/文件夹/.app 包；受 macOS TCC 限制时通过 Finder 取顶层路径 + Swift 原生递归直算真实体积，绝不误报 0 B）
     static func computeTrashStats() -> (bytes: Int64, count: Int) {
         let fm = FileManager.default
         let trashURL = fm.homeDirectoryForCurrentUser.appendingPathComponent(".Trash")
         if let topItems = try? fm.contentsOfDirectory(
             at: trashURL,
-            includingPropertiesForKeys: [.isDirectoryKey, .totalFileAllocatedSizeKey, .fileSizeKey],
+            includingPropertiesForKeys: [.isDirectoryKey, .isRegularFileKey, .totalFileAllocatedSizeKey, .fileSizeKey],
             options: [.skipsHiddenFiles]
         ) {
             var sum: Int64 = 0
             for item in topItems {
-                let vals = try? item.resourceValues(forKeys: [.isDirectoryKey, .totalFileAllocatedSizeKey, .fileSizeKey])
-                if vals?.isDirectory == true {
-                    if let en = fm.enumerator(at: item, includingPropertiesForKeys: [.isRegularFileKey, .totalFileAllocatedSizeKey, .fileSizeKey], options: []) {
-                        for case let sub as URL in en {
-                            if let sv = try? sub.resourceValues(forKeys: [.isRegularFileKey, .totalFileAllocatedSizeKey, .fileSizeKey]), sv.isRegularFile == true {
-                                sum += Int64(sv.totalFileAllocatedSize ?? sv.fileSize ?? 0)
-                            }
-                        }
-                    }
-                } else {
-                    sum += Int64(vals?.totalFileAllocatedSize ?? vals?.fileSize ?? 0)
-                }
+                sum += allocatedDiskSize(of: item, fm: fm)
             }
             if !topItems.isEmpty || sum > 0 {
                 return (sum, topItems.count)
             }
         }
 
-        // macOS Sequoia/Tahoe 下 ~/.Trash 受 TCC 保护时，通过 Finder Automation 无缝获取真实项目数与占用体积
-        let script = """
+        // macOS Sequoia/Tahoe 下 ~/.Trash 列表受 TCC 保护时：
+        // 用 get items of trash 取真实顶层项 POSIX 路径（Finder 对文件夹 physical size 恒为 missing value，需对文件夹原生递归算大小）
+        let listScript = """
         tell application "Finder"
-          set tItems to items of trash
-          set cnt to count of tItems
-          set totalBytes to 0
-          repeat with itm in tItems
+          set tList to (get items of trash)
+          set cnt to count of tList
+          set outLines to (cnt as text)
+          repeat with i from 1 to cnt
+            set itm to item i of tList
+            set p to ""
             try
-              set sz to physical size of itm
-              if sz is missing value then set sz to size of itm
-              if sz is not missing value then set totalBytes to totalBytes + sz
+              set p to POSIX path of (itm as alias)
             end try
+            set szVal to "-1"
+            try
+              set ps to physical size of itm
+              if ps is missing value then set ps to size of itm
+              if ps is not missing value then set szVal to (ps as text)
+            end try
+            set outLines to outLines & linefeed & p & tab & szVal
           end repeat
-          return (cnt as text) & "|" & (totalBytes as text)
+          return outLines
         end tell
         """
-        let out = ShellRunner.run("/usr/bin/osascript", args: ["-e", script], timeout: 4.0)
+        let out = ShellRunner.run("/usr/bin/osascript", args: ["-e", listScript], timeout: 5.0)
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        let parts = out.split(separator: "|")
-        if parts.count == 2 {
-            let cnt = Int(parts[0]) ?? 0
-            let bytes = Int64(Double(parts[1]) ?? 0)
-            return (max(0, bytes), max(0, cnt))
+        let lines = out.split(whereSeparator: \.isNewline).map(String.init)
+        guard let firstLine = lines.first, let cnt = Int(firstLine.trimmingCharacters(in: .whitespaces)) else {
+            return (0, 0)
         }
-        return (0, 0)
+        guard cnt > 0 else { return (0, 0) }
+
+        var totalBytes: Int64 = 0
+        var unresolvedCount = 0
+        for line in lines.dropFirst() {
+            let cols = line.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false)
+            let path = cols.first.map(String.init) ?? ""
+            let szStr = cols.count > 1 ? String(cols[1]).trimmingCharacters(in: .whitespaces) : "-1"
+            if let directBytes = Double(szStr), directBytes >= 0 {
+                totalBytes += Int64(directBytes)
+            } else if !path.isEmpty {
+                let sz = allocatedDiskSize(of: URL(fileURLWithPath: path), fm: fm)
+                if sz > 0 {
+                    totalBytes += sz
+                } else {
+                    unresolvedCount += 1
+                }
+            }
+        }
+
+        // 兜底：若存在子路径亦受权限限制导致原生递归为 0，则直接用 Finder entire contents 汇总真实物理体积
+        if totalBytes == 0 && unresolvedCount > 0 {
+            let fallbackScript = """
+            tell application "Finder"
+              set tList to (get items of trash)
+              set totalBytes to 0
+              repeat with i from 1 to (count of tList)
+                set itm to item i of tList
+                try
+                  set szList to (get physical size of every file of entire contents of itm)
+                  repeat with s in szList
+                    if s is not missing value then set totalBytes to totalBytes + s
+                  end repeat
+                end try
+              end repeat
+              return (totalBytes as text)
+            end tell
+            """
+            let fbOut = ShellRunner.run("/usr/bin/osascript", args: ["-e", fallbackScript], timeout: 8.0)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if let fbBytes = Double(fbOut), fbBytes > 0 {
+                totalBytes = Int64(fbBytes)
+            }
+        }
+
+        return (max(0, totalBytes), cnt)
     }
 
     @discardableResult
@@ -329,7 +404,7 @@ final class SystemMonitor: ObservableObject {
 
     private let procIconCache: NSCache<NSString, NSImage> = {
         let c = NSCache<NSString, NSImage>()
-        c.countLimit = 80
+        c.countLimit = 20
         return c
     }()
 
@@ -337,13 +412,12 @@ final class SystemMonitor: ObservableObject {
         if let appPath = proc.appPath {
             let key = appPath as NSString
             if let cached = procIconCache.object(forKey: key) { return cached }
-            let img = NSWorkspace.shared.icon(forFile: appPath)
-            img.size = NSSize(width: 24, height: 24)
+            let img = NSImage.lightweightIcon(forFile: appPath, pixelSize: 48)
             procIconCache.setObject(img, forKey: key)
             return img
         }
         if let running = NSRunningApplication(processIdentifier: proc.pid), let img = running.icon {
-            return img
+            return img.downsampledBitmap(maxPixel: 48)
         }
         return nil
     }

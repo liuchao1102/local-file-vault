@@ -495,13 +495,14 @@ struct FloatingStickyNoteWindowView: View {
             VisualEffectBackdrop(isDark: isDark)
                 .allowsHitTesting(false)
             (isDark
-             ? Color(red: 0.08, green: 0.09, blue: 0.13).opacity(0.45)
-             : Color.white.opacity(0.68))
+             ? LinearGradient(colors: [Color(red: 0.115, green: 0.125, blue: 0.158).opacity(0.92), Color(red: 0.076, green: 0.084, blue: 0.108).opacity(0.92)], startPoint: .top, endPoint: .bottom)
+             : LinearGradient(colors: [Color.white.opacity(0.96), Color(red: 0.976, green: 0.982, blue: 0.994).opacity(0.96)], startPoint: .top, endPoint: .bottom))
                 .allowsHitTesting(false)
-            LinearGradient(
-                colors: [palette.accent.opacity(isDark ? 0.22 : 0.18), palette.accent.opacity(0.03)],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
+            RadialGradient(
+                colors: [palette.accent.opacity(isDark ? 0.22 : 0.14), Color.clear],
+                center: .top,
+                startRadius: 8,
+                endRadius: 190
             )
             .allowsHitTesting(false)
 
@@ -511,23 +512,25 @@ struct FloatingStickyNoteWindowView: View {
                     WindowDragHandleArea()
                     HStack(spacing: 6) {
                         Capsule()
-                            .fill(palette.accent.opacity(isDark ? 0.65 : 0.72))
-                            .frame(width: 34, height: 3.5)
+                            .fill(palette.accent.opacity(isDark ? 0.78 : 0.82))
+                            .frame(width: 36, height: 3.5)
+                            .shadow(color: palette.accent.opacity(0.45), radius: 3)
                     }
                     .allowsHitTesting(false)
                 }
-                .frame(height: 18)
+                .frame(height: 19)
                 .frame(maxWidth: .infinity)
                 .help("按住此处拖动便签位置")
 
-                VStack(spacing: 7) {
+                VStack(spacing: 8) {
                     // 标题栏（空隙处同样支持拖动）+ 色标点 + 关闭按钮
                     ZStack {
                         WindowDragHandleArea()
-                        HStack(spacing: 6) {
+                        HStack(spacing: 6.5) {
                             Circle()
                                 .fill(palette.accent)
                                 .frame(width: 8, height: 8)
+                                .shadow(color: palette.accent.opacity(0.65), radius: 3)
                                 .allowsHitTesting(false)
 
                             NativeNoteTitleField(
@@ -535,31 +538,33 @@ struct FloatingStickyNoteWindowView: View {
                                 text: note.title,
                                 placeholder: "标题",
                                 isDark: isDark,
-                                fontSize: 12.5
+                                fontSize: 12.8
                             ) { newTitle in
                                 manager.updateNote(id: noteId, title: newTitle)
                             }
                             .frame(height: 20)
 
                             // 快速换色点
-                            HStack(spacing: 4) {
+                            HStack(spacing: 4.5) {
                                 ForEach(StickyNotePalette.allCases, id: \.rawValue) { p in
                                     Button {
                                         manager.updateNote(id: noteId, colorKey: p.rawValue)
                                     } label: {
                                         Circle()
                                             .fill(p.accent)
-                                            .frame(width: note.colorKey == p.rawValue ? 9 : 7, height: note.colorKey == p.rawValue ? 9 : 7)
-                                            .overlay(Circle().stroke(Color.white.opacity(note.colorKey == p.rawValue ? 0.9 : 0), lineWidth: 1))
+                                            .frame(width: note.colorKey == p.rawValue ? 9.5 : 7, height: note.colorKey == p.rawValue ? 9.5 : 7)
+                                            .overlay(Circle().stroke(Color.white.opacity(note.colorKey == p.rawValue ? 0.92 : 0), lineWidth: 1.2))
                                     }
                                     .buttonStyle(.plain)
                                 }
                             }
 
                             Button(action: onClose) {
-                                Image(systemName: "xmark.circle.fill")
-                                    .font(.system(size: 13.5))
-                                    .foregroundColor(.secondary.opacity(0.8))
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 8.8, weight: .bold))
+                                    .foregroundColor(.secondary)
+                                    .frame(width: 20, height: 20)
+                                    .background(Circle().fill(isDark ? Color.white.opacity(0.09) : Color.black.opacity(0.06)))
                             }
                             .buttonStyle(.plain)
                             .help("关闭桌面悬浮（内容保留在 Vault Bar 便签中）")
@@ -568,8 +573,8 @@ struct FloatingStickyNoteWindowView: View {
                     .frame(height: 22)
 
                     Rectangle()
-                        .fill(palette.accent.opacity(0.24))
-                        .frame(height: 0.6)
+                        .fill(palette.accent.opacity(0.28))
+                        .frame(height: 0.65)
 
                     NativeNoteTextView(
                         noteId: noteId,
@@ -580,16 +585,30 @@ struct FloatingStickyNoteWindowView: View {
                         manager.updateNote(id: noteId, content: newContent)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .fill(isDark ? Color(red: 0.056, green: 0.062, blue: 0.082).opacity(0.86) : Color(red: 0.952, green: 0.958, blue: 0.974))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .stroke(isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.05), lineWidth: 0.55)
+                            .allowsHitTesting(false)
+                    )
                 }
                 .padding(.horizontal, 12)
                 .padding(.bottom, 12)
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .stroke(
-                    LinearGradient(colors: [palette.accent.opacity(0.45), Color.white.opacity(0.08)], startPoint: .topLeading, endPoint: .bottomTrailing),
+                    LinearGradient(
+                        colors: isDark ? [palette.accent.opacity(0.45), Color.white.opacity(0.10)] : [Color.white, palette.accent.opacity(0.26)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
                     lineWidth: 0.85
                 )
                 .allowsHitTesting(false)

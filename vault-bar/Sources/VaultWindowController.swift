@@ -1,5 +1,6 @@
 import Cocoa
 import WebKit
+import Darwin
 
 final class FramelessVaultWindow: NSWindow {
     override func layoutIfNeeded() {
@@ -34,9 +35,18 @@ final class VaultWindowController: NSObject, NSWindowDelegate, WKUIDelegate, WKN
     private var window: FramelessVaultWindow?
     private var webView: WKWebView?
     private var unifiedToolbar: NSToolbar?
+    private var previewWindow: FramelessVaultWindow?
+    private var previewWebView: WKWebView?
+    private var previewToolbar: NSToolbar?
     private var serverProcess: Process?
     private var serverOwnedByApp = false
     private var mainMenuInstalled = false
+    var onWindowClosed: (() -> Void)?
+
+    var isWindowOpen: Bool {
+        if Thread.isMainThread { return window != nil || previewWindow != nil }
+        return DispatchQueue.main.sync { window != nil || previewWindow != nil }
+    }
 
     private let baseURLString = "http://127.0.0.1:7788"
     private let launchURLString = "http://127.0.0.1:7788/?app=1"
@@ -59,6 +69,120 @@ final class VaultWindowController: NSObject, NSWindowDelegate, WKUIDelegate, WKN
         }
     }
 
+    /// 独立弹出 Vault 单文件预览/编辑页（不打开 3D Vault 主界面；复用窗口 0ms 切换文件，关闭即释放 WebContent 与本地服务）
+    func openStandalonePreview(itemId: String, title: String) {
+        DispatchQueue.main.async {
+            NSApp.setActivationPolicy(.regular)
+            self.installMainMenuIfNeeded()
+
+            let encodedId = itemId.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? itemId
+            let targetURLStr = "\(self.baseURLString)/?app=1&standalonePreview=\(encodedId)"
+
+            if let pWin = self.previewWindow, let pWv = self.previewWebView {
+                pWin.makeKeyAndOrderFront(nil)
+                pWin.positionTrafficLights()
+                NSApp.activate(ignoringOtherApps: true)
+                let escaped = itemId
+                    .replacingOccurrences(of: "\\", with: "\\\\")
+                    .replacingOccurrences(of: "'", with: "\\'")
+                pWv.evaluateJavaScript("if (typeof window.vaultOpenStandalonePreview === 'function') { window.vaultOpenStandalonePreview('\(escaped)'); true; } else { false; }") { ok, err in
+                    if err != nil || (ok as? Bool) != true, let url = URL(string: targetURLStr) {
+                        DispatchQueue.main.async {
+                            pWv.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
+                        }
+                    }
+                }
+                return
+            }
+
+            self.createAndShowStandalonePreviewWindow()
+            self.ensureServerRunning { [weak self] ok in
+                DispatchQueue.main.async {
+                    guard let self = self, let pWv = self.previewWebView else { return }
+                    if ok, let url = URL(string: targetURLStr) {
+                        pWv.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
+                    } else {
+                        pWv.loadHTMLString("<html><body style='background:#0b0d12;color:#f5f5f7;font-family:-apple-system;display:flex;align-items:center;justify-content:center;height:100vh'>无法启动本地 Vault 预览服务，请检查端口 7788。</body></html>", baseURL: nil)
+                    }
+                }
+            }
+        }
+    }
+
+    private func createAndShowStandalonePreviewWindow() {
+        let screenFrame = activeScreen()?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let width = round(min(1040, max(820, screenFrame.width * 0.66)))
+        let height = round(min(740, max(560, screenFrame.height * 0.72)))
+        let frame = NSRect(
+            x: round(screenFrame.origin.x + (screenFrame.width - width) / 2.0),
+            y: round(screenFrame.origin.y + (screenFrame.height - height) / 2.0),
+            width: width,
+            height: height
+        )
+
+        let style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+        let win = FramelessVaultWindow(contentRect: frame, styleMask: style, backing: .buffered, defer: false)
+        win.title = ""
+        win.titleVisibility = .hidden
+        win.titlebarAppearsTransparent = true
+        win.minSize = NSSize(width: 680, height: 480)
+        win.isReleasedWhenClosed = false
+        win.delegate = self
+        win.backgroundColor = NSColor(calibratedRed: 0.055, green: 0.062, blue: 0.088, alpha: 1.0)
+        win.appearance = NSAppearance(named: .darkAqua)
+        win.collectionBehavior = [.fullScreenPrimary]
+
+        let tb = NSToolbar(identifier: "VaultStandalonePreviewToolbar")
+        tb.delegate = self
+        tb.displayMode = .iconOnly
+        win.toolbar = tb
+        win.toolbarStyle = .unified
+        previewToolbar = tb
+
+        let userContent = WKUserContentController()
+        userContent.add(self, name: "vaultWindow")
+        let bootScript = WKUserScript(
+            source: "document.documentElement.classList.add('mac-app', 'vault-standalone-preview');",
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true
+        )
+        userContent.addUserScript(bootScript)
+
+        let config = WKWebViewConfiguration()
+        config.userContentController = userContent
+        let debugEnabled = ProcessInfo.processInfo.environment["VAULT_DEBUG"] == "1"
+        config.preferences.setValue(debugEnabled, forKey: "developerExtrasEnabled")
+        config.websiteDataStore = .default()
+
+        guard let contentView = win.contentView else { return }
+        let wv = WKWebView(frame: contentView.bounds, configuration: config)
+        wv.translatesAutoresizingMaskIntoConstraints = false
+        wv.uiDelegate = self
+        wv.navigationDelegate = self
+        wv.setValue(false, forKey: "drawsBackground")
+
+        contentView.addSubview(wv)
+        NSLayoutConstraint.activate([
+            wv.topAnchor.constraint(equalTo: contentView.topAnchor),
+            wv.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            wv.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            wv.trailingAnchor.constraint(equalTo: contentView.trailingAnchor)
+        ])
+
+        self.previewWindow = win
+        self.previewWebView = wv
+        loadBootPlaceholder(in: wv)
+
+        centerWindowOnActiveScreen(win)
+        win.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, let w = self.previewWindow else { return }
+            self.centerWindowOnActiveScreen(w)
+            w.positionTrafficLights()
+        }
+    }
+
     func ensureServerRunning(completion: @escaping (Bool) -> Void) {
         checkServerAlive { [weak self] alive in
             if alive {
@@ -70,41 +194,127 @@ final class VaultWindowController: NSObject, NSWindowDelegate, WKUIDelegate, WKN
     }
 
     func shutdownOwnedServer() {
-        if serverOwnedByApp, let proc = serverProcess, proc.isRunning {
-            proc.terminate()
-        }
-        serverProcess = nil
-        serverOwnedByApp = false
+        shutdownServerCompletely()
     }
 
-    // MARK: - Window Lifecycle（关闭 Vault 主窗口时彻底释放 WKWebView 内存，保留顶部菜单栏常驻）
-    func windowWillClose(_ notification: Notification) {
-        if let wv = webView {
-            wv.configuration.userContentController.removeScriptMessageHandler(forName: "vaultWindow")
-            wv.stopLoading()
-            wv.loadHTMLString("", baseURL: nil)
-            wv.removeFromSuperview()
+    func shutdownOwnedServerIfWindowClosed() {
+        DispatchQueue.main.async {
+            guard self.window == nil && self.previewWindow == nil else { return }
+            self.shutdownServerCompletely()
         }
-        webView = nil
-        window?.delegate = nil
-        window = nil
-        unifiedToolbar = nil
+    }
+
+    /// 彻底关闭本地 :7788 Node 服务（包含本实例启动的进程及任何残留的 Vault Bar 孤儿 node 进程）
+    private func shutdownServerCompletely() {
+        let ownedProc = serverProcess
+        let owned = serverOwnedByApp
+        serverProcess = nil
+        serverOwnedByApp = false
+
+        DispatchQueue.global(qos: .utility).async {
+            if owned, let proc = ownedProc, proc.isRunning {
+                let pid = proc.processIdentifier
+                proc.terminate()
+                let deadline = Date().addingTimeInterval(0.45)
+                while proc.isRunning && Date() < deadline {
+                    Thread.sleep(forTimeInterval: 0.04)
+                }
+                if proc.isRunning {
+                    kill(pid, SIGKILL)
+                }
+            }
+
+            // 兜底检查 7788 监听进程：仅当确认属于 Vault Bar / local-file-vault 的 node 服务时才清理，绝不误杀其他进程
+            let lsofOut = ShellRunner.run("/usr/sbin/lsof", args: ["-nP", "-iTCP:7788", "-sTCP:LISTEN", "-t"], timeout: 1.5)
+            let pids = lsofOut.split(whereSeparator: \.isNewline).compactMap { Int32($0.trimmingCharacters(in: .whitespaces)) }
+            for pid in pids where pid > 1 {
+                let cmd = ShellRunner.run("/bin/ps", args: ["-p", "\(pid)", "-o", "command="], timeout: 1.5)
+                if cmd.contains("Vault Bar.app") || (cmd.contains("local-file-vault") && cmd.contains("server.js")) || cmd.contains("Resources/server/server.js") {
+                    kill(pid, SIGTERM)
+                    usleep(180_000)
+                    if kill(pid, 0) == 0 {
+                        kill(pid, SIGKILL)
+                    }
+                }
+            }
+            malloc_zone_pressure_relief(nil, 0)
+        }
+    }
+
+    // MARK: - Window Lifecycle（关闭 Vault 主窗口 / 独立预览窗时彻底释放 WKWebView 进程，全部关闭后立即关停 :7788 服务）
+    func windowWillClose(_ notification: Notification) {
+        let closingWin = notification.object as? NSWindow
+        let isPreview = (closingWin != nil && closingWin === previewWindow)
+
+        if isPreview {
+            if let wv = previewWebView {
+                wv.uiDelegate = nil
+                wv.navigationDelegate = nil
+                wv.configuration.userContentController.removeScriptMessageHandler(forName: "vaultWindow")
+                wv.configuration.userContentController.removeAllUserScripts()
+                wv.stopLoading()
+                wv.loadHTMLString("", baseURL: nil)
+                wv.removeFromSuperview()
+            }
+            previewWebView = nil
+            previewWindow?.contentView = nil
+            previewWindow?.delegate = nil
+            previewWindow = nil
+            previewToolbar = nil
+        } else {
+            if let wv = webView {
+                wv.uiDelegate = nil
+                wv.navigationDelegate = nil
+                wv.configuration.userContentController.removeScriptMessageHandler(forName: "vaultWindow")
+                wv.configuration.userContentController.removeAllUserScripts()
+                wv.stopLoading()
+                wv.loadHTMLString("", baseURL: nil)
+                wv.removeFromSuperview()
+            }
+            webView = nil
+            window?.contentView = nil
+            window?.delegate = nil
+            window = nil
+            unifiedToolbar = nil
+        }
+
+        let cacheTypes: Set<String> = [
+            WKWebsiteDataTypeMemoryCache,
+            WKWebsiteDataTypeDiskCache,
+            WKWebsiteDataTypeFetchCache
+        ]
+        WKWebsiteDataStore.default().removeData(ofTypes: cacheTypes, modifiedSince: .distantPast) {}
         URLCache.shared.removeAllCachedResponses()
 
-        // 切回纯顶栏模式（从 Dock 隐藏，极低常驻内存）
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
-            if self.window == nil {
-                NSApp.setActivationPolicy(.accessory)
+        // 仅当主窗口与独立预览窗都已关闭时，才关停 :7788 服务并切回纯顶栏极低内存模式
+        if window == nil && previewWindow == nil {
+            shutdownServerCompletely()
+            onWindowClosed?()
+
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                if self.window == nil && self.previewWindow == nil {
+                    NSApp.setActivationPolicy(.accessory)
+                    malloc_zone_pressure_relief(nil, 0)
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                if self.window == nil && self.previewWindow == nil {
+                    malloc_zone_pressure_relief(nil, 0)
+                }
+            }
+        } else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                malloc_zone_pressure_relief(nil, 0)
             }
         }
     }
 
     func windowDidResize(_ notification: Notification) {
-        window?.positionTrafficLights()
+        (notification.object as? FramelessVaultWindow)?.positionTrafficLights()
     }
 
     func windowDidEndLiveResize(_ notification: Notification) {
-        window?.positionTrafficLights()
+        (notification.object as? FramelessVaultWindow)?.positionTrafficLights()
     }
 
     func windowDidMiniaturize(_ notification: Notification) {
@@ -112,7 +322,7 @@ final class VaultWindowController: NSObject, NSWindowDelegate, WKUIDelegate, WKN
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
-        window?.positionTrafficLights()
+        (notification.object as? FramelessVaultWindow)?.positionTrafficLights()
     }
 
     func window(
@@ -305,18 +515,21 @@ final class VaultWindowController: NSObject, NSWindowDelegate, WKUIDelegate, WKN
 
     // MARK: - WKScriptMessageHandler
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard message.name == "vaultWindow", let cmd = message.body as? String, let win = window else { return }
+        guard message.name == "vaultWindow", let cmd = message.body as? String else { return }
+        let targetWin: FramelessVaultWindow? = (message.webView === previewWebView) ? previewWindow : window
         switch cmd {
         case "drag":
-            if let event = NSApp.currentEvent { win.performDrag(with: event) }
+            if let event = NSApp.currentEvent { targetWin?.performDrag(with: event) }
         case "zoom":
-            win.performZoom(nil)
+            targetWin?.performZoom(nil)
+        case "close-standalone":
+            previewWindow?.performClose(nil)
         case "theme:light":
-            win.appearance = NSAppearance(named: .aqua)
-            win.backgroundColor = NSColor(calibratedRed: 0.922, green: 0.929, blue: 0.949, alpha: 1.0)
+            targetWin?.appearance = NSAppearance(named: .aqua)
+            targetWin?.backgroundColor = NSColor(calibratedRed: 0.922, green: 0.929, blue: 0.949, alpha: 1.0)
         case "theme:dark":
-            win.appearance = NSAppearance(named: .darkAqua)
-            win.backgroundColor = NSColor(calibratedRed: 0.045, green: 0.05, blue: 0.068, alpha: 1.0)
+            targetWin?.appearance = NSAppearance(named: .darkAqua)
+            targetWin?.backgroundColor = NSColor(calibratedRed: 0.045, green: 0.05, blue: 0.068, alpha: 1.0)
         default:
             break
         }
@@ -440,7 +653,7 @@ final class VaultWindowController: NSObject, NSWindowDelegate, WKUIDelegate, WKN
         }
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: nodePath)
-        proc.arguments = ["--max-old-space-size=256", "--optimize-for-size", "--no-compilation-cache", resolved.path]
+        proc.arguments = ["--max-old-space-size=128", "--optimize-for-size", "--no-compilation-cache", resolved.path]
         proc.currentDirectoryURL = URL(fileURLWithPath: resolved.path).deletingLastPathComponent()
 
         var env = ProcessInfo.processInfo.environment

@@ -2,8 +2,11 @@ import Foundation
 import AppKit
 import SwiftUI
 import Vision
+import ImageIO
 import IOKit.pwr_mgt
 import CoreImage
+import CoreWLAN
+import IOBluetooth
 import Darwin
 
 enum ShellRunner {
@@ -12,20 +15,37 @@ enum ShellRunner {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: executable)
         proc.arguments = args
-        let pipe = Pipe()
-        proc.standardOutput = pipe
-        proc.standardError = Pipe()
+        let outPipe = Pipe()
+        let errPipe = Pipe()
+        proc.standardOutput = outPipe
+        proc.standardError = errPipe
+        defer {
+            try? outPipe.fileHandleForReading.close()
+            try? outPipe.fileHandleForWriting.close()
+            try? errPipe.fileHandleForReading.close()
+            try? errPipe.fileHandleForWriting.close()
+        }
         do {
             try proc.run()
             var outputData = Data()
             let readGroup = DispatchGroup()
             readGroup.enter()
             DispatchQueue.global(qos: .utility).async {
-                outputData = pipe.fileHandleForReading.readDataToEndOfFile()
+                outputData = outPipe.fileHandleForReading.readDataToEndOfFile()
                 readGroup.leave()
             }
             if readGroup.wait(timeout: .now() + timeout) == .timedOut {
-                if proc.isRunning { proc.terminate() }
+                if proc.isRunning {
+                    let pid = proc.processIdentifier
+                    proc.terminate()
+                    let deadline = Date().addingTimeInterval(0.3)
+                    while proc.isRunning && Date() < deadline {
+                        Thread.sleep(forTimeInterval: 0.03)
+                    }
+                    if proc.isRunning {
+                        kill(pid, SIGKILL)
+                    }
+                }
             }
             if proc.isRunning { proc.waitUntilExit() }
             return String(data: outputData, encoding: .utf8) ?? ""
@@ -43,6 +63,46 @@ struct ListeningPort: Identifiable, Hashable {
     var id: String { "\(pid)-\(port)-\(address)" }
 }
 
+struct WiFiNetworkItem: Identifiable, Hashable {
+    let ssid: String
+    let rssi: Int
+    let isSecured: Bool
+    let isCurrent: Bool
+    let isKnown: Bool
+    var id: String { ssid }
+}
+
+enum AirDropMode: String, CaseIterable, Equatable {
+    case off = "Off"
+    case contactsOnly = "Contacts Only"
+    case everyone = "Everyone"
+
+    var title: String {
+        switch self {
+        case .off:          return "接收关闭"
+        case .contactsOnly: return "仅限联系人"
+        case .everyone:     return "所有人"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .off:          return "关闭后附近设备无法通过隔空投送发现此 Mac"
+        case .contactsOnly: return "仅通讯录中的联系人可发现此 Mac"
+        case .everyone:     return "附近的所有 Apple 设备均可发现此 Mac"
+        }
+    }
+}
+
+struct PairedBluetoothItem: Identifiable, Hashable {
+    let address: String
+    let name: String
+    let isConnected: Bool
+    let icon: String
+    let batteryPercent: Int?
+    var id: String { address }
+}
+
 final class SystemActions: ObservableObject {
     @Published var keepAwakeMode: String = "off" // "off" | "30m" | "2h" | "forever"
     @Published var keepAwakeUntil: Date? = nil
@@ -50,6 +110,16 @@ final class SystemActions: ObservableObject {
     @Published var showHiddenFiles: Bool = false
     @Published var isDarkAppearance: Bool = true
     @Published var isMuted: Bool = false
+    @Published var wifiEnabled: Bool = true
+    @Published var wifiName: String = ""
+    @Published var bluetoothEnabled: Bool = true
+    @Published var airDropMode: AirDropMode = .contactsOnly
+    var airDropEnabled: Bool { airDropMode != .off }
+    @Published var scannedWiFiNetworks: [WiFiNetworkItem] = []
+    @Published var isScanningWiFi: Bool = false
+    @Published var connectingWiFiSSID: String? = nil
+    @Published var pairedBluetoothDevices: [PairedBluetoothItem] = []
+    @Published var togglingBTAddress: String? = nil
     @Published var launchAtLogin: Bool = false
     @Published var pickedColors: [String] = []
     @Published var localIP: String = "未连接"
@@ -132,11 +202,24 @@ final class SystemActions: ObservableObject {
     private var translateRequestSeq: Int = 0
     private var translateDebounceWork: DispatchWorkItem?
     private var ocrResultPanel: NSPanel?
+    private var ocrProgressPanel: NSPanel?
+    private var ocrKeyMonitor: Any?
+    private var translatorPanel: NSPanel?
+    private var translatorKeyMonitor: Any?
+    private var floatingToastPanel: NSPanel?
+    private var isCapturingScreen: Bool = false
+    weak var defaultClipboard: ClipboardManager?
 
     private var assertionID: IOPMAssertionID = 0
     private var awakeTimer: Timer?
     private var sharedSecTimer: Timer?
     private var toastTimer: Timer?
+    private var finderSyncTimer: Timer?
+    private var appActivateObserver: NSObjectProtocol?
+    private var isPanelCurrentlyVisible: Bool = false
+    private var hasActiveControlWidgets: Bool = false
+    private var lastActiveAirDropMode: AirDropMode = .everyone
+    private var lastConnectedSSID: String = ""
 
     private var launchAgentURL: URL {
         FileManager.default.homeDirectoryForCurrentUser
@@ -145,30 +228,209 @@ final class SystemActions: ObservableObject {
 
     init() {
         loadDailyWellnessState()
+        syncFinderPrefsQuick()
         refreshStates()
+        appActivateObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.syncFinderPrefsQuick()
+        }
     }
 
     deinit {
+        if let obs = appActivateObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(obs)
+        }
+        finderSyncTimer?.invalidate()
         disableKeepAwake()
+    }
+
+    /// 零子进程实时读取 Finder 偏好（双向同步 Cmd+Shift+. 与桌面图标状态）
+    private func readFinderBoolPref(_ key: String, defaultValue: Bool) -> Bool {
+        let domain = "com.apple.finder" as CFString
+        CFPreferencesAppSynchronize(domain)
+        guard let raw = CFPreferencesCopyAppValue(key as CFString, domain) else { return defaultValue }
+        if let b = raw as? Bool { return b }
+        if let n = raw as? NSNumber { return n.boolValue }
+        if let s = raw as? String {
+            let lower = s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if lower == "1" || lower == "true" || lower == "yes" { return true }
+            if lower == "0" || lower == "false" || lower == "no" { return false }
+        }
+        return defaultValue
+    }
+
+    /// 零子进程实时读取隔空投送（com.apple.sharingd DiscoverableMode）状态
+    private func readAirDropModePref() -> AirDropMode {
+        let domain = "com.apple.sharingd" as CFString
+        CFPreferencesAppSynchronize(domain)
+        if let raw = CFPreferencesCopyAppValue("DiscoverableMode" as CFString, domain) as? String {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.caseInsensitiveCompare("Off") == .orderedSame { return .off }
+            if trimmed.caseInsensitiveCompare("Everyone") == .orderedSame { return .everyone }
+            if trimmed.caseInsensitiveCompare("Contacts Only") == .orderedSame { return .contactsOnly }
+        }
+        return .contactsOnly
+    }
+
+    func syncFinderPrefsQuick() {
+        let showHidden = readFinderBoolPref("AppleShowAllFiles", defaultValue: false)
+        let createDesk = readFinderBoolPref("CreateDesktop", defaultValue: true)
+        let deskHidden = !createDesk
+        let wifiIface = CWWiFiClient.shared().interface()
+        let wifiOn = wifiIface?.powerOn() ?? true
+        let ssid = wifiIface?.ssid() ?? ""
+        let btOn = (IOBluetoothHostController.default()?.powerState.rawValue ?? 1) != 0
+        let adMode = readAirDropModePref()
+        let apply = {
+            if self.showHiddenFiles != showHidden { self.showHiddenFiles = showHidden }
+            if self.desktopHidden != deskHidden { self.desktopHidden = deskHidden }
+            if self.wifiEnabled != wifiOn { self.wifiEnabled = wifiOn }
+            if !wifiOn {
+                if !self.wifiName.isEmpty { self.wifiName = "" }
+            } else if !ssid.isEmpty && self.wifiName != ssid {
+                self.wifiName = ssid
+            }
+            if self.bluetoothEnabled != btOn { self.bluetoothEnabled = btOn }
+            if self.airDropMode != adMode {
+                self.airDropMode = adMode
+                if adMode != .off { self.lastActiveAirDropMode = adMode }
+            }
+        }
+        if Thread.isMainThread {
+            apply()
+        } else {
+            DispatchQueue.main.async(execute: apply)
+        }
+    }
+
+    /// 面板展开或桌面控制小组件存活期间按轻量零子进程轮询系统开关状态，全部关闭后停表零功耗
+    func setPanelVisible(_ visible: Bool) {
+        isPanelCurrentlyVisible = visible
+        updateQuickSyncTimer()
+    }
+
+    func setControlWidgetsActive(_ active: Bool) {
+        hasActiveControlWidgets = active
+        updateQuickSyncTimer()
+    }
+
+    private func updateQuickSyncTimer() {
+        finderSyncTimer?.invalidate()
+        finderSyncTimer = nil
+        guard isPanelCurrentlyVisible || hasActiveControlWidgets else { return }
+        syncFinderPrefsQuick()
+        let interval: TimeInterval = isPanelCurrentlyVisible ? 1.3 : 2.5
+        let t = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
+            self?.syncFinderPrefsQuick()
+        }
+        t.tolerance = 0.4
+        finderSyncTimer = t
+    }
+
+    /// 空闲内存回收：释放临时监听端口列表、扫描 Wi-Fi 列表与过大翻译缓存
+    func reclaimIdleMemory() {
+        DispatchQueue.main.async {
+            if !self.listeningPorts.isEmpty {
+                self.listeningPorts.removeAll(keepingCapacity: false)
+            }
+            if !self.scannedWiFiNetworks.isEmpty {
+                self.scannedWiFiNetworks.removeAll(keepingCapacity: false)
+            }
+            if self.translateCache.count > 12 {
+                self.translateCache.removeAll(keepingCapacity: false)
+            }
+        }
+    }
+
+    /// 按鼠标当前所在的显示器返回目标屏幕（多屏下 OCR/翻译/HUD 弹窗始终出现在当前操作屏）
+    private func activePointerScreen() -> NSScreen {
+        let mouse = NSEvent.mouseLocation
+        if let hit = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }) {
+            return hit
+        }
+        return NSScreen.main ?? NSScreen.screens.first!
+    }
+
+    func applyFloatingPanelsAppearance(isDark: Bool) {
+        let app = NSAppearance(named: isDark ? .darkAqua : .aqua)
+        ocrResultPanel?.appearance = app
+        translatorPanel?.appearance = app
+        floatingToastPanel?.appearance = app
+    }
+
+    private func dismissFloatingToastPanel() {
+        if let p = floatingToastPanel {
+            p.orderOut(nil)
+            p.contentViewController = nil
+            floatingToastPanel = nil
+        }
+    }
+
+    private func showFloatingToastHUD(_ msg: String) {
+        dismissFloatingToastPanel()
+        let isDark = isDarkAppearance
+        let view = FloatingHUDToastView(message: msg, isDark: isDark)
+        let hc = NSHostingController(rootView: view)
+        if #available(macOS 13.0, *) {
+            hc.sizingOptions = []
+        }
+        let fitSize: NSSize
+        if #available(macOS 13.0, *) {
+            fitSize = hc.sizeThatFits(in: NSSize(width: 420, height: 48))
+        } else {
+            fitSize = hc.view.fittingSize
+        }
+        let w = min(420, max(160, ceil(fitSize.width) + 6))
+        let h = max(34, ceil(fitSize.height) + 4)
+        let vf = activePointerScreen().visibleFrame
+        let origin = NSPoint(x: round(vf.midX - w / 2), y: round(vf.minY + 46))
+
+        let p = NSPanel(
+            contentRect: NSRect(origin: origin, size: NSSize(width: w, height: h)),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        p.isFloatingPanel = true
+        p.hidesOnDeactivate = false
+        p.ignoresMouseEvents = true
+        p.level = .statusBar
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        p.backgroundColor = .clear
+        p.isOpaque = false
+        p.hasShadow = true
+        p.appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
+        hc.preferredContentSize = NSSize(width: w, height: h)
+        p.contentViewController = hc
+        p.setContentSize(NSSize(width: w, height: h))
+        p.setFrameOrigin(origin)
+        floatingToastPanel = p
+        p.orderFrontRegardless()
     }
 
     func showToast(_ msg: String) {
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
             self.toastMessage = msg
+            if !self.isPanelCurrentlyVisible {
+                self.showFloatingToastHUD(msg)
+            }
             self.toastTimer?.invalidate()
             self.toastTimer = Timer.scheduledTimer(withTimeInterval: 2.6, repeats: false) { [weak self] _ in
                 self?.toastMessage = nil
+                self?.dismissFloatingToastPanel()
             }
         }
     }
 
     func refreshStates() {
+        syncFinderPrefsQuick()
         DispatchQueue.global(qos: .utility).async {
-            let createDesk = ShellRunner.run("/usr/bin/defaults", args: ["read", "com.apple.finder", "CreateDesktop"])
-                .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            let showAll = ShellRunner.run("/usr/bin/defaults", args: ["read", "com.apple.finder", "AppleShowAllFiles"])
-                .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let showAll = self.readFinderBoolPref("AppleShowAllFiles", defaultValue: false)
+            let createDesk = self.readFinderBoolPref("CreateDesktop", defaultValue: true)
             let dark = ShellRunner.run("/usr/bin/defaults", args: ["read", "-g", "AppleInterfaceStyle"])
                 .trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "dark"
             let muted = ShellRunner.run("/usr/bin/osascript", args: ["-e", "output muted of (get volume settings)"])
@@ -178,8 +440,8 @@ final class SystemActions: ObservableObject {
             let autostart = FileManager.default.fileExists(atPath: self.launchAgentURL.path)
 
             DispatchQueue.main.async {
-                self.desktopHidden = (createDesk == "0" || createDesk == "false")
-                self.showHiddenFiles = (showAll == "1" || showAll == "true" || showAll == "yes")
+                self.desktopHidden = !createDesk
+                self.showHiddenFiles = showAll
                 self.isDarkAppearance = dark
                 self.isMuted = muted
                 self.localIP = lan
@@ -189,7 +451,28 @@ final class SystemActions: ObservableObject {
         }
     }
 
-    // MARK: - 防休眠（原生 IOKit IOPMAssertion，零子进程）
+    // MARK: - 防休眠（原生 IOKit IOPMAssertion，支持多档预设与自定义分钟时长，零子进程）
+    var keepAwakeRemainingText: String {
+        guard keepAwakeMode != "off" else { return "当前已关闭" }
+        guard let until = keepAwakeUntil else { return "持续常亮中" }
+        let rem = max(0, Int(until.timeIntervalSinceNow))
+        let h = rem / 3600
+        let m = (rem % 3600) / 60
+        if h > 0 {
+            return "剩余 \(h)小时\(m)分"
+        }
+        return "剩余 \(max(1, m)) 分钟"
+    }
+
+    func setKeepAwakeCustomMinutes(_ minutes: Int) {
+        let clamped = max(1, min(1440, minutes))
+        if clamped % 60 == 0 && clamped >= 60 {
+            setKeepAwake(mode: "\(clamped / 60)h")
+        } else {
+            setKeepAwake(mode: "\(clamped)m")
+        }
+    }
+
     func setKeepAwake(mode: String) {
         disableKeepAwake()
         guard mode != "off" else {
@@ -208,16 +491,19 @@ final class SystemActions: ObservableObject {
             return
         }
         keepAwakeMode = mode
-        if mode == "30m" {
-            let until = Date().addingTimeInterval(30 * 60)
-            keepAwakeUntil = until
-            scheduleAwakeStop(seconds: 30 * 60)
-            showToast("防休眠已开启：30 分钟")
-        } else if mode == "2h" {
-            let until = Date().addingTimeInterval(120 * 60)
-            keepAwakeUntil = until
-            scheduleAwakeStop(seconds: 120 * 60)
-            showToast("防休眠已开启：2 小时")
+        if mode == "forever" {
+            keepAwakeUntil = nil
+            showToast("防休眠已开启：持续常亮")
+        } else if mode.hasSuffix("h"), let hrs = Int(mode.dropLast()), hrs > 0 {
+            let secs = TimeInterval(hrs * 3600)
+            keepAwakeUntil = Date().addingTimeInterval(secs)
+            scheduleAwakeStop(seconds: secs)
+            showToast("防休眠已开启：\(hrs) 小时")
+        } else if mode.hasSuffix("m"), let mins = Int(mode.dropLast()), mins > 0 {
+            let secs = TimeInterval(mins * 60)
+            keepAwakeUntil = Date().addingTimeInterval(secs)
+            scheduleAwakeStop(seconds: secs)
+            showToast("防休眠已开启：\(mins) 分钟")
         } else {
             keepAwakeUntil = nil
             showToast("防休眠已开启：持续常亮")
@@ -245,22 +531,38 @@ final class SystemActions: ObservableObject {
 
     // MARK: - 系统高频开关
     func toggleDesktopIcons() {
-        let nextHidden = !desktopHidden
+        // 先与系统实时对齐，再取反写入，确保双向状态一致
+        let currentHidden = !readFinderBoolPref("CreateDesktop", defaultValue: true)
+        let nextHidden = !currentHidden
         desktopHidden = nextHidden
         DispatchQueue.global(qos: .userInitiated).async {
+            let domain = "com.apple.finder" as CFString
+            CFPreferencesSetAppValue("CreateDesktop" as CFString, (!nextHidden) as CFBoolean, domain)
+            CFPreferencesAppSynchronize(domain)
             ShellRunner.run("/usr/bin/defaults", args: ["write", "com.apple.finder", "CreateDesktop", "-bool", nextHidden ? "false" : "true"])
             ShellRunner.run("/usr/bin/killall", args: ["Finder"])
             self.showToast(nextHidden ? "已隐藏桌面图标（演示模式）" : "已恢复显示桌面图标")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                self.syncFinderPrefsQuick()
+            }
         }
     }
 
     func toggleHiddenFiles() {
-        let nextShow = !showHiddenFiles
+        // 先读取 macOS Finder 当前真实状态再取反，彻底双向同步（兼容访达快捷键 Cmd+Shift+.）
+        let currentShow = readFinderBoolPref("AppleShowAllFiles", defaultValue: false)
+        let nextShow = !currentShow
         showHiddenFiles = nextShow
         DispatchQueue.global(qos: .userInitiated).async {
+            let domain = "com.apple.finder" as CFString
+            CFPreferencesSetAppValue("AppleShowAllFiles" as CFString, nextShow as CFBoolean, domain)
+            CFPreferencesAppSynchronize(domain)
             ShellRunner.run("/usr/bin/defaults", args: ["write", "com.apple.finder", "AppleShowAllFiles", "-bool", nextShow ? "true" : "false"])
             ShellRunner.run("/usr/bin/killall", args: ["Finder"])
             self.showToast(nextShow ? "已显示隐藏文件 (.env / .git)" : "已隐藏系统隐藏文件")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                self.syncFinderPrefsQuick()
+            }
         }
     }
 
@@ -287,6 +589,396 @@ final class SystemActions: ObservableObject {
     func sleepDisplay() {
         DispatchQueue.global(qos: .userInitiated).async {
             ShellRunner.run("/usr/bin/pmset", args: ["displaysleepnow"])
+        }
+    }
+
+    // MARK: - Wi-Fi / 蓝牙 / 隔空投送 / 锁屏（原生 CoreWLAN + IOBluetooth，零常驻开销）
+    func toggleWiFi() {
+        let nextOn = !wifiEnabled
+        wifiEnabled = nextOn
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var ok = false
+            if let iface = CWWiFiClient.shared().interface() {
+                if (try? iface.setPower(nextOn)) != nil {
+                    ok = true
+                } else if let dev = iface.interfaceName, !dev.isEmpty {
+                    let out = ShellRunner.run("/usr/sbin/networksetup", args: ["-setairportpower", dev, nextOn ? "on" : "off"], timeout: 4.0)
+                    ok = !out.lowercased().contains("error")
+                }
+            }
+            if !ok {
+                let fallbackDev = CWWiFiClient.shared().interface()?.interfaceName ?? "en0"
+                _ = ShellRunner.run("/usr/sbin/networksetup", args: ["-setairportpower", fallbackDev, nextOn ? "on" : "off"], timeout: 4.0)
+            }
+            self?.showToast(nextOn ? "已开启 Wi-Fi" : "已关闭 Wi-Fi")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                self?.syncFinderPrefsQuick()
+            }
+        }
+    }
+
+    func toggleBluetooth() {
+        let nextOn = !bluetoothEnabled
+        bluetoothEnabled = nextOn
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var switched = false
+            if let handle = dlopen("/System/Library/Frameworks/IOBluetooth.framework/IOBluetooth", RTLD_LAZY),
+               let sym = dlsym(handle, "IOBluetoothPreferenceSetControllerPowerState") {
+                typealias SetBTFunc = @convention(c) (Int32) -> Void
+                let fn = unsafeBitCast(sym, to: SetBTFunc.self)
+                fn(nextOn ? 1 : 0)
+                switched = true
+            }
+            if switched {
+                self?.showToast(nextOn ? "已开启蓝牙" : "已关闭蓝牙")
+            } else {
+                self?.openBluetoothSettings()
+                self?.showToast("已打开系统蓝牙设置")
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                self?.syncFinderPrefsQuick()
+            }
+        }
+    }
+
+    /// 苹果原生隔空投送开关与可见范围切换（接收关闭 / 仅限联系人 / 所有人）
+    func setAirDropMode(_ mode: AirDropMode) {
+        if mode != .off {
+            lastActiveAirDropMode = mode
+        }
+        airDropMode = mode
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let domain = "com.apple.sharingd" as CFString
+            CFPreferencesSetAppValue("DiscoverableMode" as CFString, mode.rawValue as CFString, domain)
+            CFPreferencesAppSynchronize(domain)
+            _ = ShellRunner.run("/usr/bin/defaults", args: ["write", "com.apple.sharingd", "DiscoverableMode", "-string", mode.rawValue], timeout: 2.5)
+            // 重启 sharingd 使系统控制中心与访达隔空投送立即双向生效
+            _ = ShellRunner.run("/usr/bin/killall", args: ["sharingd"], timeout: 2.0)
+            self?.showToast("隔空投送：\(mode.title)")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                self?.syncFinderPrefsQuick()
+            }
+        }
+    }
+
+    func toggleAirDrop() {
+        if airDropMode == .off {
+            let target = (lastActiveAirDropMode == .off) ? .contactsOnly : lastActiveAirDropMode
+            setAirDropMode(target)
+        } else {
+            setAirDropMode(.off)
+        }
+    }
+
+    func openAirDrop() {
+        openAirDropFinder()
+    }
+
+    func openAirDropFinder() {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            ShellRunner.run("/usr/bin/osascript", args: [
+                "-e", "tell application \"Finder\" to activate",
+                "-e", "tell application \"System Events\" to keystroke \"R\" using {command down, shift down}"
+            ], timeout: 2.5)
+            self?.showToast("已在访达中打开隔空投送")
+        }
+    }
+
+    func openAirDropSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.AirDrop-Handoff-Settings.extension") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    func lockScreen() {
+        DispatchQueue.global(qos: .userInitiated).async {
+            // 通过原生 SACLockScreenImmediate 立即安全锁屏（失败回退 Ctrl+Cmd+Q）
+            if let handle = dlopen("/System/Library/PrivateFrameworks/login.framework/Versions/Current/login", RTLD_LAZY),
+               let sym = dlsym(handle, "SACLockScreenImmediate") {
+                typealias LockFn = @convention(c) () -> Void
+                let fn = unsafeBitCast(sym, to: LockFn.self)
+                fn()
+                return
+            }
+            ShellRunner.run("/usr/bin/osascript", args: [
+                "-e", "tell application \"System Events\" to keystroke \"q\" using {control down, command down}"
+            ], timeout: 2.5)
+        }
+    }
+
+    func openWiFiSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.wifi-settings-extension") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    func openBluetoothSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.BluetoothSettings") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    // MARK: - Wi-Fi 列表扫描与一键切换（CoreWLAN + networksetup 回退）
+    private var cachedCWNetworks: [String: CWNetwork] = [:]
+
+    func scanWiFiNetworks() {
+        guard !isScanningWiFi else { return }
+        DispatchQueue.main.async { self.isScanningWiFi = true }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self = self else { return }
+            let iface = CWWiFiClient.shared().interface()
+            let powerOn = iface?.powerOn() ?? false
+            var currentSSID = iface?.ssid() ?? ""
+            if currentSSID.isEmpty, let dev = iface?.interfaceName {
+                let sumOut = ShellRunner.run("/usr/sbin/ipconfig", args: ["getsummary", dev], timeout: 2.0)
+                for line in sumOut.split(whereSeparator: \.isNewline) {
+                    let trimmed = line.trimmingCharacters(in: .whitespaces)
+                    if trimmed.hasPrefix("SSID :") {
+                        let candidate = trimmed.replacingOccurrences(of: "SSID :", with: "").trimmingCharacters(in: .whitespaces)
+                        if !candidate.isEmpty && candidate != "<redacted>" {
+                            currentSSID = candidate
+                        }
+                    }
+                }
+            }
+
+            var bestBySSID: [String: (rssi: Int, secured: Bool, net: CWNetwork?)] = [:]
+            if powerOn, let nets = try? iface?.scanForNetworks(withName: nil) {
+                for n in nets {
+                    guard let ssid = n.ssid, !ssid.isEmpty else { continue }
+                    let secured = n.supportsSecurity(.wpaPersonal) || n.supportsSecurity(.wpa2Personal) || n.supportsSecurity(.wpa3Personal) || n.supportsSecurity(.wpaEnterprise) || n.supportsSecurity(.wpa2Enterprise)
+                    if let prev = bestBySSID[ssid] {
+                        if n.rssiValue > prev.rssi {
+                            bestBySSID[ssid] = (n.rssiValue, secured, n)
+                        }
+                    } else {
+                        bestBySSID[ssid] = (n.rssiValue, secured, n)
+                    }
+                }
+            }
+
+            // 合并系统已保存的偏好 Wi-Fi，精准区分「已知网络」与「其他网络」（还原苹果原生控制中心结构）
+            var prefLines: [String] = []
+            if let dev = iface?.interfaceName {
+                let prefOut = ShellRunner.run("/usr/sbin/networksetup", args: ["-listpreferredwirelessnetworks", dev], timeout: 2.5)
+                prefLines = prefOut.split(whereSeparator: \.isNewline).dropFirst().map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                for ssid in prefLines.prefix(12) where bestBySSID[ssid] == nil {
+                    bestBySSID[ssid] = (-85, true, nil)
+                }
+            }
+            let prefSet = Set(prefLines)
+
+            // macOS 14+ 未授权定位时会隐藏 iface.ssid()：通过当前关联信道 + 偏好列表自动推断当前已连网络
+            let isAssociated = powerOn && (iface?.wlanChannel() != nil || (iface?.transmitRate() ?? 0) > 0)
+            if currentSSID.isEmpty && isAssociated {
+                if !self.lastConnectedSSID.isEmpty && bestBySSID[self.lastConnectedSSID] != nil {
+                    currentSSID = self.lastConnectedSSID
+                } else if let activeCh = iface?.wlanChannel()?.channelNumber,
+                          let matched = prefLines.first(where: { bestBySSID[$0]?.net?.wlanChannel?.channelNumber == activeCh }) {
+                    currentSSID = matched
+                } else if let visiblePref = prefLines.first(where: { bestBySSID[$0]?.net != nil }) {
+                    currentSSID = visiblePref
+                } else if let firstPref = prefLines.first {
+                    currentSSID = firstPref
+                }
+            }
+
+            var cwMap: [String: CWNetwork] = [:]
+            var items: [WiFiNetworkItem] = []
+            for (ssid, info) in bestBySSID {
+                if let net = info.net { cwMap[ssid] = net }
+                let isCur = !currentSSID.isEmpty && ssid == currentSSID
+                let known = isCur || prefSet.contains(ssid)
+                items.append(WiFiNetworkItem(
+                    ssid: ssid,
+                    rssi: info.rssi,
+                    isSecured: info.secured,
+                    isCurrent: isCur,
+                    isKnown: known
+                ))
+            }
+            items.sort { a, b in
+                if a.isCurrent != b.isCurrent { return a.isCurrent }
+                if a.isKnown != b.isKnown { return a.isKnown }
+                return a.rssi > b.rssi
+            }
+
+            DispatchQueue.main.async {
+                self.cachedCWNetworks = cwMap
+                self.wifiEnabled = powerOn
+                if !currentSSID.isEmpty {
+                    self.wifiName = currentSSID
+                    self.lastConnectedSSID = currentSSID
+                } else if !powerOn {
+                    self.wifiName = ""
+                }
+                self.scannedWiFiNetworks = Array(items.prefix(20))
+                self.isScanningWiFi = false
+            }
+        }
+    }
+
+    func connectWiFi(ssid: String, password: String? = nil, completion: @escaping (Bool, String) -> Void) {
+        DispatchQueue.main.async { self.connectingWiFiSSID = ssid }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self = self else { return }
+            let iface = CWWiFiClient.shared().interface()
+            if iface?.powerOn() == false {
+                try? iface?.setPower(true)
+            }
+            var ok = false
+            var errMsg = ""
+            let pwdTrimmed = password?.trimmingCharacters(in: .whitespacesAndNewlines)
+
+            if let net = self.cachedCWNetworks[ssid], let iface = iface {
+                do {
+                    try iface.associate(to: net, password: (pwdTrimmed?.isEmpty == false) ? pwdTrimmed : nil)
+                    ok = true
+                } catch {
+                    errMsg = error.localizedDescription
+                }
+            }
+            // 回退 networksetup（可自动读取系统钥匙串已保存密码！）
+            if !ok, let dev = iface?.interfaceName {
+                var args = ["-setairportnetwork", dev, ssid]
+                if let p = pwdTrimmed, !p.isEmpty { args.append(p) }
+                let out = ShellRunner.run("/usr/sbin/networksetup", args: args, timeout: 10.0)
+                if out.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    ok = true
+                } else {
+                    errMsg = out.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+            }
+
+            DispatchQueue.main.async {
+                self.connectingWiFiSSID = nil
+                if ok {
+                    self.wifiName = ssid
+                    self.lastConnectedSSID = ssid
+                    self.showToast("已切换 Wi-Fi：\(ssid)")
+                    self.scanWiFiNetworks()
+                    completion(true, "已连接到 \(ssid)")
+                } else {
+                    let hint = errMsg.isEmpty ? "需要密码或信号弱，请输入密码重试" : errMsg
+                    self.showToast("连接 \(ssid) 失败")
+                    completion(false, hint)
+                }
+            }
+        }
+    }
+
+    /// 供桌面小组件直接连接未保存密码的新 Wi-Fi（弹出原生轻量密码框，无需打开主软件面板）
+    func connectWiFiFromWidget(ssid: String) {
+        connectWiFi(ssid: ssid, password: nil) { [weak self] ok, errMsg in
+            guard !ok, let self = self else { return }
+            DispatchQueue.main.async {
+                let alert = NSAlert()
+                alert.messageText = "连接 Wi-Fi「\(ssid)」"
+                alert.informativeText = errMsg.isEmpty ? "请输入该 Wi-Fi 密码：" : "\(errMsg)\n请输入密码后重试："
+                alert.addButton(withTitle: "连接")
+                alert.addButton(withTitle: "取消")
+                let input = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+                input.placeholderString = "Wi-Fi 密码"
+                alert.accessoryView = input
+                alert.window.level = .floating
+                NSApp.activate(ignoringOtherApps: true)
+                if alert.runModal() == .alertFirstButtonReturn {
+                    let pwd = input.stringValue
+                    if !pwd.isEmpty {
+                        self.connectWiFi(ssid: ssid, password: pwd) { _, _ in }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - 蓝牙已配对设备列表与一键连接/断开（原生 IOBluetooth）
+    func refreshPairedBluetoothDevices(batteryDevices: [BluetoothBatteryDevice] = []) {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let btOn = (IOBluetoothHostController.default()?.powerState.rawValue ?? 1) != 0
+            let rawList = (IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice]) ?? []
+            var result: [PairedBluetoothItem] = []
+
+            for dev in rawList {
+                let addr = dev.addressString ?? ""
+                let name = (dev.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !addr.isEmpty, !name.isEmpty else { continue }
+                let connected = dev.isConnected()
+                let lower = name.lowercased()
+                let icon: String
+                if lower.contains("airpods max") || lower.contains("wh-") || lower.contains("headphone") || lower.contains("耳机") || lower.contains("bose") || lower.contains("beats") {
+                    icon = "headphones"
+                } else if lower.contains("airpods") || lower.contains("buds") || lower.contains("pods") {
+                    icon = "airpodspro"
+                } else if lower.contains("keyboard") || lower.contains("键盘") || lower.contains("azoth") || lower.contains("keychron") {
+                    icon = "keyboard"
+                } else if lower.contains("mouse") || lower.contains("鼠标") || lower.contains("trackpad") {
+                    icon = "computermouse.fill"
+                } else if lower.contains("iphone") {
+                    icon = "iphone"
+                } else if lower.contains("ipad") {
+                    icon = "ipad"
+                } else if lower.contains("speaker") || lower.contains("音箱") || lower.contains("homepod") {
+                    icon = "hifispeaker.fill"
+                } else {
+                    icon = "dot.radiowaves.left.and.right"
+                }
+
+                let bat = batteryDevices.first(where: {
+                    let bn = $0.name.lowercased()
+                    return bn == lower || bn.contains(lower) || lower.contains(bn)
+                })?.primaryPercent
+
+                result.append(PairedBluetoothItem(
+                    address: addr,
+                    name: name,
+                    isConnected: connected,
+                    icon: icon,
+                    batteryPercent: (bat ?? -1) >= 0 ? bat : nil
+                ))
+            }
+
+            result.sort { a, b in
+                if a.isConnected != b.isConnected { return a.isConnected }
+                return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+            }
+
+            DispatchQueue.main.async {
+                self?.bluetoothEnabled = btOn
+                self?.pairedBluetoothDevices = result
+            }
+        }
+    }
+
+    func toggleBluetoothDeviceConnection(address: String, batteryDevices: [BluetoothBatteryDevice] = []) {
+        DispatchQueue.main.async { self.togglingBTAddress = address }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let rawList = (IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice]) ?? []
+            guard let dev = rawList.first(where: { $0.addressString == address }) else {
+                DispatchQueue.main.async { self?.togglingBTAddress = nil }
+                return
+            }
+            let devName = dev.name ?? address
+            let wasConnected = dev.isConnected()
+            if wasConnected {
+                _ = dev.closeConnection()
+                DispatchQueue.main.async {
+                    self?.showToast("已断开蓝牙设备：\(devName)")
+                }
+            } else {
+                let status = dev.openConnection()
+                DispatchQueue.main.async {
+                    if status == kIOReturnSuccess {
+                        self?.showToast("已连接蓝牙设备：\(devName)")
+                    } else {
+                        self?.showToast("连接「\(devName)」超时，请确认设备已开机在附近")
+                    }
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.65) {
+                self?.togglingBTAddress = nil
+                self?.refreshPairedBluetoothDevices(batteryDevices: batteryDevices)
+            }
         }
     }
 
@@ -654,14 +1346,14 @@ final class SystemActions: ObservableObject {
         }
     }
 
-    // MARK: - 极速离线截图 OCR（macOS Vision Rev3 智能降采样 ~150ms + 悬浮结果卡即时展示 & 一键翻译）
+    // MARK: - 极速离线截图 OCR（1440px 智能降采样 + 中英单通道极速首遍 ~200ms，空结果自动兜底多语种）
     private static func fastRecognizeText(from cgImage: CGImage, languages: [String]) -> (text: String, ms: Int) {
         let t0 = CFAbsoluteTimeGetCurrent()
-        // 超过 2000px 的超高分 Retina 图先快速缩放到 2000px 以内，识别速度提升 3~5 倍且精度无损
+        // 超过 1440px 的高分 Retina 截屏快速缩放到 1440px 以内，识别速度提升 2~4 倍且屏幕文字精度无损
         let inputCG: CGImage = {
             let maxDim = max(cgImage.width, cgImage.height)
-            guard maxDim > 2000 else { return cgImage }
-            let scale = 2000.0 / Double(maxDim)
+            guard maxDim > 1440 else { return cgImage }
+            let scale = 1440.0 / Double(maxDim)
             let nw = max(1, Int(Double(cgImage.width) * scale))
             let nh = max(1, Int(Double(cgImage.height) * scale))
             let cs = CGColorSpaceCreateDeviceRGB()
@@ -679,34 +1371,139 @@ final class SystemActions: ObservableObject {
             return ctx.makeImage() ?? cgImage
         }()
 
-        let req = VNRecognizeTextRequest()
-        req.recognitionLevel = .accurate
-        req.recognitionLanguages = languages
-        req.usesLanguageCorrection = true
-        if #available(macOS 13.0, *) {
-            req.automaticallyDetectsLanguage = true
+        func runPass(langs: [String], autoDetect: Bool) -> String {
+            let req = VNRecognizeTextRequest()
+            req.recognitionLevel = .accurate
+            req.recognitionLanguages = langs
+            req.usesLanguageCorrection = true
+            if #available(macOS 13.0, *) {
+                req.automaticallyDetectsLanguage = autoDetect
+            }
+            let handler = VNImageRequestHandler(cgImage: inputCG, options: [:])
+            do {
+                try handler.perform([req])
+                let lines = (req.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+                return lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            } catch {
+                return ""
+            }
         }
 
-        let handler = VNImageRequestHandler(cgImage: inputCG, options: [:])
-        do {
-            try handler.perform([req])
-            let lines = (req.results ?? []).compactMap { $0.topCandidates(1).first?.string }
-            let text = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-            let ms = max(1, Int((CFAbsoluteTimeGetCurrent() - t0) * 1000))
-            return (text, ms)
-        } catch {
-            return ("", max(1, Int((CFAbsoluteTimeGetCurrent() - t0) * 1000)))
+        // 首遍仅加载中英双模型且关闭多轮语种探测，速度大幅提升 3~4 倍
+        let fastLangs = ["zh-Hans", "en-US"]
+        var text = runPass(langs: fastLangs, autoDetect: false)
+        // 若首遍未识别到（如纯日文/韩文截屏），自动静默兜底多语种识别
+        if text.isEmpty && languages.count > 2 {
+            text = runPass(langs: languages, autoDetect: true)
+        }
+        let ms = max(1, Int((CFAbsoluteTimeGetCurrent() - t0) * 1000))
+        return (text, ms)
+    }
+
+    /// 松手即显的轻盈悬浮处理中 HUD（避免大截屏或冷启动 Vision 时显得卡住或无响应）
+    private func showOCRProgressHUD(title: String = "正在识别屏幕文字…") {
+        DispatchQueue.main.async {
+            self.dismissOCRProgressHUD()
+            let screen = self.activePointerScreen().visibleFrame
+            let w: CGFloat = 216
+            let h: CGFloat = 44
+            let isDark = self.isDarkAppearance
+            let origin = NSPoint(x: round(screen.midX - w / 2), y: round(screen.midY - h / 2))
+            let panel = NSPanel(
+                contentRect: NSRect(origin: origin, size: NSSize(width: w, height: h)),
+                styleMask: [.borderless, .nonactivatingPanel],
+                backing: .buffered,
+                defer: false
+            )
+            panel.isFloatingPanel = true
+            panel.level = .statusBar
+            panel.backgroundColor = .clear
+            panel.isOpaque = false
+            panel.hasShadow = true
+            panel.ignoresMouseEvents = true
+            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+
+            let hudView = HStack(spacing: 10) {
+                ProgressView()
+                    .controlSize(.small)
+                    .scaleEffect(0.85)
+                Text(title)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(isDark ? .white : Color(red: 0.10, green: 0.14, blue: 0.22))
+                    .lineLimit(1)
+            }
+            .frame(width: w, height: h)
+            .background(
+                ZStack {
+                    VisualEffectBackdrop(isDark: isDark, cornerRadius: 22)
+                    Capsule()
+                        .fill(isDark ? Color(red: 0.08, green: 0.09, blue: 0.13).opacity(0.76) : Color.white.opacity(0.86))
+                }
+            )
+            .overlay(
+                Capsule()
+                    .strokeBorder(isDark ? Color.white.opacity(0.22) : Color.black.opacity(0.10), lineWidth: 0.8)
+            )
+            .clipShape(Capsule())
+            .environment(\.colorScheme, isDark ? .dark : .light)
+
+            let hc = NSHostingController(rootView: hudView)
+            hc.sizingOptions = []
+            panel.contentViewController = hc
+            panel.orderFrontRegardless()
+            self.ocrProgressPanel = panel
+        }
+    }
+
+    private func dismissOCRProgressHUD() {
+        if let p = ocrProgressPanel {
+            p.orderOut(nil)
+            p.contentViewController = nil
+            ocrProgressPanel = nil
+        }
+    }
+
+    /// 通用图像加载（兼容任意 PNG/HEIC/TIFF/Retina 色彩配置，绝不因严格 PNG 解码器失败）
+    private static func loadCGImage(fromPath path: String) -> CGImage? {
+        guard FileManager.default.fileExists(atPath: path),
+              let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
+              !data.isEmpty else {
+            return nil
+        }
+        if let src = CGImageSourceCreateWithData(data as CFData, nil),
+           let cg = CGImageSourceCreateImageAtIndex(src, 0, nil) {
+            return cg
+        }
+        if let img = NSImage(data: data),
+           let cg = img.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            return cg
+        }
+        return nil
+    }
+
+    func dismissOCRResultPanel() {
+        if let mon = ocrKeyMonitor {
+            NSEvent.removeMonitor(mon)
+            ocrKeyMonitor = nil
+        }
+        if let p = ocrResultPanel {
+            p.orderOut(nil)
+            p.contentViewController = nil
+            ocrResultPanel = nil
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                malloc_zone_pressure_relief(nil, 0)
+            }
         }
     }
 
     private func showOCRResultPanel(text: String, ms: Int, clipboard: ClipboardManager) {
-        ocrResultPanel?.orderOut(nil)
-        ocrResultPanel = nil
+        dismissOCRResultPanel()
 
-        let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let w: CGFloat = 404
-        let h: CGFloat = text.isEmpty ? 94 : 268
+        let screen = activePointerScreen().visibleFrame
+        let w: CGFloat = 412
+        let h: CGFloat = text.isEmpty ? 104 : 284
         let view = OCRResultFloatingView(
+            actions: self,
             text: text,
             ms: ms,
             width: w,
@@ -717,17 +1514,12 @@ final class SystemActions: ObservableObject {
             },
             onTranslate: { [weak self] currentText in
                 guard let self = self else { return }
-                self.ocrResultPanel?.orderOut(nil)
-                self.ocrResultPanel = nil
-                self.translateFromLang = "auto"
-                self.translateInput = currentText
-                self.translateOutput = ""
-                self.onOpenTranslatorRequested?()
-                self.performTranslate()
+                self.dismissOCRResultPanel()
+                // 直接弹出独立悬浮快捷翻译窗，无需展开菜单栏或灵动岛！
+                self.presentQuickTranslatorPanel(clipboard: clipboard, initialText: currentText, autoTranslate: true)
             },
             onClose: { [weak self] in
-                self?.ocrResultPanel?.orderOut(nil)
-                self?.ocrResultPanel = nil
+                self?.dismissOCRResultPanel()
             }
         )
 
@@ -746,60 +1538,263 @@ final class SystemActions: ObservableObject {
         panel.isOpaque = false
         panel.hasShadow = true
         panel.isMovableByWindowBackground = true
+        panel.appearance = NSAppearance(named: isDarkAppearance ? .darkAqua : .aqua)
         let hc = NSHostingController(rootView: view)
+        if #available(macOS 13.0, *) {
+            hc.sizingOptions = []
+        }
+        hc.preferredContentSize = NSSize(width: w, height: h)
         panel.contentViewController = hc
         panel.setContentSize(NSSize(width: w, height: h))
         panel.setFrameOrigin(origin)
         ocrResultPanel = panel
+
+        ocrKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            if event.keyCode == 53, self?.ocrResultPanel?.isKeyWindow == true {
+                self?.dismissOCRResultPanel()
+                return nil
+            }
+            return event
+        }
+
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
     }
 
-    func captureAndOCR(onClosePopover: () -> Void, clipboard: ClipboardManager) {
-        onClosePopover()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+    /// 独立悬浮快捷翻译弹窗（无需展开菜单栏/灵动岛，关闭立即销毁归还内存）
+    func presentQuickTranslatorPanel(
+        clipboard: ClipboardManager? = nil,
+        initialText: String? = nil,
+        autoTranslate: Bool = false
+    ) {
+        let clipMgr = clipboard ?? defaultClipboard
+        if let txt = initialText {
+            let trimmed = txt.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                translateFromLang = "auto"
+                translateInput = trimmed
+                translateOutput = ""
+                translateDetectedLabel = ""
+                translateLatencyLabel = ""
+            }
+        } else if translateInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  let clip = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !clip.isEmpty, clip.count <= 600 {
+            translateFromLang = "auto"
+            translateInput = clip
+            translateOutput = ""
+            translateDetectedLabel = ""
+            translateLatencyLabel = ""
+        }
+
+        let shouldTranslateNow = autoTranslate || (!translateInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && translateOutput.isEmpty)
+
+        if let existing = translatorPanel {
+            existing.appearance = NSAppearance(named: isDarkAppearance ? .darkAqua : .aqua)
+            NSApp.activate(ignoringOtherApps: true)
+            existing.makeKeyAndOrderFront(nil)
+            if shouldTranslateNow { performTranslate() }
+            return
+        }
+
+        let w: CGFloat = 424
+        let h: CGFloat = 452
+        let screen = activePointerScreen().visibleFrame
+        let origin = NSPoint(x: round(screen.midX - w / 2), y: round(screen.midY - h / 2))
+
+        let view = QuickTranslatorFloatingView(
+            actions: self,
+            clipboard: clipMgr,
+            width: w,
+            height: h,
+            onCaptureTranslate: { [weak self] in
+                guard let self = self else { return }
+                self.captureAndTranslateFloating(clipboard: clipMgr, reopenOnCancel: true)
+            },
+            onClose: { [weak self] in
+                self?.dismissQuickTranslatorPanel()
+            }
+        )
+
+        let panel = StickyNotePanel(
+            contentRect: NSRect(origin: origin, size: NSSize(width: w, height: h)),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        panel.isFloatingPanel = true
+        panel.hidesOnDeactivate = false
+        panel.level = .floating
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = true
+        panel.isMovableByWindowBackground = true
+        panel.appearance = NSAppearance(named: isDarkAppearance ? .darkAqua : .aqua)
+
+        let hc = NSHostingController(rootView: view)
+        if #available(macOS 13.0, *) {
+            hc.sizingOptions = []
+        }
+        hc.preferredContentSize = NSSize(width: w, height: h)
+        panel.contentViewController = hc
+        panel.setContentSize(NSSize(width: w, height: h))
+        panel.setFrameOrigin(origin)
+        translatorPanel = panel
+
+        translatorKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            if event.keyCode == 53, self?.translatorPanel?.isKeyWindow == true {
+                self?.dismissQuickTranslatorPanel()
+                return nil
+            }
+            return event
+        }
+
+        NSApp.activate(ignoringOtherApps: true)
+        panel.makeKeyAndOrderFront(nil)
+
+        if shouldTranslateNow {
+            performTranslate()
+        }
+    }
+
+    func dismissQuickTranslatorPanel() {
+        if let mon = translatorKeyMonitor {
+            NSEvent.removeMonitor(mon)
+            translatorKeyMonitor = nil
+        }
+        if let p = translatorPanel {
+            p.orderOut(nil)
+            p.contentViewController = nil
+            translatorPanel = nil
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                malloc_zone_pressure_relief(nil, 0)
+            }
+        }
+    }
+
+    /// 独立浮窗截屏翻译：隐藏翻译窗 -> 全屏变暗框选提示 -> 150ms Vision OCR -> 自动弹回独立翻译窗并出译文（全程不展开菜单栏）
+    func captureAndTranslateFloating(clipboard: ClipboardManager? = nil, reopenOnCancel: Bool = false) {
+        guard !isCapturingScreen else { return }
+        isCapturingScreen = true
+        let clipMgr = clipboard ?? defaultClipboard
+        dismissOCRResultPanel()
+        translatorPanel?.orderOut(nil)
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.10) { [weak self] in
             guard let self = self else { return }
-            DispatchQueue.global(qos: .userInteractive).async {
-                let tmpPath = "/tmp/vaultbar_ocr_\(Int(Date().timeIntervalSince1970 * 1000)).png"
-                ShellRunner.run("/usr/sbin/screencapture", args: ["-i", "-x", tmpPath], timeout: 60)
-                defer { try? FileManager.default.removeItem(atPath: tmpPath) }
-                guard FileManager.default.fileExists(atPath: tmpPath),
-                      let data = try? Data(contentsOf: URL(fileURLWithPath: tmpPath)),
-                      let provider = CGDataProvider(data: data as CFData),
-                      let cgImage = CGImage(pngDataProviderSource: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else {
+            let spec = CapturePromptSpec(
+                badgeTitle: "截屏翻译",
+                instruction: "拖动鼠标框选需要翻译的文字内容",
+                releaseHint: "松开立即极速识别并翻译",
+                accentColor: NSColor(calibratedRed: 0.42, green: 0.56, blue: 1.0, alpha: 1.0)
+            )
+            DimmedScreenCaptureOverlay.shared.captureRegion(spec: spec) { [weak self] cgImage, _ in
+                guard let self = self else { return }
+                guard let cgImg = cgImage else {
+                    DispatchQueue.main.async {
+                        self.isCapturingScreen = false
+                        if reopenOnCancel, let existing = self.translatorPanel {
+                            NSApp.activate(ignoringOtherApps: true)
+                            existing.makeKeyAndOrderFront(nil)
+                        }
+                    }
                     return
                 }
-
-                let (text, ms) = Self.fastRecognizeText(from: cgImage, languages: ["zh-Hans", "zh-Hant", "en-US"])
-                DispatchQueue.main.async {
-                    if !text.isEmpty {
-                        clipboard.copyPlain(text)
-                        clipboard.insert(content: text, kind: "text")
-                        self.showToast("OCR 完成（\(ms)ms · 已复制 \(text.count) 字）")
-                    } else {
-                        self.showToast("框选区域未识别到文字")
+                self.showOCRProgressHUD(title: "正在识别并翻译…")
+                DispatchQueue.global(qos: .userInteractive).async {
+                    let (text, _) = Self.fastRecognizeText(from: cgImg, languages: ["en-US", "zh-Hans", "zh-Hant", "ja-JP", "ko-KR"])
+                    DispatchQueue.main.async {
+                        self.dismissOCRProgressHUD()
+                        self.isCapturingScreen = false
+                        if text.isEmpty {
+                            self.presentQuickTranslatorPanel(clipboard: clipMgr, autoTranslate: false)
+                            self.showToast("截屏区域未识别到文字")
+                        } else {
+                            self.presentQuickTranslatorPanel(clipboard: clipMgr, initialText: text, autoTranslate: true)
+                        }
                     }
-                    // 立即在屏幕上弹出精致玻璃结果卡（不必再手动点开菜单栏查看，一键复制/翻译！）
-                    self.showOCRResultPanel(text: text, ms: ms, clipboard: clipboard)
                 }
             }
         }
     }
 
-    // MARK: - 快捷区域截图直接存入 Vault 文件库
-    func captureToVault(onClosePopover: () -> Void, vault: VaultBridge) {
+    func captureAndOCR(onClosePopover: () -> Void, clipboard: ClipboardManager) {
+        guard !isCapturingScreen else { return }
+        isCapturingScreen = true
+        defaultClipboard = clipboard
+        dismissOCRResultPanel()
         onClosePopover()
-        DispatchQueue.global(qos: .userInitiated).async {
-            let fmt = DateFormatter()
-            fmt.dateFormat = "yyyyMMdd_HHmmss"
-            let name = "截图_\(fmt.string(from: Date())).png"
-            let tmpURL = URL(fileURLWithPath: "/tmp/\(name)")
-            ShellRunner.run("/usr/sbin/screencapture", args: ["-i", "-x", tmpURL.path], timeout: 60)
-            guard FileManager.default.fileExists(atPath: tmpURL.path) else { return }
-            vault.importFiles([tmpURL]) { msg in
-                try? FileManager.default.removeItem(at: tmpURL)
-                self.showToast(msg)
-                self.postSystemNotification(title: "Vault Bar 截图已归档", body: msg)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.10) { [weak self] in
+            guard let self = self else { return }
+            let spec = CapturePromptSpec(
+                badgeTitle: "截图识字 OCR",
+                instruction: "拖动鼠标框选需要识别文字的内容",
+                releaseHint: "松开立即极速识字",
+                accentColor: NSColor(calibratedRed: 0.24, green: 0.68, blue: 1.0, alpha: 1.0)
+            )
+            DimmedScreenCaptureOverlay.shared.captureRegion(spec: spec) { [weak self] cgImage, _ in
+                guard let self = self else { return }
+                guard let cgImg = cgImage else {
+                    DispatchQueue.main.async { self.isCapturingScreen = false }
+                    return
+                }
+                self.showOCRProgressHUD(title: "正在识别屏幕文字…")
+                DispatchQueue.global(qos: .userInteractive).async {
+                    let (text, ms) = Self.fastRecognizeText(from: cgImg, languages: ["zh-Hans", "zh-Hant", "en-US", "ja-JP", "ko-KR"])
+                    DispatchQueue.main.async {
+                        self.dismissOCRProgressHUD()
+                        self.isCapturingScreen = false
+                        if !text.isEmpty {
+                            clipboard.copyPlain(text)
+                            clipboard.insert(content: text, kind: "text")
+                            self.showToast("OCR 完成（\(ms)ms · 已复制 \(text.count) 字）")
+                        } else {
+                            self.showToast("框选区域未识别到文字")
+                        }
+                        // 立即在鼠标当前屏幕弹出精致悬浮结果卡（一键复制或直接弹独立翻译窗，绝不展开菜单栏！）
+                        self.showOCRResultPanel(text: text, ms: ms, clipboard: clipboard)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - 快捷区域截图直接存入 Vault 文件库（全屏变暗框选提示）
+    func captureToVault(onClosePopover: () -> Void, vault: VaultBridge) {
+        guard !isCapturingScreen else { return }
+        isCapturingScreen = true
+        onClosePopover()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.10) { [weak self] in
+            guard let self = self else { return }
+            let spec = CapturePromptSpec(
+                badgeTitle: "截图存入 Vault",
+                instruction: "拖动鼠标框选需要归档的内容",
+                releaseHint: "松开立即保存至 Vault 文件库",
+                accentColor: NSColor(calibratedRed: 0.34, green: 0.62, blue: 1.0, alpha: 1.0)
+            )
+            DimmedScreenCaptureOverlay.shared.captureRegion(spec: spec) { [weak self] cgImage, _ in
+                guard let self = self else { return }
+                guard let cgImg = cgImage else {
+                    DispatchQueue.main.async { self.isCapturingScreen = false }
+                    return
+                }
+                DispatchQueue.global(qos: .userInitiated).async {
+                    defer { DispatchQueue.main.async { self.isCapturingScreen = false } }
+                    let fmt = DateFormatter()
+                    fmt.dateFormat = "yyyyMMdd_HHmmss"
+                    let name = "截图_\(fmt.string(from: Date())).png"
+                    let tmpURL = URL(fileURLWithPath: "/tmp/\(name)")
+                    let rep = NSBitmapImageRep(cgImage: cgImg)
+                    guard let pngData = rep.representation(using: .png, properties: [:]) else { return }
+                    try? pngData.write(to: tmpURL, options: .atomic)
+                    guard FileManager.default.fileExists(atPath: tmpURL.path) else { return }
+                    vault.importFiles([tmpURL]) { msg in
+                        try? FileManager.default.removeItem(at: tmpURL)
+                        self.showToast(msg)
+                        self.postSystemNotification(title: "Vault Bar 截图已归档", body: msg)
+                    }
+                }
             }
         }
     }
@@ -1045,34 +2040,40 @@ final class SystemActions: ObservableObject {
         return code
     }
 
-    // MARK: - 极速截屏翻译（框选区域 -> 150ms Vision Rev3 OCR -> 并发双路极速译文）
+    // MARK: - 极速截屏翻译（全屏变暗框选提示 -> 150ms Vision Rev3 OCR -> 并发双路极速译文）
     func captureAndTranslate(onClosePopover: @escaping () -> Void, onReopenTranslator: @escaping () -> Void) {
+        guard !isCapturingScreen else { return }
+        isCapturingScreen = true
         onClosePopover()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.10) { [weak self] in
             guard let self = self else { return }
-            DispatchQueue.global(qos: .userInteractive).async {
-                let tmpPath = "/tmp/vaultbar_tr_\(Int(Date().timeIntervalSince1970 * 1000)).png"
-                ShellRunner.run("/usr/sbin/screencapture", args: ["-i", "-x", tmpPath], timeout: 60)
-                defer { try? FileManager.default.removeItem(atPath: tmpPath) }
-                guard FileManager.default.fileExists(atPath: tmpPath),
-                      let data = try? Data(contentsOf: URL(fileURLWithPath: tmpPath)),
-                      let provider = CGDataProvider(data: data as CFData),
-                      let cgImage = CGImage(pngDataProviderSource: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else {
+            let spec = CapturePromptSpec(
+                badgeTitle: "截屏翻译",
+                instruction: "拖动鼠标框选需要翻译的文字内容",
+                releaseHint: "松开立即极速识别并翻译",
+                accentColor: NSColor(calibratedRed: 0.42, green: 0.56, blue: 1.0, alpha: 1.0)
+            )
+            DimmedScreenCaptureOverlay.shared.captureRegion(spec: spec) { [weak self] cgImage, _ in
+                guard let self = self else { return }
+                guard let cgImg = cgImage else {
+                    DispatchQueue.main.async { self.isCapturingScreen = false }
                     return
                 }
-
-                let (text, _) = Self.fastRecognizeText(from: cgImage, languages: ["en-US", "zh-Hans", "zh-Hant", "ja-JP", "ko-KR"])
-                DispatchQueue.main.async {
-                    NSApp.activate(ignoringOtherApps: true)
-                    if text.isEmpty {
-                        onReopenTranslator()
-                        self.showToast("截屏区域未识别到文字")
-                    } else {
-                        self.translateFromLang = "auto"
-                        self.translateInput = text
-                        self.translateOutput = ""
-                        onReopenTranslator()
-                        self.performTranslate()
+                DispatchQueue.global(qos: .userInteractive).async {
+                    let (text, _) = Self.fastRecognizeText(from: cgImg, languages: ["en-US", "zh-Hans", "zh-Hant", "ja-JP", "ko-KR"])
+                    DispatchQueue.main.async {
+                        self.isCapturingScreen = false
+                        NSApp.activate(ignoringOtherApps: true)
+                        if text.isEmpty {
+                            onReopenTranslator()
+                            self.showToast("截屏区域未识别到文字")
+                        } else {
+                            self.translateFromLang = "auto"
+                            self.translateInput = text
+                            self.translateOutput = ""
+                            onReopenTranslator()
+                            self.performTranslate()
+                        }
                     }
                 }
             }
@@ -1081,14 +2082,19 @@ final class SystemActions: ObservableObject {
 
     /// 对已有图片文件（如剪贴板历史图片）极速 OCR 识字并弹悬浮卡 + 写入剪贴板
     func ocrImageFile(_ url: URL, clipboard: ClipboardManager) {
+        showOCRProgressHUD(title: "正在识别图片文字…")
         DispatchQueue.global(qos: .userInteractive).async {
             guard let img = NSImage(contentsOf: url),
                   let cgImage = img.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
-                DispatchQueue.main.async { self.showToast("无法读取图片文件") }
+                DispatchQueue.main.async {
+                    self.dismissOCRProgressHUD()
+                    self.showToast("无法读取图片文件")
+                }
                 return
             }
             let (text, ms) = Self.fastRecognizeText(from: cgImage, languages: ["zh-Hans", "zh-Hant", "en-US"])
             DispatchQueue.main.async {
+                self.dismissOCRProgressHUD()
                 if !text.isEmpty {
                     clipboard.copyPlain(text)
                     clipboard.insert(content: text, kind: "text")
@@ -1103,14 +2109,19 @@ final class SystemActions: ObservableObject {
 
     /// 对已有图片文件（如剪贴板历史图片）极速 OCR 识字并自动翻译
     func translateImageFile(_ url: URL, onOpenTranslator: @escaping () -> Void) {
+        showOCRProgressHUD(title: "正在识别并翻译…")
         DispatchQueue.global(qos: .userInteractive).async {
             guard let img = NSImage(contentsOf: url),
                   let cgImage = img.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
-                DispatchQueue.main.async { self.showToast("无法读取图片文件") }
+                DispatchQueue.main.async {
+                    self.dismissOCRProgressHUD()
+                    self.showToast("无法读取图片文件")
+                }
                 return
             }
             let (text, _) = Self.fastRecognizeText(from: cgImage, languages: ["en-US", "zh-Hans", "zh-Hant", "ja-JP", "ko-KR"])
             DispatchQueue.main.async {
+                self.dismissOCRProgressHUD()
                 if text.isEmpty {
                     self.showToast("图片中未识别到可翻译文字")
                 } else {
@@ -1273,9 +2284,10 @@ final class SystemActions: ObservableObject {
     }
 }
 
-// MARK: - 极速 OCR 悬浮结果卡（识别完成 150ms 即时浮现，已自动复制 + 支持一键极速翻译）
+// MARK: - 极速 OCR 悬浮结果卡（识别完成 150ms 即时浮现，同步全局主题与透明度 + 一键弹出独立翻译窗）
 struct OCRResultFloatingView: View {
-    @Environment(\.colorScheme) private var colorScheme
+    @ObservedObject var actions: SystemActions
+    @ObservedObject var prefs: AppPreferencesManager = .shared
     let text: String
     let ms: Int
     let width: CGFloat
@@ -1284,57 +2296,90 @@ struct OCRResultFloatingView: View {
     var onTranslate: (String) -> Void
     var onClose: () -> Void
 
-    private var isDark: Bool { colorScheme == .dark }
+    private var isDark: Bool { actions.isDarkAppearance }
+    private var ctaFg: Color { prefs.uiTheme.primaryCtaForeground(isDark: isDark) }
+    private var ctaFill: LinearGradient { prefs.uiTheme.primaryCtaGradient(isDark: isDark) }
+    private var panelRadius: CGFloat { prefs.uiTheme.cardCornerRadius }
 
     var body: some View {
+        let ocrAccent = prefs.uiTheme.fixedAccent ?? Color(red: 0.24, green: 0.64, blue: 1.0)
+        let op = prefs.panelOpacity
         ZStack {
-            VisualEffectBackdrop(isDark: isDark)
-            (isDark ? Color(red: 0.08, green: 0.095, blue: 0.14).opacity(0.78) : Color.white.opacity(0.90))
+            VisualEffectBackdrop(isDark: isDark, cornerRadius: panelRadius)
+            (isDark
+             ? LinearGradient(colors: [Color(red: 0.115, green: 0.125, blue: 0.158).opacity(0.92 * op), Color(red: 0.078, green: 0.086, blue: 0.112).opacity(0.92 * op)], startPoint: .top, endPoint: .bottom)
+             : LinearGradient(colors: [Color.white.opacity(0.96 * op), Color(red: 0.980, green: 0.984, blue: 0.995).opacity(0.96 * op)], startPoint: .top, endPoint: .bottom))
+            RadialGradient(
+                colors: [ocrAccent.opacity((isDark ? 0.16 : 0.08) * op), Color.clear],
+                center: UnitPoint(x: 0.18, y: 0.0),
+                startRadius: 6,
+                endRadius: 210
+            )
+            .allowsHitTesting(false)
 
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 9) {
+            VStack(alignment: .leading, spacing: 11) {
+                HStack(spacing: 9.5) {
                     ZStack {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(LinearGradient(colors: [Color(red: 0.24, green: 0.62, blue: 1.0), Color(red: 0.44, green: 0.44, blue: 1.0)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                        Circle()
+                            .fill(ocrAccent.opacity(isDark ? 0.18 : 0.12))
+                            .overlay(Circle().stroke(ocrAccent.opacity(0.40), lineWidth: 0.6))
                         Image(systemName: "text.viewfinder")
                             .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundColor(.white)
+                            .foregroundColor(ocrAccent)
                     }
-                    .frame(width: 28, height: 28)
+                    .frame(width: 30, height: 30)
 
-                    VStack(alignment: .leading, spacing: 1.5) {
-                        Text(text.isEmpty ? "未识别到文字" : "截图识字 OCR 完成")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundColor(.primary)
-                            .fixedSize(horizontal: true, vertical: false)
-                        Text(text.isEmpty ? "请框选包含清晰文字的区域重试" : "耗时 \(ms)ms · 共 \(text.count) 字 · 已自动写入剪贴板")
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(text.isEmpty ? "未识别到文字" : "截图识字 OCR 完成")
+                                .font(.system(size: 13.5, weight: .bold))
+                                .foregroundColor(.primary)
+                                .fixedSize(horizontal: true, vertical: false)
+                            if !text.isEmpty {
+                                Text("\(ms)ms")
+                                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 1.5)
+                                    .background(Capsule().fill(Color.green.opacity(0.18)))
+                                    .foregroundColor(Color(red: 0.22, green: 0.86, blue: 0.58))
+                            }
+                        }
+                        Text(text.isEmpty ? "请框选包含清晰文字的区域重试" : "共 \(text.count) 字 · 已自动写入剪贴板 · Esc 关闭")
                             .font(.system(size: 10.2))
                             .foregroundColor(.secondary)
                             .lineLimit(1)
                     }
                     Spacer(minLength: 6)
                     Button(action: onClose) {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 16))
-                            .foregroundColor(.secondary.opacity(0.85))
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundColor(.secondary)
+                            .frame(width: 24, height: 24)
+                            .background(Circle().fill(isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.06)))
                     }
                     .buttonStyle(.plain)
-                    .help("关闭窗口")
+                    .help("关闭窗口 (Esc)")
                 }
 
                 if !text.isEmpty {
                     ScrollView {
                         Text(text)
                             .font(.system(size: 12.5))
-                            .lineSpacing(3)
+                            .lineSpacing(3.5)
                             .foregroundColor(.primary)
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(10)
+                            .padding(10.5)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.05)))
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.06), lineWidth: 0.6))
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(isDark ? Color(red: 0.056, green: 0.062, blue: 0.082).opacity(0.90) : Color(red: 0.952, green: 0.958, blue: 0.974))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.055), lineWidth: 0.6)
+                    )
 
                     HStack(spacing: 9) {
                         Button {
@@ -1345,9 +2390,10 @@ struct OCRResultFloatingView: View {
                                 Text("复制全文").font(.system(size: 12, weight: .semibold)).fixedSize(horizontal: true, vertical: false)
                             }
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 7.5)
+                            .padding(.vertical, 8)
                             .foregroundColor(.primary)
-                            .background(Capsule().fill(isDark ? Color.white.opacity(0.13) : Color.black.opacity(0.07)))
+                            .background(Capsule().fill(isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.065)))
+                            .overlay(Capsule().stroke(isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.06), lineWidth: 0.55))
                         }
                         .buttonStyle(.plain)
 
@@ -1356,25 +2402,710 @@ struct OCRResultFloatingView: View {
                         } label: {
                             HStack(spacing: 5) {
                                 Image(systemName: "character.bubble.fill").font(.system(size: 11))
-                                Text("极速翻译").font(.system(size: 12, weight: .semibold)).fixedSize(horizontal: true, vertical: false)
+                                Text("极速翻译").font(.system(size: 12, weight: .bold)).fixedSize(horizontal: true, vertical: false)
                             }
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 7.5)
-                            .foregroundColor(.white)
-                            .background(Capsule().fill(LinearGradient(colors: [Color(red: 0.48, green: 0.40, blue: 1.0), Color(red: 0.22, green: 0.58, blue: 1.0)], startPoint: .leading, endPoint: .trailing)))
+                            .padding(.vertical, 8)
+                            .foregroundColor(ctaFg)
+                            .background(Capsule().fill(ctaFill))
+                            .shadow(color: .black.opacity(isDark ? 0.28 : 0.16), radius: 7, y: 2.5)
                         }
                         .buttonStyle(.plain)
                     }
                 }
             }
-            .padding(14)
+            .padding(15)
         }
         .frame(width: width, height: height)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: panelRadius, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(isDark ? Color.white.opacity(0.22) : Color.black.opacity(0.08), lineWidth: 0.8)
+            RoundedRectangle(cornerRadius: panelRadius, style: .continuous)
+                .stroke(
+                    LinearGradient(
+                        colors: isDark ? [Color.white.opacity(0.22), Color.white.opacity(0.06)] : [Color.white, Color.black.opacity(0.08)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 0.8
+                )
                 .allowsHitTesting(false)
         )
+        .preferredColorScheme(isDark ? .dark : .light)
+    }
+}
+
+// MARK: - 独立悬浮快捷翻译窗（无需展开菜单栏或灵动岛，直接弹出即译，关闭归零内存）
+struct QuickTranslatorFloatingView: View {
+    @ObservedObject var actions: SystemActions
+    let clipboard: ClipboardManager?
+    @ObservedObject var prefs: AppPreferencesManager = .shared
+    let width: CGFloat
+    let height: CGFloat
+    var onCaptureTranslate: () -> Void
+    var onClose: () -> Void
+
+    private var isDark: Bool { actions.isDarkAppearance }
+    private var ctaFg: Color { prefs.uiTheme.primaryCtaForeground(isDark: isDark) }
+    private var ctaFill: LinearGradient { prefs.uiTheme.primaryCtaGradient(isDark: isDark) }
+    private var panelRadius: CGFloat { prefs.uiTheme.cardCornerRadius }
+    private var wellBg: Color { isDark ? Color(red: 0.056, green: 0.062, blue: 0.082).opacity(0.90) : Color(red: 0.952, green: 0.958, blue: 0.974) }
+    private var wellBorder: Color { isDark ? Color.white.opacity(0.11) : Color.black.opacity(0.065) }
+
+    var body: some View {
+        let trAccent = prefs.uiTheme.fixedAccent ?? Color(red: 0.34, green: 0.58, blue: 1.0)
+        let op = prefs.panelOpacity
+
+        ZStack {
+            VisualEffectBackdrop(isDark: isDark, cornerRadius: panelRadius)
+            (isDark
+             ? LinearGradient(colors: [Color(red: 0.115, green: 0.125, blue: 0.158).opacity(0.93 * op), Color(red: 0.075, green: 0.084, blue: 0.110).opacity(0.94 * op)], startPoint: .top, endPoint: .bottom)
+             : LinearGradient(colors: [Color.white.opacity(0.96 * op), Color(red: 0.972, green: 0.978, blue: 0.992).opacity(0.96 * op)], startPoint: .top, endPoint: .bottom))
+            RadialGradient(
+                colors: [trAccent.opacity((isDark ? 0.16 : 0.09) * op), Color.clear],
+                center: UnitPoint(x: 0.16, y: 0.0),
+                startRadius: 6,
+                endRadius: 230
+            )
+            .allowsHitTesting(false)
+
+            VStack(spacing: 11) {
+                // 顶栏（可拖动）
+                HStack(spacing: 9.5) {
+                    ZStack {
+                        Circle()
+                            .fill(trAccent.opacity(isDark ? 0.20 : 0.12))
+                            .overlay(Circle().stroke(trAccent.opacity(0.40), lineWidth: 0.6))
+                        Image(systemName: "character.bubble.fill")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(trAccent)
+                    }
+                    .frame(width: 29, height: 29)
+
+                    VStack(alignment: .leading, spacing: 1.5) {
+                        HStack(spacing: 6) {
+                            Text("快捷翻译")
+                                .font(.system(size: 13.8, weight: .bold))
+                                .foregroundColor(.primary)
+                            if !actions.translateLatencyLabel.isEmpty {
+                                Text(actions.translateLatencyLabel)
+                                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 1.5)
+                                    .background(Capsule().fill(Color.green.opacity(0.18)))
+                                    .foregroundColor(Color(red: 0.22, green: 0.86, blue: 0.58))
+                            }
+                        }
+                        Text(actions.translateDetectedLabel.isEmpty ? "中/英/日/韩/法/德/西/俄 · 输入自动极速译 · Esc 关闭" : "已识别源语言：\(actions.translateDetectedLabel)")
+                            .font(.system(size: 9.6))
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+                    }
+
+                    Spacer(minLength: 6)
+
+                    Button(action: onClose) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundColor(.secondary)
+                            .frame(width: 24, height: 24)
+                            .background(Circle().fill(isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.06)))
+                    }
+                    .buttonStyle(.plain)
+                    .help("关闭翻译窗 (Esc)")
+                }
+
+                // 语言选择栏 + 互换胶囊
+                HStack(spacing: 6) {
+                    Picker("", selection: $actions.translateFromLang) {
+                        ForEach(SystemActions.translateLangs, id: \.code) { item in
+                            Text(item.name).tag(item.code)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .frame(maxWidth: .infinity)
+
+                    Button {
+                        actions.swapTranslateLanguages()
+                    } label: {
+                        Image(systemName: "arrow.left.arrow.right")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundColor(.primary)
+                            .frame(width: 30, height: 24)
+                            .background(Capsule().fill(isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.06)))
+                    }
+                    .buttonStyle(.plain)
+                    .help("互换语言")
+
+                    Picker("", selection: $actions.translateToLang) {
+                        ForEach(SystemActions.translateTargetLangs, id: \.code) { item in
+                            Text(item.name).tag(item.code)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .frame(maxWidth: .infinity)
+                    .onChange(of: actions.translateToLang) { _, _ in
+                        if !actions.translateInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            actions.performTranslate()
+                        }
+                    }
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 6)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(wellBg))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(wellBorder, lineWidth: 0.6))
+
+                // 原文输入区
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 8) {
+                        Text("原文")
+                            .font(.system(size: 10.2, weight: .semibold))
+                            .foregroundColor(.secondary)
+                        Spacer()
+                        Button("粘贴剪贴板") {
+                            if let clip = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines), !clip.isEmpty {
+                                actions.translateInput = clip
+                                actions.performTranslate()
+                            } else {
+                                actions.showToast("剪贴板暂无文本")
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 10.2, weight: .semibold))
+                        .foregroundColor(trAccent)
+
+                        if !actions.translateInput.isEmpty {
+                            Button("清空") {
+                                actions.translateInput = ""
+                                actions.translateOutput = ""
+                                actions.translateDetectedLabel = ""
+                                actions.translateLatencyLabel = ""
+                            }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 10.2))
+                            .foregroundColor(.secondary)
+                        }
+                    }
+
+                    TextEditor(text: $actions.translateInput)
+                        .font(.system(size: 12.5))
+                        .scrollContentBackground(.hidden)
+                        .padding(8)
+                        .frame(height: 104)
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(wellBg))
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(wellBorder, lineWidth: 0.6))
+                        .onChange(of: actions.translateInput) { _, _ in
+                            actions.scheduleAutoTranslate()
+                        }
+                }
+
+                // 截屏翻译 + 立即翻译操作栏
+                HStack(spacing: 8) {
+                    Button(action: onCaptureTranslate) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "viewfinder")
+                                .font(.system(size: 11, weight: .semibold))
+                            Text("截屏翻译")
+                                .font(.system(size: 11.8, weight: .semibold))
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .foregroundColor(.primary)
+                        .background(Capsule().fill(isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.065)))
+                        .overlay(Capsule().stroke(isDark ? Color.white.opacity(0.15) : Color.black.opacity(0.06), lineWidth: 0.6))
+                    }
+                    .buttonStyle(.plain)
+                    .help("框选屏幕任意文字区域，自动识别并翻译")
+
+                    Button {
+                        actions.performTranslate()
+                    } label: {
+                        HStack(spacing: 6) {
+                            if actions.isTranslating {
+                                ProgressView().scaleEffect(0.58).frame(width: 12, height: 12)
+                            } else {
+                                Image(systemName: "sparkles")
+                                    .font(.system(size: 11, weight: .bold))
+                            }
+                            Text(actions.isTranslating ? "正在翻译…" : "立即翻译")
+                                .font(.system(size: 11.8, weight: .bold))
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                        .foregroundColor(ctaFg)
+                        .background(Capsule().fill(ctaFill))
+                        .shadow(color: .black.opacity(isDark ? 0.28 : 0.16), radius: 7, y: 2.5)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(actions.isTranslating)
+                }
+
+                // 译文结果区
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack {
+                        Text("译文")
+                            .font(.system(size: 10.2, weight: .semibold))
+                            .foregroundColor(.secondary)
+                        Spacer()
+                        if !actions.translateOutput.isEmpty {
+                            Button {
+                                if let cm = clipboard {
+                                    cm.copyPlain(actions.translateOutput)
+                                    cm.insert(content: actions.translateOutput, kind: "text")
+                                } else {
+                                    let pb = NSPasteboard.general
+                                    pb.clearContents()
+                                    pb.setString(actions.translateOutput, forType: .string)
+                                }
+                                actions.showToast("已复制译文到剪贴板")
+                            } label: {
+                                HStack(spacing: 3.5) {
+                                    Image(systemName: "doc.on.doc.fill").font(.system(size: 9.5))
+                                    Text("复制译文").font(.system(size: 10.2, weight: .semibold))
+                                }
+                                .foregroundColor(trAccent)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    ScrollView {
+                        if actions.translateOutput.isEmpty {
+                            Text(actions.isTranslating ? "双引擎极速翻译中…" : "输入文字或点击「截屏翻译」即刻获取译文")
+                                .font(.system(size: 12))
+                                .foregroundColor(.secondary.opacity(0.75))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(10)
+                        } else {
+                            Text(actions.translateOutput)
+                                .font(.system(size: 12.8))
+                                .lineSpacing(3.5)
+                                .foregroundColor(.primary)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(10)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(wellBg))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(wellBorder, lineWidth: 0.6))
+                }
+            }
+            .padding(16)
+        }
+        .frame(width: width, height: height)
+        .clipShape(RoundedRectangle(cornerRadius: panelRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: panelRadius, style: .continuous)
+                .stroke(
+                    LinearGradient(
+                        colors: isDark ? [Color.white.opacity(0.24), Color.white.opacity(0.06)] : [Color.white, Color.black.opacity(0.08)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 0.85
+                )
+                .allowsHitTesting(false)
+        )
+        .preferredColorScheme(isDark ? .dark : .light)
+    }
+}
+
+// MARK: - 桌面小组件操作轻量悬浮 HUD 提示胶囊（主面板未展开时自动反馈，2.6s 后销毁零内存）
+private struct FloatingHUDToastView: View {
+    let message: String
+    let isDark: Bool
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(Color(red: 0.22, green: 0.88, blue: 0.58))
+            Text(message)
+                .font(.system(size: 11.8, weight: .semibold))
+                .foregroundColor(isDark ? .white : Color(red: 0.10, green: 0.11, blue: 0.14))
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(
+            ZStack {
+                VisualEffectBackdrop(isDark: isDark, cornerRadius: 999)
+                Capsule().fill(isDark ? Color(red: 0.08, green: 0.09, blue: 0.12).opacity(0.84) : Color.white.opacity(0.92))
+            }
+        )
+        .overlay(
+            Capsule().stroke(isDark ? Color.white.opacity(0.22) : Color.black.opacity(0.10), lineWidth: 0.7)
+        )
+        .fixedSize()
+        .preferredColorScheme(isDark ? .dark : .light)
+    }
+}
+
+// MARK: - 全屏统一变暗截图框选引擎（支持多显示器同步变暗、顶部精致提示胶囊、镂空高亮选区与角标，用完立即释放零内存）
+struct CapturePromptSpec {
+    let badgeTitle: String
+    let instruction: String
+    let releaseHint: String
+    let accentColor: NSColor
+}
+
+private final class DimmedCaptureOverlayWindow: NSWindow {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
+}
+
+private final class DimmedCaptureCanvasView: NSView {
+    let spec: CapturePromptSpec
+    let isPrimaryPromptScreen: Bool
+    var onConfirm: ((CGRect) -> Void)?
+    var onCancel: (() -> Void)?
+
+    private var startPoint: CGPoint?
+    private var currentPoint: CGPoint?
+    private var cancelBtnRect: CGRect = .zero
+
+    init(frame: NSRect, spec: CapturePromptSpec, isPrimaryPromptScreen: Bool) {
+        self.spec = spec
+        self.isPrimaryPromptScreen = isPrimaryPromptScreen
+        super.init(frame: frame)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override var acceptsFirstResponder: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .crosshair)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53 { // Esc
+            onCancel?()
+        }
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        onCancel?()
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        if cancelBtnRect.contains(p) {
+            onCancel?()
+            return
+        }
+        startPoint = p
+        currentPoint = p
+        needsDisplay = true
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard startPoint != nil else { return }
+        currentPoint = convert(event.locationInWindow, from: nil)
+        needsDisplay = true
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard startPoint != nil else { return }
+        currentPoint = convert(event.locationInWindow, from: nil)
+        guard let rect = selectedViewRect(), rect.width >= 12, rect.height >= 12,
+              let win = window else {
+            startPoint = nil
+            currentPoint = nil
+            needsDisplay = true
+            return
+        }
+        let winRect = win.convertToScreen(rect)
+        let primaryHeight = NSScreen.screens.first(where: { $0.frame.origin == .zero })?.frame.height
+            ?? NSScreen.screens.first?.frame.height
+            ?? (win.screen?.frame.height ?? 900)
+        let cgY = primaryHeight - (winRect.origin.y + winRect.height)
+        let cgRect = CGRect(x: winRect.origin.x, y: cgY, width: winRect.width, height: winRect.height).integral
+        onConfirm?(cgRect)
+    }
+
+    private func selectedViewRect() -> CGRect? {
+        guard let a = startPoint, let b = currentPoint else { return nil }
+        return CGRect(
+            x: min(a.x, b.x),
+            y: min(a.y, b.y),
+            width: abs(a.x - b.x),
+            height: abs(a.y - b.y)
+        )
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        // 统一深邃柔暗遮罩，清晰提示用户当前已进入截图框选模式
+        NSColor(calibratedRed: 0.02, green: 0.03, blue: 0.05, alpha: 0.44).setFill()
+        bounds.fill()
+
+        if let sel = selectedViewRect(), sel.width > 2, sel.height > 2 {
+            // 100% 镂空还原真实亮度，方便精准框选文字/内容
+            if let ctx = NSGraphicsContext.current?.cgContext {
+                ctx.saveGState()
+                ctx.setBlendMode(.clear)
+                NSColor.clear.setFill()
+                sel.fill()
+                ctx.restoreGState()
+            }
+
+            // 精致高亮边框
+            let border = NSBezierPath(rect: sel.insetBy(dx: -1, dy: -1))
+            border.lineWidth = 2.0
+            spec.accentColor.setStroke()
+            border.stroke()
+
+            // 四角 L 型精密取景角标
+            let arm = min(13.0, min(sel.width, sel.height) * 0.35)
+            if arm >= 5 {
+                let cornerPath = NSBezierPath()
+                cornerPath.lineWidth = 2.8
+                cornerPath.lineCapStyle = .round
+                let minX = sel.minX - 1.5, maxX = sel.maxX + 1.5
+                let minY = sel.minY - 1.5, maxY = sel.maxY + 1.5
+                // 左上
+                cornerPath.move(to: NSPoint(x: minX, y: maxY - arm))
+                cornerPath.line(to: NSPoint(x: minX, y: maxY))
+                cornerPath.line(to: NSPoint(x: minX + arm, y: maxY))
+                // 右上
+                cornerPath.move(to: NSPoint(x: maxX - arm, y: maxY))
+                cornerPath.line(to: NSPoint(x: maxX, y: maxY))
+                cornerPath.line(to: NSPoint(x: maxX, y: maxY - arm))
+                // 左下
+                cornerPath.move(to: NSPoint(x: minX, y: minY + arm))
+                cornerPath.line(to: NSPoint(x: minX, y: minY))
+                cornerPath.line(to: NSPoint(x: minX + arm, y: minY))
+                // 右下
+                cornerPath.move(to: NSPoint(x: maxX - arm, y: minY))
+                cornerPath.line(to: NSPoint(x: maxX, y: minY))
+                cornerPath.line(to: NSPoint(x: maxX, y: minY + arm))
+                NSColor.white.withAlphaComponent(0.95).setStroke()
+                cornerPath.stroke()
+            }
+
+            // 实时尺寸与松手提示胶囊
+            let dimText = "\(Int(sel.width)) × \(Int(sel.height)) px  ·  \(spec.releaseHint)"
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 12, weight: .semibold),
+                .foregroundColor: NSColor.white
+            ]
+            let sz = (dimText as NSString).size(withAttributes: attrs)
+            let pillW = sz.width + 22
+            let pillH = sz.height + 10
+            let preferTopY = sel.maxY + 10
+            let pillY = (preferTopY + pillH < bounds.height - 96) ? preferTopY : max(14, sel.minY - pillH - 10)
+            let pillX = max(14, min(bounds.width - pillW - 14, sel.minX))
+            let pillRect = CGRect(x: pillX, y: pillY, width: pillW, height: pillH)
+            NSColor(calibratedRed: 0.06, green: 0.075, blue: 0.11, alpha: 0.88).setFill()
+            let pPath = NSBezierPath(roundedRect: pillRect, xRadius: 9, yRadius: 9)
+            pPath.fill()
+            NSColor.white.withAlphaComponent(0.22).setStroke()
+            pPath.lineWidth = 0.75
+            pPath.stroke()
+            (dimText as NSString).draw(at: NSPoint(x: pillRect.minX + 11, y: pillRect.minY + 5), withAttributes: attrs)
+        }
+
+        drawTopPromptBanner()
+    }
+
+    private func drawTopPromptBanner() {
+        let titleFont = NSFont.systemFont(ofSize: 13, weight: .bold)
+        let hintFont = NSFont.systemFont(ofSize: 12.5, weight: .medium)
+        let cancelFont = NSFont.systemFont(ofSize: 11.5, weight: .semibold)
+
+        let titleAttrs: [NSAttributedString.Key: Any] = [.font: titleFont, .foregroundColor: NSColor.white]
+        let hintAttrs: [NSAttributedString.Key: Any] = [.font: hintFont, .foregroundColor: NSColor.white.withAlphaComponent(0.86)]
+        let cancelAttrs: [NSAttributedString.Key: Any] = [.font: cancelFont, .foregroundColor: NSColor.white.withAlphaComponent(0.88)]
+
+        let titleSize = (spec.badgeTitle as NSString).size(withAttributes: titleAttrs)
+        let hintStr = isPrimaryPromptScreen ? spec.instruction : "也可直接在此屏幕拖动框选"
+        let hintSize = (hintStr as NSString).size(withAttributes: hintAttrs)
+        let cancelStr = "Esc / 右键取消"
+        let cancelSize = (cancelStr as NSString).size(withAttributes: cancelAttrs)
+
+        let barH: CGFloat = 44
+        let dotD: CGFloat = 9
+        let cancelBtnW = cancelSize.width + 18
+        let cancelBtnH: CGFloat = 26
+        let totalW = 16 + dotD + 8 + titleSize.width + 14 + 1 + 14 + hintSize.width + 16 + cancelBtnW + 10
+
+        let barRect = CGRect(
+            x: round((bounds.width - totalW) / 2),
+            y: bounds.height - 86,
+            width: totalW,
+            height: barH
+        )
+
+        NSColor(calibratedRed: 0.075, green: 0.088, blue: 0.125, alpha: 0.92).setFill()
+        let bgPath = NSBezierPath(roundedRect: barRect, xRadius: barH / 2, yRadius: barH / 2)
+        bgPath.fill()
+        NSColor.white.withAlphaComponent(0.24).setStroke()
+        bgPath.lineWidth = 0.85
+        bgPath.stroke()
+
+        var x = barRect.minX + 16
+        // 发光状态圆点
+        let dotRect = CGRect(x: x, y: barRect.midY - dotD / 2, width: dotD, height: dotD)
+        spec.accentColor.setFill()
+        NSBezierPath(ovalIn: dotRect).fill()
+        x += dotD + 8
+
+        // 模式标题
+        (spec.badgeTitle as NSString).draw(at: NSPoint(x: x, y: barRect.midY - titleSize.height / 2), withAttributes: titleAttrs)
+        x += titleSize.width + 14
+
+        // 细分隔线
+        NSColor.white.withAlphaComponent(0.20).setFill()
+        CGRect(x: x, y: barRect.midY - 8, width: 1, height: 16).fill()
+        x += 15
+
+        // 操作引导语
+        (hintStr as NSString).draw(at: NSPoint(x: x, y: barRect.midY - hintSize.height / 2), withAttributes: hintAttrs)
+        x += hintSize.width + 16
+
+        // 可点击取消胶囊
+        let cr = CGRect(x: x, y: barRect.midY - cancelBtnH / 2, width: cancelBtnW, height: cancelBtnH)
+        cancelBtnRect = cr
+        NSColor.white.withAlphaComponent(0.14).setFill()
+        NSBezierPath(roundedRect: cr, xRadius: cancelBtnH / 2, yRadius: cancelBtnH / 2).fill()
+        (cancelStr as NSString).draw(at: NSPoint(x: cr.midX - cancelSize.width / 2, y: cr.midY - cancelSize.height / 2), withAttributes: cancelAttrs)
+    }
+}
+
+final class DimmedScreenCaptureOverlay {
+    static let shared = DimmedScreenCaptureOverlay()
+
+    private var overlayWindows: [DimmedCaptureOverlayWindow] = []
+    private var keyMonitor: Any?
+    private var activeCompletion: ((CGImage?, CGSize) -> Void)?
+
+    /// 弹出全屏多显示器统一变暗提示框选层，确认后自动撤除遮罩并精准截取无遮罩高清原图
+    func captureRegion(spec: CapturePromptSpec, onComplete: @escaping (CGImage?, CGSize) -> Void) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            self.dismissOverlays(invokeCancel: false)
+            self.activeCompletion = onComplete
+
+            let mouseLoc = NSEvent.mouseLocation
+            let primaryPromptScreen = NSScreen.screens.first(where: { NSMouseInRect(mouseLoc, $0.frame, false) })
+                ?? NSScreen.main
+                ?? NSScreen.screens.first
+
+            var primaryWin: DimmedCaptureOverlayWindow?
+            var primaryCanvas: DimmedCaptureCanvasView?
+
+            for screen in NSScreen.screens {
+                let win = DimmedCaptureOverlayWindow(
+                    contentRect: screen.frame,
+                    styleMask: [.borderless],
+                    backing: .buffered,
+                    defer: false
+                )
+                win.level = .screenSaver
+                win.backgroundColor = .clear
+                win.isOpaque = false
+                win.hasShadow = false
+                win.alphaValue = 0.0
+                win.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+
+                let isPrompt = (screen == primaryPromptScreen)
+                let canvas = DimmedCaptureCanvasView(
+                    frame: NSRect(origin: .zero, size: screen.frame.size),
+                    spec: spec,
+                    isPrimaryPromptScreen: isPrompt
+                )
+                canvas.onCancel = { [weak self] in
+                    self?.dismissOverlays(invokeCancel: true)
+                }
+                canvas.onConfirm = { [weak self] cgRect in
+                    self?.handleConfirm(cgRect: cgRect)
+                }
+                win.contentView = canvas
+                self.overlayWindows.append(win)
+                if isPrompt {
+                    primaryWin = win
+                    primaryCanvas = canvas
+                }
+            }
+
+            self.keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                if event.keyCode == 53 { // Esc
+                    self?.dismissOverlays(invokeCancel: true)
+                    return nil
+                }
+                return event
+            }
+
+            NSApp.activate(ignoringOtherApps: true)
+            for w in self.overlayWindows {
+                w.orderFrontRegardless()
+            }
+            if let pw = primaryWin, let pc = primaryCanvas {
+                pw.makeKeyAndOrderFront(nil)
+                pw.makeFirstResponder(pc)
+            }
+
+            // 丝滑 100ms 渐暗入场，给用户极清晰的视觉进入感
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.10
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                for w in self.overlayWindows {
+                    w.animator().alphaValue = 1.0
+                }
+            }
+        }
+    }
+
+    private func handleConfirm(cgRect: CGRect) {
+        let cb = activeCompletion
+        activeCompletion = nil
+        dismissOverlays(invokeCancel: false)
+
+        // 等待 75ms 确保 WindowServer 完全撤除暗色遮罩，保证截取 100% 原画亮度像素
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.075) {
+            DispatchQueue.global(qos: .userInteractive).async {
+                let tmpPath = "/tmp/vaultbar_cap_\(Int(Date().timeIntervalSince1970 * 1000)).png"
+                let rArg = "\(Int(cgRect.origin.x)),\(Int(cgRect.origin.y)),\(Int(cgRect.width)),\(Int(cgRect.height))"
+                ShellRunner.run("/usr/sbin/screencapture", args: ["-x", "-t", "png", "-R", rArg, tmpPath], timeout: 10)
+                defer { try? FileManager.default.removeItem(atPath: tmpPath) }
+
+                var captured: CGImage? = nil
+                if FileManager.default.fileExists(atPath: tmpPath),
+                   let data = try? Data(contentsOf: URL(fileURLWithPath: tmpPath)),
+                   !data.isEmpty {
+                    if let src = CGImageSourceCreateWithData(data as CFData, nil),
+                       let cg = CGImageSourceCreateImageAtIndex(src, 0, nil) {
+                        captured = cg
+                    } else if let nsImg = NSImage(data: data),
+                              let cg = nsImg.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+                        captured = cg
+                    }
+                }
+                cb?(captured, cgRect.size)
+            }
+        }
+    }
+
+    func dismissOverlays(invokeCancel: Bool) {
+        if let mon = keyMonitor {
+            NSEvent.removeMonitor(mon)
+            keyMonitor = nil
+        }
+        for w in overlayWindows {
+            w.orderOut(nil)
+            w.contentView = nil
+        }
+        overlayWindows.removeAll()
+        if invokeCancel {
+            let cb = activeCompletion
+            activeCompletion = nil
+            cb?(nil, .zero)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+            malloc_zone_pressure_relief(nil, 0)
+        }
     }
 }

@@ -218,32 +218,46 @@ struct PermissionOnboardingView: View {
     var onComplete: () -> Void
 
     private var isDark: Bool { colorScheme == .dark }
+    private var ctaFg: Color { isDark ? Color(red: 0.06, green: 0.07, blue: 0.10) : .white }
+    private var ctaFill: LinearGradient {
+        isDark
+            ? LinearGradient(colors: [Color.white, Color(white: 0.91)], startPoint: .top, endPoint: .bottom)
+            : LinearGradient(colors: [Color(red: 0.15, green: 0.16, blue: 0.21), Color(red: 0.075, green: 0.085, blue: 0.115)], startPoint: .top, endPoint: .bottom)
+    }
 
     var body: some View {
+        let readyColor = manager.grantedCount == 4 ? Color(red: 0.20, green: 0.86, blue: 0.60) : Color(red: 0.24, green: 0.64, blue: 1.0)
         ZStack {
             VisualEffectBackdrop(isDark: isDark)
                 .ignoresSafeArea()
+            (isDark
+             ? Color(red: 0.115, green: 0.125, blue: 0.158).opacity(0.84)
+             : Color(red: 0.940, green: 0.948, blue: 0.966).opacity(0.88))
+                .ignoresSafeArea()
+            RadialGradient(
+                colors: [readyColor.opacity(isDark ? 0.20 : 0.10), Color.clear],
+                center: .top,
+                startRadius: 10,
+                endRadius: 280
+            )
+            .ignoresSafeArea()
 
             VStack(spacing: 14) {
                 // 顶部品牌欢迎区
                 VStack(spacing: 8) {
                     ZStack {
                         RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .fill(LinearGradient(colors: [Color(red: 0.22, green: 0.26, blue: 0.36), Color(red: 0.07, green: 0.08, blue: 0.12)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                            .fill(ctaFill)
                             .overlay(
                                 RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                    .stroke(LinearGradient(colors: [Color.white.opacity(0.45), Color.white.opacity(0.08)], startPoint: .top, endPoint: .bottom), lineWidth: 0.8)
+                                    .stroke(LinearGradient(colors: isDark ? [Color.white, Color.white.opacity(0.35)] : [Color.white.opacity(0.28), Color.black.opacity(0.15)], startPoint: .top, endPoint: .bottom), lineWidth: 0.8)
                             )
-                        VaultVMarkShape()
-                            .stroke(Color.white, style: StrokeStyle(lineWidth: 3.4, lineCap: .round, lineJoin: .round))
-                            .frame(width: 24, height: 24)
-                        Circle()
-                            .fill(Color.white)
-                            .frame(width: 4.2, height: 4.2)
-                            .offset(y: -7)
+                        Text("V")
+                            .font(.system(size: 29, weight: .black, design: .rounded))
+                            .foregroundColor(ctaFg)
                     }
                     .frame(width: 54, height: 54)
-                    .shadow(color: .black.opacity(0.32), radius: 12, y: 4)
+                    .shadow(color: .black.opacity(isDark ? 0.36 : 0.18), radius: 12, y: 4)
 
                     Text("欢迎使用 Vault Bar")
                         .font(.system(size: 19, weight: .bold, design: .rounded))
@@ -254,22 +268,23 @@ struct PermissionOnboardingView: View {
                 }
                 .padding(.top, 10)
 
-                // 权限进度指示
-                HStack(spacing: 8) {
+                // 权限进度 16 格精密竖条刻度条
+                HStack(spacing: 10) {
                     Text("已就绪 \(manager.grantedCount) / 4 项权限")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(manager.grantedCount == 4 ? Color(red: 0.22, green: 0.85, blue: 0.56) : .secondary)
-                    GeometryReader { geo in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.08))
+                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                        .foregroundColor(readyColor)
+                    HStack(spacing: 3.5) {
+                        ForEach(0..<16, id: \.self) { i in
+                            let lit = Double(i) / 16.0 < Double(manager.grantedCount) / 4.0
+                            let major = (i % 4 == 0)
                             Capsule()
-                                .fill(LinearGradient(colors: [Color(red: 0.22, green: 0.62, blue: 1.0), Color(red: 0.20, green: 0.86, blue: 0.66)], startPoint: .leading, endPoint: .trailing))
-                                .frame(width: max(8, geo.size.width * (Double(manager.grantedCount) / 4.0)))
+                                .fill(lit ? readyColor : (isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.09)))
+                                .frame(maxWidth: .infinity)
+                                .frame(height: major ? 8.5 : 5.2)
                         }
                     }
-                    .frame(height: 5)
                 }
-                .padding(.horizontal, 4)
+                .padding(.horizontal, 6)
 
                 // 4 项核心权限引导列表
                 VStack(spacing: 8) {
@@ -277,7 +292,7 @@ struct PermissionOnboardingView: View {
                         icon: "camera.viewfinder",
                         tint: Color(red: 0.24, green: 0.64, blue: 1.0),
                         title: "屏幕录制权限",
-                        desc: "用于截图识字 OCR、屏幕取色、截图直存 Vault 与音乐窗口歌名识别",
+                        desc: "用于截图识字 OCR、屏幕贴图标注、录屏与音乐歌名识别",
                         granted: manager.screenRecordingGranted,
                         buttonLabel: "去系统开启"
                     ) {
@@ -286,7 +301,7 @@ struct PermissionOnboardingView: View {
 
                     permissionRow(
                         icon: "macwindow.on.rectangle",
-                        tint: Color(red: 0.58, green: 0.46, blue: 1.0),
+                        tint: Color(red: 0.62, green: 0.48, blue: 1.0),
                         title: "辅助功能权限",
                         desc: "用于当前窗口一键分屏排版，以及网易云 / QQ 音乐媒体键控制",
                         granted: manager.accessibilityGranted,
@@ -297,7 +312,7 @@ struct PermissionOnboardingView: View {
 
                     permissionRow(
                         icon: "folder.badge.gearshape",
-                        tint: Color(red: 0.16, green: 0.82, blue: 0.74),
+                        tint: Color(red: 0.16, green: 0.84, blue: 0.72),
                         title: "文件夹与磁盘访问",
                         desc: "用于磁盘大文件排行、残留安装包清理、清空废纸篓与桌面导入 Vault",
                         granted: manager.foldersGranted,
@@ -325,16 +340,16 @@ struct PermissionOnboardingView: View {
 
                 Spacer(minLength: 0)
 
-                // 底部操作按钮
+                // 底部操作按钮（高对比象牙白 / 曜石黑主行动胶囊）
                 HStack(spacing: 8) {
                     Button {
                         manager.markOnboardingCompleted()
                         onComplete()
                     } label: {
                         Text("稍后再说")
-                            .font(.system(size: 11.5, weight: .medium))
+                            .font(.system(size: 11.5, weight: .semibold))
                             .padding(.horizontal, 14)
-                            .padding(.vertical, 9)
+                            .padding(.vertical, 9.5)
                             .foregroundColor(.secondary)
                             .background(Capsule().fill(isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.06)))
                     }
@@ -349,9 +364,9 @@ struct PermissionOnboardingView: View {
                                 Text("重启刷新").font(.system(size: 11.5, weight: .semibold))
                             }
                             .padding(.horizontal, 13)
-                            .padding(.vertical, 9)
+                            .padding(.vertical, 9.5)
                             .foregroundColor(.primary)
-                            .background(Capsule().fill(isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.08)))
+                            .background(Capsule().fill(isDark ? Color.white.opacity(0.12) : Color.black.opacity(0.08)))
                         }
                         .buttonStyle(TactilePressStyle())
                     }
@@ -361,14 +376,12 @@ struct PermissionOnboardingView: View {
                         onComplete()
                     } label: {
                         Text(manager.grantedCount == 4 ? "全部就绪 · 开始使用" : "完成设置 · 开始使用")
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.system(size: 12, weight: .bold))
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 9)
-                            .foregroundColor(.white)
-                            .background(
-                                Capsule().fill(LinearGradient(colors: [Color(red: 0.18, green: 0.56, blue: 1.0), Color(red: 0.32, green: 0.44, blue: 1.0)], startPoint: .leading, endPoint: .trailing))
-                            )
-                            .shadow(color: Color.blue.opacity(0.35), radius: 8, y: 3)
+                            .padding(.vertical, 9.5)
+                            .foregroundColor(ctaFg)
+                            .background(Capsule().fill(ctaFill))
+                            .shadow(color: .black.opacity(isDark ? 0.30 : 0.18), radius: 8, y: 3)
                     }
                     .buttonStyle(TactilePressStyle())
                 }
@@ -390,22 +403,18 @@ struct PermissionOnboardingView: View {
     ) -> some View {
         HStack(spacing: 11) {
             ZStack {
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(LinearGradient(colors: [tint.opacity(0.95), tint.opacity(0.68)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .fill(LinearGradient(colors: [Color.white.opacity(0.35), Color.clear], startPoint: .top, endPoint: .center))
-                    )
+                Circle()
+                    .fill(tint.opacity(isDark ? 0.18 : 0.12))
+                    .overlay(Circle().stroke(tint.opacity(0.36), lineWidth: 0.6))
                 Image(systemName: icon)
-                    .symbolRenderingMode(.hierarchical)
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(.white)
+                    .foregroundColor(tint)
             }
             .frame(width: 34, height: 34)
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 2.5) {
                 Text(title)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 12.2, weight: .semibold))
                     .foregroundColor(.primary)
                 Text(desc)
                     .font(.system(size: 10))
@@ -418,35 +427,45 @@ struct PermissionOnboardingView: View {
             if granted {
                 HStack(spacing: 3.5) {
                     Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 12))
+                        .font(.system(size: 11.5))
                     Text("已授权")
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.system(size: 10.5, weight: .bold))
                 }
-                .foregroundColor(Color(red: 0.22, green: 0.85, blue: 0.56))
-                .padding(.horizontal, 9)
-                .padding(.vertical, 5)
-                .background(Capsule().fill(Color.green.opacity(0.14)))
+                .foregroundColor(Color(red: 0.20, green: 0.86, blue: 0.58))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5.5)
+                .background(Capsule().fill(Color.green.opacity(isDark ? 0.16 : 0.12)))
             } else {
                 Button(action: action) {
                     Text(buttonLabel)
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 5.5)
-                        .background(Capsule().fill(Color(red: 0.20, green: 0.56, blue: 1.0)))
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundColor(ctaFg)
+                        .padding(.horizontal, 11.5)
+                        .padding(.vertical, 6)
+                        .background(Capsule().fill(ctaFill))
+                        .shadow(color: .black.opacity(isDark ? 0.22 : 0.12), radius: 4, y: 1.5)
                 }
                 .buttonStyle(TactilePressStyle())
             }
         }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 9)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9.5)
         .background(
-            RoundedRectangle(cornerRadius: 13, style: .continuous)
-                .fill(isDark ? Color.white.opacity(0.065) : Color.white.opacity(0.72))
+            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                .fill(
+                    isDark
+                    ? LinearGradient(colors: [Color(red: 0.104, green: 0.112, blue: 0.140), Color(red: 0.076, green: 0.082, blue: 0.106)], startPoint: .top, endPoint: .bottom)
+                    : LinearGradient(colors: [Color.white, Color(red: 0.985, green: 0.988, blue: 0.996)], startPoint: .top, endPoint: .bottom)
+                )
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 13, style: .continuous)
-                .stroke(granted ? Color.green.opacity(0.32) : (isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.07)), lineWidth: 0.6)
+            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                .stroke(
+                    granted
+                    ? Color.green.opacity(isDark ? 0.36 : 0.30)
+                    : (isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.065)),
+                    lineWidth: 0.65
+                )
         )
     }
 }
