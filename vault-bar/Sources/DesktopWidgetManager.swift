@@ -140,10 +140,10 @@ enum DesktopWidgetKind: String, CaseIterable, Identifiable, Codable {
     func size(for widgetSize: DesktopWidgetSize) -> NSSize {
         switch widgetSize {
         case .small:
-            return NSSize(width: 184, height: 184)
+            // Apple WidgetKit 官方 1:2 Bento 网格规范：2×小(180) + 16pt 间距 = 大(376)，左右边缘严丝合缝对齐
+            return NSSize(width: 180, height: 180)
         case .large:
-            // 所有 12 款大尺寸小组件统一标准 2×1 尺寸（344×184），排布齐整且叠放切换零尺寸跳动
-            return NSSize(width: 344, height: 184)
+            return NSSize(width: 376, height: 180)
         }
     }
 }
@@ -190,6 +190,13 @@ final class DesktopWidgetPanel: NSPanel {
 
     /// 当该面板承载 >=2 个叠放小组件时启用滚轮/触控板切卡回调
     var onStackScrollStep: ((Int) -> Void)?
+    /// 窗口级长按（0.20s）或非滑块区拖拽回调（120fps 跨屏跟手，零 SwiftUI 手势冲突）
+    var isDragLocked: Bool = false
+    var isInSliderZone: ((NSPoint, NSSize) -> Bool)?
+    var onPanelDragBegan: ((NSPoint) -> Void)?
+    var onPanelDragChanged: ((NSPoint) -> Void)?
+    var onPanelDragEnded: (() -> Void)?
+
     private var scrollAccumY: CGFloat = 0
     private var didSwitchInCurrentGesture: Bool = false
     private var lastGestureEventAt: TimeInterval = 0
@@ -311,6 +318,83 @@ final class DesktopWidgetPanel: NSPanel {
             }
             return
         }
+
+        // 窗口级专属 .eventTracking 长按/拖拽引擎（抢先于 NSHostingView 事件循环接管，100% 解决拖不动的问题）
+        if event.type == .leftMouseDown, onPanelDragChanged != nil, !isDragLocked, event.clickCount <= 1 {
+            let downScreen = NSEvent.mouseLocation
+            let downInWindow = event.locationInWindow
+            let inSlider = isInSliderZone?(downInWindow, frame.size) ?? false
+
+            let holdDeadline = Date(timeIntervalSinceNow: 0.20)
+            var startedPanelDrag = false
+            var replayEvents: [NSEvent] = []
+            var sawMouseUp = false
+
+            while Date() < holdDeadline {
+                guard let next = NSApp.nextEvent(
+                    matching: [.leftMouseDragged, .leftMouseUp],
+                    until: holdDeadline,
+                    inMode: .eventTracking,
+                    dequeue: true
+                ) else {
+                    startedPanelDrag = true
+                    break
+                }
+                if next.type == .leftMouseUp {
+                    sawMouseUp = true
+                    replayEvents.append(next)
+                    break
+                }
+                if next.type == .leftMouseDragged {
+                    let cur = NSEvent.mouseLocation
+                    let dist = hypot(cur.x - downScreen.x, cur.y - downScreen.y)
+                    if dist >= 6 {
+                        if inSlider {
+                            replayEvents.append(next)
+                            break
+                        } else {
+                            startedPanelDrag = true
+                            break
+                        }
+                    }
+                }
+            }
+
+            if !sawMouseUp && replayEvents.isEmpty {
+                startedPanelDrag = true
+            }
+
+            if startedPanelDrag {
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                NSCursor.closedHand.set()
+                onPanelDragBegan?(downScreen)
+                onPanelDragChanged?(NSEvent.mouseLocation)
+
+                while let dragEvt = NSApp.nextEvent(
+                    matching: [.leftMouseDragged, .leftMouseUp],
+                    until: .distantFuture,
+                    inMode: .eventTracking,
+                    dequeue: true
+                ) {
+                    if dragEvt.type == .leftMouseDragged {
+                        onPanelDragChanged?(NSEvent.mouseLocation)
+                    } else if dragEvt.type == .leftMouseUp {
+                        break
+                    }
+                }
+                NSCursor.arrow.set()
+                onPanelDragEnded?()
+                return
+            }
+
+            // 普通轻点或滑块拖动：原样回放给内部 SwiftUI 控件，零误触
+            super.sendEvent(event)
+            for e in replayEvents {
+                super.sendEvent(e)
+            }
+            return
+        }
+
         super.sendEvent(event)
     }
 }
@@ -327,6 +411,8 @@ final class DesktopWidgetManager: ObservableObject {
     @Published var stackTransitionDirection: [DesktopWidgetKind: Int] = [:]
     /// 拖拽叠放悬停高亮的目标宿主组件
     @Published var stackDropTargetKind: DesktopWidgetKind? = nil
+    /// 正在长按/拖拽中的宿主小组件（触发轻微浮起与亮边反馈）
+    @Published var draggingHostKind: DesktopWidgetKind? = nil
     /// 剪贴板小组件展示的历史条数（右键可切换：3 / 5 / 8 / 12 / 20）
     @Published var clipboardHistoryLimit: Int = 3
     /// 剪贴板小组件是否仅展示收藏内容（置顶历史 + 常用片段）
@@ -780,13 +866,13 @@ final class DesktopWidgetManager: ObservableObject {
         if kind == .clipboard && widgetSize == .large {
             let h: CGFloat
             switch clipboardHistoryLimit {
-            case ...3:   h = 184
-            case 4...5:  h = 286
-            case 6...8:  h = 418
-            case 9...12: h = 486
-            default:     h = 530
+            case ...3:   h = 180
+            case 4...5:  h = 282
+            case 6...8:  h = 412
+            case 9...12: h = 480
+            default:     h = 524
             }
-            return NSSize(width: 344, height: h)
+            return NSSize(width: 376, height: h)
         }
         return kind.size(for: widgetSize)
     }
@@ -1022,17 +1108,29 @@ final class DesktopWidgetManager: ObservableObject {
         return NSScreen.main ?? NSScreen.screens.first!
     }
 
-    // MARK: - 丝滑跨屏手动拖拽 + 同尺寸拖拽自动叠放识别
-    func handleWidgetDragChanged(kind: DesktopWidgetKind) {
+    // MARK: - 丝滑跨屏手动拖拽 + 长按触发 + 同尺寸拖拽自动叠放识别
+    func handleWidgetDragBegan(kind: DesktopWidgetKind, startScreen: NSPoint? = nil) {
         let host = hostKind(for: kind)
         let cfg = config(for: host)
         guard !cfg.locked, let p = panels[host] else { return }
         if activeFlyoutAnchor == host { dismissConnectivityFlyout(recordDismiss: false) }
-        let mouse = NSEvent.mouseLocation
+        dragTargetKind = host
+        dragStartMouse = startScreen ?? NSEvent.mouseLocation
+        dragStartOrigin = p.frame.origin
+        draggingHostKind = host
+    }
+
+    func handleWidgetDragChanged(kind: DesktopWidgetKind, screenMouse: NSPoint? = nil) {
+        let host = hostKind(for: kind)
+        let cfg = config(for: host)
+        guard !cfg.locked, let p = panels[host] else { return }
+        if activeFlyoutAnchor == host { dismissConnectivityFlyout(recordDismiss: false) }
+        let mouse = screenMouse ?? NSEvent.mouseLocation
         if dragTargetKind != host || dragStartMouse == nil {
             dragTargetKind = host
             dragStartMouse = mouse
             dragStartOrigin = p.frame.origin
+            draggingHostKind = host
             return
         }
         guard let startM = dragStartMouse, let startO = dragStartOrigin else { return }
@@ -1062,6 +1160,7 @@ final class DesktopWidgetManager: ObservableObject {
             dragStartMouse = nil
             dragStartOrigin = nil
             stackDropTargetKind = nil
+            draggingHostKind = nil
         }
         if let target = pendingMerge, canStack(host, onto: target) {
             mergeIntoStack(source: host, target: target)
@@ -1100,9 +1199,9 @@ final class DesktopWidgetManager: ObservableObject {
             }
         let sizeGroups: [[DesktopWidgetKind]] = [largeHosts, smallHosts].filter { !$0.isEmpty }
 
-        let edgePad: CGFloat = 22
+        let edgePad: CGFloat = 20
         let bottomPad: CGFloat = 18
-        let gap: CGFloat = 14
+        let gap: CGFloat = 16
         let topEdge = screen.maxY - edgePad
         let rightEdge = screen.maxX - edgePad
 
@@ -1178,10 +1277,10 @@ final class DesktopWidgetManager: ObservableObject {
     /// 瀑布流自动寻位：在当前鼠标所在屏幕的右上角逐列向下查找，保证新加入的组件绝不遮挡任何已有组件，且加入后可随时自由拖动位置
     private func findNonOverlappingOrigin(for sz: NSSize) -> NSPoint {
         let screen = activePointerScreen().visibleFrame
-        let topPad: CGFloat = 24
-        let rightPad: CGFloat = 22
-        let colStep: CGFloat = 358
-        let yStep: CGFloat = 18
+        let topPad: CGFloat = 20
+        let rightPad: CGFloat = 20
+        let colStep: CGFloat = 392
+        let yStep: CGFloat = 16
 
         var col = 0
         while col < 6 {
@@ -1242,6 +1341,29 @@ final class DesktopWidgetManager: ObservableObject {
         p.setFrameOrigin(origin)
 
         panels[kind] = p
+        p.isInSliderZone = { [weak self] locInWin, winSize in
+            guard let self = self else { return false }
+            let visible = self.visibleKind(for: kind)
+            switch visible {
+            case .sliders:
+                return locInWin.y <= winSize.height - 34
+            case .quickSwitches:
+                return locInWin.y <= 58
+            case .music:
+                return locInWin.y >= 38 && locInWin.y <= 92
+            default:
+                return false
+            }
+        }
+        p.onPanelDragBegan = { [weak self] startPt in
+            self?.handleWidgetDragBegan(kind: kind, startScreen: startPt)
+        }
+        p.onPanelDragChanged = { [weak self] pt in
+            self?.handleWidgetDragChanged(kind: kind, screenMouse: pt)
+        }
+        p.onPanelDragEnded = { [weak self] in
+            self?.handleWidgetDragEnded(kind: kind)
+        }
         applyPanelAttributes(kind: kind, cfg: cfg)
         syncStackScrollHandler(for: kind)
         p.orderFront(nil)
@@ -1266,7 +1388,8 @@ final class DesktopWidgetManager: ObservableObject {
         // 贴桌面层：位于桌面壁纸/图标之上、所有普通应用窗口之下；置顶层：轻悬浮于窗口之上
         let desktopLevel = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
         p.level = cfg.pinnedOnTop ? .floating : desktopLevel
-        p.isMovableByWindowBackground = !cfg.locked
+        p.isMovableByWindowBackground = false
+        p.isDragLocked = cfg.locked
         p.alphaValue = CGFloat(cfg.opacity)
     }
 

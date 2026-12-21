@@ -34,9 +34,11 @@ final class VaultWindowController: NSObject, NSWindowDelegate, WKUIDelegate, WKN
 
     private var window: FramelessVaultWindow?
     private var webView: WKWebView?
+    private var mainBackdropView: NSVisualEffectView?
     private var unifiedToolbar: NSToolbar?
     private var previewWindow: FramelessVaultWindow?
     private var previewWebView: WKWebView?
+    private var previewBackdropView: NSVisualEffectView?
     private var previewToolbar: NSToolbar?
     private var serverProcess: Process?
     private var serverOwnedByApp = false
@@ -128,7 +130,8 @@ final class VaultWindowController: NSObject, NSWindowDelegate, WKUIDelegate, WKN
         win.minSize = NSSize(width: 680, height: 480)
         win.isReleasedWhenClosed = false
         win.delegate = self
-        win.backgroundColor = NSColor(calibratedRed: 0.055, green: 0.062, blue: 0.088, alpha: 1.0)
+        win.isOpaque = false
+        win.backgroundColor = .clear
         win.appearance = NSAppearance(named: .darkAqua)
         win.collectionBehavior = [.fullScreenPrimary]
 
@@ -155,6 +158,9 @@ final class VaultWindowController: NSObject, NSWindowDelegate, WKUIDelegate, WKN
         config.websiteDataStore = .default()
 
         guard let contentView = win.contentView else { return }
+        let bgView = installLiquidGlassBackdrop(in: contentView, isDark: true)
+        self.previewBackdropView = bgView
+
         let wv = WKWebView(frame: contentView.bounds, configuration: config)
         wv.translatesAutoresizingMaskIntoConstraints = false
         wv.uiDelegate = self
@@ -257,6 +263,8 @@ final class VaultWindowController: NSObject, NSWindowDelegate, WKUIDelegate, WKN
                 wv.removeFromSuperview()
             }
             previewWebView = nil
+            previewBackdropView?.removeFromSuperview()
+            previewBackdropView = nil
             previewWindow?.contentView = nil
             previewWindow?.delegate = nil
             previewWindow = nil
@@ -272,6 +280,8 @@ final class VaultWindowController: NSObject, NSWindowDelegate, WKUIDelegate, WKN
                 wv.removeFromSuperview()
             }
             webView = nil
+            mainBackdropView?.removeFromSuperview()
+            mainBackdropView = nil
             window?.contentView = nil
             window?.delegate = nil
             window = nil
@@ -455,7 +465,8 @@ final class VaultWindowController: NSObject, NSWindowDelegate, WKUIDelegate, WKN
         win.minSize = NSSize(width: 920, height: 620)
         win.isReleasedWhenClosed = false
         win.delegate = self
-        win.backgroundColor = NSColor(calibratedRed: 0.045, green: 0.05, blue: 0.068, alpha: 1.0)
+        win.isOpaque = false
+        win.backgroundColor = .clear
         win.appearance = NSAppearance(named: .darkAqua)
         win.collectionBehavior = [.fullScreenPrimary]
 
@@ -482,6 +493,9 @@ final class VaultWindowController: NSObject, NSWindowDelegate, WKUIDelegate, WKN
         config.websiteDataStore = .default()
 
         guard let contentView = win.contentView else { return }
+        let bgView = installLiquidGlassBackdrop(in: contentView, isDark: true)
+        self.mainBackdropView = bgView
+
         let wv = WKWebView(frame: contentView.bounds, configuration: config)
         wv.translatesAutoresizingMaskIntoConstraints = false
         wv.uiDelegate = self
@@ -510,13 +524,42 @@ final class VaultWindowController: NSObject, NSWindowDelegate, WKUIDelegate, WKN
         }
     }
 
+    /// 安装与桌面小组件/设置页 100% 同源的常亮窗口后液态玻璃光学底座（不随失焦变灰）
+    private func installLiquidGlassBackdrop(in contentView: NSView, isDark: Bool) -> NSVisualEffectView {
+        let v = NSVisualEffectView(frame: contentView.bounds)
+        v.translatesAutoresizingMaskIntoConstraints = false
+        v.blendingMode = .behindWindow
+        v.state = .active
+        applyGlassTheme(to: v, isDark: isDark)
+        contentView.addSubview(v)
+        NSLayoutConstraint.activate([
+            v.topAnchor.constraint(equalTo: contentView.topAnchor),
+            v.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            v.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            v.trailingAnchor.constraint(equalTo: contentView.trailingAnchor)
+        ])
+        return v
+    }
+
+    private func applyGlassTheme(to v: NSVisualEffectView?, isDark: Bool) {
+        guard let v = v else { return }
+        v.blendingMode = .behindWindow
+        v.state = .active
+        v.material = isDark ? .hudWindow : .fullScreenUI
+        v.appearance = NSAppearance(named: isDark ? .vibrantDark : .vibrantLight)
+        // 0.80 / 0.86 提供真实硬件级高磨砂液态玻璃：既流畅透出壁纸光影，又彻底柔化背后桌面小组件文字防干扰
+        v.alphaValue = isDark ? 0.80 : 0.86
+    }
+
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [] }
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [] }
 
     // MARK: - WKScriptMessageHandler
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.name == "vaultWindow", let cmd = message.body as? String else { return }
-        let targetWin: FramelessVaultWindow? = (message.webView === previewWebView) ? previewWindow : window
+        let isPreview = (message.webView === previewWebView)
+        let targetWin: FramelessVaultWindow? = isPreview ? previewWindow : window
+        let targetBg: NSVisualEffectView? = isPreview ? previewBackdropView : mainBackdropView
         switch cmd {
         case "drag":
             if let event = NSApp.currentEvent { targetWin?.performDrag(with: event) }
@@ -525,11 +568,15 @@ final class VaultWindowController: NSObject, NSWindowDelegate, WKUIDelegate, WKN
         case "close-standalone":
             previewWindow?.performClose(nil)
         case "theme:light":
+            targetWin?.isOpaque = false
+            targetWin?.backgroundColor = .clear
             targetWin?.appearance = NSAppearance(named: .aqua)
-            targetWin?.backgroundColor = NSColor(calibratedRed: 0.922, green: 0.929, blue: 0.949, alpha: 1.0)
+            applyGlassTheme(to: targetBg, isDark: false)
         case "theme:dark":
+            targetWin?.isOpaque = false
+            targetWin?.backgroundColor = .clear
             targetWin?.appearance = NSAppearance(named: .darkAqua)
-            targetWin?.backgroundColor = NSColor(calibratedRed: 0.045, green: 0.05, blue: 0.068, alpha: 1.0)
+            applyGlassTheme(to: targetBg, isDark: true)
         default:
             break
         }
@@ -573,8 +620,8 @@ final class VaultWindowController: NSObject, NSWindowDelegate, WKUIDelegate, WKN
     private func loadBootPlaceholder(in wv: WKWebView) {
         let html = """
         <!DOCTYPE html><html><head><meta charset="utf-8"><style>
-        html,body{margin:0;width:100%;height:100%;background:#000;display:flex;align-items:center;justify-content:center;overflow:hidden}
-        .ring{width:46px;height:46px;border-radius:50%;border:2px solid rgba(255,255,255,0.12);border-top-color:#fff;animation:s .8s linear infinite}
+        html,body{margin:0;width:100%;height:100%;background:rgba(14,17,24,0.28);display:flex;align-items:center;justify-content:center;overflow:hidden}
+        .ring{width:44px;height:44px;border-radius:50%;border:2px solid rgba(255,255,255,0.18);border-top-color:#fff;animation:s .8s linear infinite}
         @keyframes s{to{transform:rotate(360deg)}}
         </style></head><body><div class="ring"></div></body></html>
         """

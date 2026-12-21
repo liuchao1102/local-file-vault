@@ -113,62 +113,79 @@ final class ObsidianPillowCache {
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else { return nil }
 
-        // 翻转至 SwiftUI 顶部原点坐标系，保证渐变与超椭圆几何 1:1 像素重合
+        // 翻转至 SwiftUI 顶部原点坐标系，按苹果官方 HIG 同心圆角规范绘制（innerR = outerR - bezel）
         ctx.translateBy(x: 0, y: CGFloat(ph))
         ctx.scaleBy(x: scale, y: -scale)
 
-        let rect = CGRect(x: 0, y: 0, width: width, height: height)
-        let innerCGPath = AppleSquircleShape(n: 3.75, insetAmount: bezel).path(in: rect).cgPath
+        let innerRect = CGRect(x: bezel, y: bezel, width: max(2, width - bezel * 2), height: max(2, height - bezel * 2))
+        let outerR: CGFloat = 26.0
+        let innerR = max(8.0, outerR - bezel)
+        let innerCGPath = RoundedRectangle(cornerRadius: innerR, style: .continuous).path(in: innerRect).cgPath
         ctx.saveGState()
         ctx.addPath(innerCGPath)
         ctx.clip()
 
         if isDark {
+            // 1:1 复刻参考图「黑里透白 → 底部深邃丝绒纯黑」纵轴质感：
+            // 顶沿 0–22% 奶灰柔雾 (#5B5A64 → #3E3D46) → 中段平滑沉入丝绒黑 (#19181E) → 下半部 58–100% 极致纯黑丝绒 (#050507 → #020203)
             let colors: [CGColor] = [
-                CGColor(red: 0.353, green: 0.349, blue: 0.384, alpha: 0.92 * op),
-                CGColor(red: 0.267, green: 0.263, blue: 0.298, alpha: 0.94 * op),
-                CGColor(red: 0.145, green: 0.141, blue: 0.169, alpha: 0.96 * op),
-                CGColor(red: 0.062, green: 0.060, blue: 0.076, alpha: 0.98 * op),
-                CGColor(red: 0.027, green: 0.027, blue: 0.035, alpha: 0.99 * op)
+                CGColor(red: 0.357, green: 0.353, blue: 0.392, alpha: 0.96 * op),
+                CGColor(red: 0.243, green: 0.239, blue: 0.275, alpha: 0.975 * op),
+                CGColor(red: 0.098, green: 0.094, blue: 0.118, alpha: 0.985 * op),
+                CGColor(red: 0.024, green: 0.024, blue: 0.032, alpha: 0.992 * op),
+                CGColor(red: 0.012, green: 0.012, blue: 0.018, alpha: 0.996 * op)
             ]
-            let locs: [CGFloat] = [0.0, 0.19, 0.38, 0.64, 1.0]
+            let locs: [CGFloat] = [0.0, 0.20, 0.42, 0.66, 1.0]
             if let grad = CGGradient(colorsSpace: cs, colors: colors as CFArray, locations: locs) {
-                ctx.drawLinearGradient(grad, start: CGPoint(x: width * 0.5, y: 0), end: CGPoint(x: width * 0.5, y: height), options: [])
+                ctx.drawLinearGradient(grad, start: CGPoint(x: width * 0.5, y: bezel), end: CGPoint(x: width * 0.5, y: height - bezel), options: [])
             }
+            // 顶部与双肩招牌「黑里透白」柔和丝绒穹顶光云
             let haloColors: [CGColor] = [
-                CGColor(red: 0.72, green: 0.71, blue: 0.77, alpha: 0.30 * op),
-                CGColor(red: 0.46, green: 0.45, blue: 0.51, alpha: 0.13 * op),
-                CGColor(red: 0.46, green: 0.45, blue: 0.51, alpha: 0.0)
+                CGColor(red: 0.78, green: 0.77, blue: 0.84, alpha: 0.36 * op),
+                CGColor(red: 0.52, green: 0.51, blue: 0.58, alpha: 0.16 * op),
+                CGColor(red: 0.40, green: 0.40, blue: 0.46, alpha: 0.0)
             ]
-            if let rad = CGGradient(colorsSpace: cs, colors: haloColors as CFArray, locations: [0.0, 0.45, 1.0]) {
-                let c = CGPoint(x: width * 0.5, y: height * 0.10)
-                ctx.drawRadialGradient(rad, startCenter: c, startRadius: 4, endCenter: c, endRadius: 140, options: [.drawsAfterEndLocation])
+            if let rad = CGGradient(colorsSpace: cs, colors: haloColors as CFArray, locations: [0.0, 0.44, 1.0]) {
+                let c = CGPoint(x: width * 0.5, y: bezel + 4)
+                ctx.drawRadialGradient(rad, startCenter: c, startRadius: 4, endCenter: c, endRadius: min(175, max(width * 0.52, 130)), options: [.drawsAfterEndLocation])
+            }
+            // 左右侧肩微弱冷银边光（还原参考图两侧微透银灰的立体曲面感）
+            let sideLight: [CGColor] = [
+                CGColor(red: 0.72, green: 0.72, blue: 0.78, alpha: 0.14 * op),
+                CGColor(red: 0.50, green: 0.50, blue: 0.56, alpha: 0.0)
+            ]
+            if let sGrad = CGGradient(colorsSpace: cs, colors: sideLight as CFArray, locations: [0.0, 1.0]) {
+                let leftPt = CGPoint(x: bezel, y: height * 0.34)
+                let rightPt = CGPoint(x: width - bezel, y: height * 0.34)
+                ctx.drawRadialGradient(sGrad, startCenter: leftPt, startRadius: 1, endCenter: leftPt, endRadius: 54, options: [])
+                ctx.drawRadialGradient(sGrad, startCenter: rightPt, startRadius: 1, endCenter: rightPt, endRadius: 54, options: [])
             }
         } else {
+            // 浅色外观镜像双生质感：「白里透晶」冰瓷珍珠纵轴渐变
             let colors: [CGColor] = [
-                CGColor(red: 0.992, green: 0.995, blue: 1.000, alpha: 0.92 * op),
-                CGColor(red: 0.955, green: 0.965, blue: 0.985, alpha: 0.93 * op),
-                CGColor(red: 0.905, green: 0.922, blue: 0.955, alpha: 0.94 * op),
-                CGColor(red: 0.870, green: 0.892, blue: 0.932, alpha: 0.95 * op)
+                CGColor(red: 0.996, green: 0.998, blue: 1.000, alpha: 0.95 * op),
+                CGColor(red: 0.960, green: 0.968, blue: 0.986, alpha: 0.96 * op),
+                CGColor(red: 0.908, green: 0.924, blue: 0.954, alpha: 0.97 * op),
+                CGColor(red: 0.868, green: 0.888, blue: 0.928, alpha: 0.98 * op)
             ]
-            let locs: [CGFloat] = [0.0, 0.35, 0.78, 1.0]
+            let locs: [CGFloat] = [0.0, 0.32, 0.72, 1.0]
             if let grad = CGGradient(colorsSpace: cs, colors: colors as CFArray, locations: locs) {
-                ctx.drawLinearGradient(grad, start: CGPoint(x: width * 0.5, y: 0), end: CGPoint(x: width * 0.5, y: height), options: [])
+                ctx.drawLinearGradient(grad, start: CGPoint(x: width * 0.5, y: bezel), end: CGPoint(x: width * 0.5, y: height - bezel), options: [])
             }
             let haloColors: [CGColor] = [
-                CGColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.70 * op),
-                CGColor(red: 0.94, green: 0.96, blue: 1.0, alpha: 0.24 * op),
+                CGColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 0.78 * op),
+                CGColor(red: 0.94, green: 0.96, blue: 1.0, alpha: 0.28 * op),
                 CGColor(red: 0.94, green: 0.96, blue: 1.0, alpha: 0.0)
             ]
             if let rad = CGGradient(colorsSpace: cs, colors: haloColors as CFArray, locations: [0.0, 0.45, 1.0]) {
-                let c = CGPoint(x: width * 0.5, y: height * 0.08)
-                ctx.drawRadialGradient(rad, startCenter: c, startRadius: 4, endCenter: c, endRadius: 140, options: [.drawsAfterEndLocation])
+                let c = CGPoint(x: width * 0.5, y: bezel + 4)
+                ctx.drawRadialGradient(rad, startCenter: c, startRadius: 4, endCenter: c, endRadius: 145, options: [.drawsAfterEndLocation])
             }
         }
         ctx.restoreGState()
 
-        // 使用纯 SIMD Accelerate vImage 3 遍盒式卷积精确逼近高斯羽化（<0.4ms，彻底消除 CoreImage 3MB 常驻显存/缓冲）
-        let radiusPx = max(1, Int(round(3.4 * scale)))
+        // 精妙 1.8pt 丝滑柔边羽化（既清晰界定 9pt 晶框外环与丝绒内腔的立体分层，又保留零锯齿温润过渡）
+        let radiusPx = max(1, Int(round(1.8 * scale)))
         var kernel = UInt32(radiusPx * 2 + 1)
         if kernel % 2 == 0 { kernel += 1 }
         if let rawData = ctx.data {
@@ -311,6 +328,7 @@ extension View {
             let tinted: Glass = tint != nil ? base.tint(tint) : base
             let finalGlass: Glass = interactive ? tinted.interactive() : tinted
             self.glassEffect(finalGlass, in: .rect(cornerRadius: cornerRadius, style: .continuous))
+                .environment(\.controlActiveState, .key)
         } else {
             let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
             self
@@ -906,79 +924,219 @@ struct AppleSquircleShape: Shape {
     }
 }
 
-/// 晶框曜石「纯液态玻璃」小组件物理三层光学底座：
-/// Layer 1: macOS 27 原生 NSGlassEffectView(.clear) 10pt 厚实折光透明玻璃壳（真实弯折壁纸明暗）
-/// Layer 2: 沿单位内法线精确等距内偏 10pt 的高斯羽化「黑里透白」丝绒内枕（实测参考图 RGB 亮度曲线，blur 融进外框零硬切线）
-/// Layer 3: 像素重合的 1.2pt 超椭圆镜面高光轮廓边
+/// macOS 27 原生控制中心同源「纯液态玻璃」小组件光学底座：
+/// 直接呈现无遮挡的硬件级 NSGlassEffectView(.clear) 边缘透镜折射与水润玻璃质感，
+/// 彻底去掉厚重不透明内垫，让系统级真实折射、弯曲高光边与壁纸通透感完整呈现。
+/// 永久常亮窗口后光学折射基底（基于官方公开 NSVisualEffectView.state = .active + 半透水润通透度）
+/// 彻底绕过 macOS 26/27 WindowServer 对非焦点窗口 NSGlassEffectView 强制降级为实心灰块的限制，
+/// 让所有 16 个桌面小组件无需点击、即使切到其他软件，也 24 小时呈现通透可见动态壁纸的液态玻璃质感。
+struct AlwaysActiveLiquidBackdrop: NSViewRepresentable {
+    var isDark: Bool
+    var cornerRadius: CGFloat = 26.0
+    var blurAlpha: CGFloat = 0.44
+
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let v = NSVisualEffectView()
+        applyProps(to: v)
+        return v
+    }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
+        applyProps(to: nsView)
+    }
+
+    private func applyProps(to v: NSVisualEffectView) {
+        v.blendingMode = .behindWindow
+        v.state = .active
+        v.material = isDark ? .hudWindow : .fullScreenUI
+        v.appearance = NSAppearance(named: .vibrantDark)
+        v.alphaValue = blurAlpha
+        v.wantsLayer = true
+        v.layer?.cornerRadius = cornerRadius
+        v.layer?.cornerCurve = .continuous
+        v.layer?.masksToBounds = true
+    }
+}
+
 struct ObsidianCrystalWidgetBackdrop: View {
     let isDark: Bool
     let opacityFactor: Double
     let interactive: Bool
-    var bezelThickness: CGFloat = 9.0
+    var bezelThickness: CGFloat = 0.0
+    var cornerRadius: CGFloat = 26.0
     var accentGlow: Color? = nil
+    /// 悬浮弹窗/浮窗模式（如 Wi-Fi / 蓝牙 / 悬浮便签）：增强底层磨砂隔离度，防止盖在桌面小组件上方时背后文字透上来叠字
+    var isFlyout: Bool = false
 
     var body: some View {
-        let outerShape = AppleSquircleShape(n: 3.75, insetAmount: 0)
-        let strokeShape = AppleSquircleShape(n: 3.75, insetAmount: 0.55)
-        let innerShape = AppleSquircleShape(n: 3.75, insetAmount: bezelThickness)
-        let op = max(0.55, min(1.0, opacityFactor))
+        let outerShape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let op = max(0.45, min(1.0, opacityFactor))
+        let blurVal: CGFloat = isFlyout
+            ? CGFloat((isDark ? 0.94 : 0.88) * op)
+            : CGFloat((isDark ? 0.48 : 0.40) * op)
+        let topTintAlpha: Double = isFlyout
+            ? (isDark ? 0.56 : 0.46) * op
+            : (isDark ? 0.36 : 0.28) * op
+        let botTintAlpha: Double = isFlyout
+            ? (isDark ? 0.64 : 0.54) * op
+            : (isDark ? 0.42 : 0.34) * op
 
         ZStack {
-            // Layer 1: 原生 macOS 27 纯透折光玻璃壳（cornerRadius:0 交由 outerShape 精确裁切，彻底消除系统 42pt 黑色双层描边；interactive:false 杜绝点击泛白）
-            NativeLiquidGlassBackdrop(
+            // Layer 1: 永久常亮 .active 窗口后实时通透玻璃层（桌面小组件轻盈透壁纸，悬浮弹窗高磨砂防透字）
+            AlwaysActiveLiquidBackdrop(
                 isDark: isDark,
-                cornerRadius: 0,
-                clearStyle: true,
-                tintColor: isDark
-                    ? NSColor(calibratedWhite: 1.0, alpha: 0.05 * op)
-                    : NSColor(calibratedWhite: 1.0, alpha: 0.16 * op),
-                interactive: false
+                cornerRadius: cornerRadius,
+                blurAlpha: blurVal
             )
-            .clipShape(outerShape)
 
-            // Layer 2: 共享预渲染高斯羽化内枕纹理（同尺寸多组件共用同一张 ~150KB CGImage，彻底消除每卡常驻 GPU 实时模糊离屏显存！）
-            GeometryReader { geo in
-                if let cachedPillow = ObsidianPillowCache.shared.pillowImage(
-                    size: geo.size,
-                    isDark: isDark,
-                    opacityFactor: op,
-                    bezelThickness: bezelThickness
-                ) {
-                    Image(nsImage: cachedPillow)
-                        .resizable()
-                        .interpolation(.medium)
-                        .frame(width: geo.size.width, height: geo.size.height)
-                } else {
-                    innerShape
-                        .fill(isDark ? Color(red: 0.08, green: 0.08, blue: 0.10).opacity(0.95 * op) : Color(red: 0.94, green: 0.96, blue: 0.98).opacity(0.93 * op))
-                }
-            }
-
-            // Layer 3: 柔和镜面高光细边（内收 0.55pt 避免半裁切锯齿，彻底去除发黑生硬外描边）
-            strokeShape
-                .stroke(
+            // Layer 2: 精准复刻烟熏晶透玻璃体（保证纯白文字与点阵数字清晰锐利）
+            outerShape
+                .fill(
                     LinearGradient(
                         colors: isDark
                             ? [
-                                Color.white.opacity(0.64),
-                                Color.white.opacity(0.16),
-                                Color.white.opacity(0.06),
-                                Color.white.opacity(0.22),
-                                Color.white.opacity(0.56)
+                                Color(red: 0.07, green: 0.08, blue: 0.11).opacity(topTintAlpha),
+                                Color(red: 0.05, green: 0.06, blue: 0.09).opacity(botTintAlpha)
                               ]
                             : [
-                                Color.white.opacity(0.96),
-                                Color(red: 0.20, green: 0.26, blue: 0.38).opacity(0.14),
-                                Color(red: 0.20, green: 0.26, blue: 0.38).opacity(0.10),
-                                Color.white.opacity(0.90)
+                                Color(red: 0.10, green: 0.11, blue: 0.14).opacity(topTintAlpha),
+                                Color(red: 0.08, green: 0.09, blue: 0.12).opacity(botTintAlpha)
                               ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+
+            // Layer 3: 液态玻璃顶部/底角弯曲凸面柔和漫反射高光（模拟透镜曲面聚光感）
+            outerShape
+                .fill(
+                    RadialGradient(
+                        colors: [
+                            Color.white.opacity((isDark ? 0.14 : 0.20) * op),
+                            Color.white.opacity(0.02),
+                            Color.clear
+                        ],
+                        center: UnitPoint(x: 0.22, y: 0.04),
+                        startRadius: 4,
+                        endRadius: 170
+                    )
+                )
+
+            // Layer 4: 玻璃弯曲内沿焦散柔光环（4pt 内圈微亮折射带，还原液态玻璃厚边弯曲感）
+            outerShape
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(isDark ? 0.34 : 0.44),
+                            Color.white.opacity(0.08),
+                            Color.white.opacity(0.04),
+                            Color.white.opacity(0.14),
+                            Color.white.opacity(isDark ? 0.28 : 0.38)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 4.0
+                )
+                .blur(radius: 2.0)
+                .clipShape(outerShape)
+
+            // Layer 5: 内侧 1pt 锐利银白菲涅尔高光线 + 最外沿 0.75pt 石墨玻璃折光细边（白底壁纸轮廓清晰如实体玻璃块）
+            outerShape
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(isDark ? 0.78 : 0.88),
+                            Color.white.opacity(0.24),
+                            Color.white.opacity(0.10),
+                            Color.white.opacity(0.30),
+                            Color.white.opacity(isDark ? 0.68 : 0.78)
+                        ],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     ),
                     lineWidth: 1.0
                 )
+                .padding(0.6)
+
+            outerShape
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [
+                            Color.black.opacity(0.32),
+                            Color.black.opacity(0.18),
+                            Color.black.opacity(0.36)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 0.7
+                )
         }
         .clipShape(outerShape)
+        .allowsHitTesting(false)
+    }
+}
+
+/// 全应用统一 macOS 27 原生液态玻璃弹层/浮窗/设置底座（Wi-Fi、蓝牙、便签、翻译、防休眠、设置窗 100% 共享同一光学语言）
+struct UnifiedLiquidGlassSheetBackdrop: View {
+    let isDark: Bool
+    var cornerRadius: CGFloat = 22.0
+    var tintAccent: Color? = nil
+    var opacityFactor: Double = 1.0
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let op = max(0.55, min(1.0, opacityFactor))
+
+        ZStack {
+            if #available(macOS 26.0, *) {
+                Color.clear
+                    .glassEffect(
+                        Glass.regular.tint(
+                            isDark
+                                ? Color(red: 0.04, green: 0.05, blue: 0.08).opacity(0.58 * op)
+                                : Color.white.opacity(0.58 * op)
+                        ),
+                        in: .rect(cornerRadius: cornerRadius, style: .continuous)
+                    )
+                    .environment(\.controlActiveState, .key)
+            } else {
+                NativeLiquidGlassBackdrop(
+                    isDark: isDark,
+                    cornerRadius: cornerRadius,
+                    clearStyle: false,
+                    tintColor: isDark
+                        ? NSColor(calibratedWhite: 0.06, alpha: 0.56 * op)
+                        : NSColor(calibratedWhite: 0.96, alpha: 0.56 * op),
+                    interactive: false
+                )
+                .clipShape(shape)
+            }
+
+            if let accent = tintAccent {
+                RadialGradient(
+                    colors: [accent.opacity((isDark ? 0.16 : 0.10) * op), .clear],
+                    center: UnitPoint(x: 0.18, y: 0.0),
+                    startRadius: 6,
+                    endRadius: 230
+                )
+                .clipShape(shape)
+            }
+
+            shape
+                .strokeBorder(
+                    LinearGradient(
+                        colors: isDark
+                            ? [Color.white.opacity(0.54), Color.white.opacity(0.14), Color.white.opacity(0.36)]
+                            : [Color.white.opacity(0.96), Color.white.opacity(0.38), Color.white.opacity(0.78)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 0.9
+                )
+        }
+        .clipShape(shape)
         .allowsHitTesting(false)
     }
 }

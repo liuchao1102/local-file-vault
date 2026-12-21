@@ -10581,3 +10581,1218 @@ html.vault-standalone-preview #preview-modal .modal-header {
 html.vault-standalone-preview #preview-position {
   display: none !important;
 }
+
+/* ==================== macOS 27 原生常亮液态玻璃全界面层 (与桌面小组件/设置页 100% 同源) ==================== */
+html.mac-app {
+  --bg-root: transparent;
+  --bg-sidebar: rgba(14, 18, 28, 0.42);
+  --bg-main: transparent;
+  --bg-surface: rgba(16, 20, 30, 0.44);
+  --bg-surface-2: rgba(255, 255, 255, 0.11);
+  --bg-surface-hover: rgba(255, 255, 255, 0.18);
+  --bg-elevated: rgba(22, 26, 38, 0.78);
+  --border-hairline: rgba(255, 255, 255, 0.15);
+  --border-subtle: rgba(255, 255, 255, 0.22);
+  --border-strong: rgba(255, 255, 255, 0.36);
+  --tree-line: rgba(255, 255, 255, 0.28);
+  --text-primary: #ffffff;
+  --text-secondary: rgba(255, 255, 255, 0.88);
+  --text-muted: rgba(255, 255, 255, 0.78);
+}
+
+html.mac-app,
+html.mac-app body {
+  background: transparent !important;
+}
+
+html.mac-app .vault-splash {
+  background: linear-gradient(145deg, rgba(16, 19, 27, 0.52) 0%, rgba(10, 12, 18, 0.62) 100%) !important;
+  backdrop-filter: blur(24px) saturate(150%);
+  -webkit-backdrop-filter: blur(24px) saturate(150%);
+}
+
+html.mac-app .spatial-bg {
+  background:
+    radial-gradient(62% 48% at 18% 4%, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.025) 45%, transparent 76%),
+    linear-gradient(145deg, rgba(16, 20, 30, 0.44) 0%, rgba(10, 13, 21, 0.54) 100%) !important;
+}
+
+html.mac-app .spatial-grid {
+  opacity: 0.20;
+}
+
+html.mac-app .app-shell {
+  background: transparent !important;
+}
+
+/* 左侧悬浮液态玻璃侧栏（起点位于红黄绿交通灯按钮下方 y=42px，多层次方向性菲涅尔折光边） */
+html.mac-app .sidebar {
+  margin: 42px 0 12px 12px !important;
+  height: calc(100vh - 54px) !important;
+  box-sizing: border-box !important;
+  padding: 10px 11px 12px !important;
+  gap: 9px !important;
+  border-radius: 22px !important;
+  background: linear-gradient(152deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.05) 34%, rgba(12, 16, 26, 0.44) 100%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.22) !important;
+  border-top-color: rgba(255, 255, 255, 0.46) !important;
+  border-left-color: rgba(255, 255, 255, 0.34) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.50),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.10),
+    0 18px 44px -6px rgba(0, 0, 0, 0.34),
+    0 4px 12px rgba(0, 0, 0, 0.16) !important;
+  backdrop-filter: blur(26px) saturate(165%);
+  -webkit-backdrop-filter: blur(26px) saturate(165%);
+}
+
+html.mac-app .sidebar-header,
+html.mac-app body.sidebar-collapsed .sidebar-header {
+  position: relative !important;
+  top: 0 !important;
+  margin: 0 !important;
+  padding: 4px 4px 10px !important;
+  background: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14) !important;
+}
+
+html.mac-app .brand-badge {
+  border-radius: 11px !important;
+  background: linear-gradient(155deg, rgba(46, 52, 68, 0.86) 0%, rgba(18, 22, 32, 0.92) 100%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.28) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36), 0 6px 14px rgba(0, 0, 0, 0.30) !important;
+}
+
+html.mac-app.mac-fullscreen .sidebar {
+  margin-top: 12px !important;
+  height: calc(100vh - 24px) !important;
+}
+
+html.mac-app .main-area {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+
+html.mac-app .topbar {
+  background: transparent !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.16) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* ==================== 全域高对比度可读文字层（彻底消除暗灰字在通透玻璃上看不清的问题） ==================== */
+html.mac-app .brand-title,
+html.mac-app .block-title,
+html.mac-app .section-title,
+html.mac-app .page-title,
+html.mac-app .folder-card-name,
+html.mac-app .folder-group-title,
+html.mac-app .folder-hero-name,
+html.mac-app .crumb-current,
+html.mac-app .storage-value,
+html.mac-app .card-3d-title,
+html.mac-app .ring-focus-title {
+  color: #ffffff !important;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.42);
+}
+
+html.mac-app .brand-subtitle,
+html.mac-app .crumb-root,
+html.mac-app .crumb-sep,
+html.mac-app .section-heading,
+html.mac-app .section-action,
+html.mac-app .sidebar-collapse-btn,
+html.mac-app .block-subtitle,
+html.mac-app .shortcut-tip,
+html.mac-app .folder-group-sub,
+html.mac-app .folder-hero-stats,
+html.mac-app .folder-card-meta,
+html.mac-app .subfolders-bar-title,
+html.mac-app .subfolders-bar-hint,
+html.mac-app .storage-label,
+html.mac-app .storage-ic,
+html.mac-app .card-3d-meta,
+html.mac-app .ring-focus-sub,
+html.mac-app .ring-counter,
+html.mac-app .file-table-head {
+  color: rgba(255, 255, 255, 0.84) !important;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.36);
+}
+
+html.mac-app .nav-item,
+html.mac-app .tree-root-header,
+html.mac-app .tree-root-label,
+html.mac-app .tree-caret,
+html.mac-app .cat-item,
+html.mac-app .nested-row,
+html.mac-app .nested-caret {
+  color: rgba(255, 255, 255, 0.90) !important;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.30);
+}
+
+/* 侧栏目录分类展开态、子项、悬浮操作条与「展开 / +」按钮：彻底告别实心黑块 */
+html.mac-app .section-toggle-btn,
+html.mac-app .section-plus-btn {
+  background: rgba(255, 255, 255, 0.14) !important;
+  border: 1px solid rgba(255, 255, 255, 0.26) !important;
+  color: rgba(255, 255, 255, 0.92) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26) !important;
+}
+
+html.mac-app .section-toggle-btn:hover,
+html.mac-app .section-plus-btn:hover {
+  background: rgba(255, 255, 255, 0.24) !important;
+  border-color: rgba(255, 255, 255, 0.44) !important;
+  color: #ffffff !important;
+}
+
+html.mac-app .tree-root-header:not(.collapsed),
+html.mac-app .tree-root-header.scope-active {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.11) 100%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.36) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.44), 0 4px 12px rgba(0, 0, 0, 0.14) !important;
+  color: #ffffff !important;
+}
+
+html.mac-app .cat-item:hover,
+html.mac-app .nested-row:hover {
+  background: rgba(255, 255, 255, 0.14) !important;
+  color: #ffffff !important;
+}
+
+html.mac-app .cat-item.active,
+html.mac-app .nested-row.active {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.24) 0%, rgba(255, 255, 255, 0.14) 100%) !important;
+  border-color: rgba(255, 255, 255, 0.40) !important;
+  color: #ffffff !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.42) !important;
+}
+
+html.mac-app .tree-root-count,
+html.mac-app .cat-count,
+html.mac-app .nested-folder-count {
+  color: rgba(255, 255, 255, 0.92) !important;
+  background: rgba(255, 255, 255, 0.18) !important;
+  border-color: rgba(255, 255, 255, 0.28) !important;
+  text-shadow: none !important;
+}
+
+html.mac-app .nested-row-actions {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.22) 0%, rgba(24, 30, 44, 0.64) 100%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.34) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36), 0 6px 16px rgba(0, 0, 0, 0.24) !important;
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+}
+
+html.mac-app .nested-mini-btn {
+  color: rgba(255, 255, 255, 0.92) !important;
+}
+
+/* 侧栏 TAGS 真实类名 (.tag-pill / .tag-hash / .tag-num / .tag-pill-more) 高对比液态玻璃化 */
+html.mac-app .tag-pill,
+html.mac-app .tag-pill-more {
+  background: rgba(255, 255, 255, 0.12) !important;
+  border: 1px solid rgba(255, 255, 255, 0.26) !important;
+  color: rgba(255, 255, 255, 0.94) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24) !important;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.26);
+}
+
+html.mac-app .tag-pill:hover,
+html.mac-app .tag-pill-more:hover {
+  background: rgba(255, 255, 255, 0.22) !important;
+  border-color: rgba(255, 255, 255, 0.44) !important;
+  color: #ffffff !important;
+}
+
+html.mac-app .tag-hash {
+  color: rgba(255, 255, 255, 0.78) !important;
+}
+
+html.mac-app .tag-num {
+  background: rgba(255, 255, 255, 0.20) !important;
+  color: #ffffff !important;
+  text-shadow: none !important;
+}
+
+html.mac-app .nav-badge {
+  color: rgba(255, 255, 255, 0.88) !important;
+  background: rgba(255, 255, 255, 0.16) !important;
+  padding: 0 7px;
+  text-shadow: none;
+}
+
+html.mac-app .nav-item.active .nav-badge.has-count {
+  background: #ffffff !important;
+  color: #111520 !important;
+}
+
+html.mac-app .kbd-hint {
+  color: rgba(255, 255, 255, 0.88) !important;
+  background: rgba(255, 255, 255, 0.16) !important;
+  border-color: rgba(255, 255, 255, 0.26) !important;
+}
+
+html.mac-app .search-box-icon {
+  color: rgba(255, 255, 255, 0.82) !important;
+}
+
+html.mac-app .search-box input {
+  background: rgba(14, 18, 28, 0.44) !important;
+  border-color: rgba(255, 255, 255, 0.26) !important;
+  color: #ffffff !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.20) !important;
+}
+
+html.mac-app .search-box input::placeholder {
+  color: rgba(255, 255, 255, 0.72) !important;
+}
+
+html.mac-app .search-box input:focus {
+  background: rgba(18, 23, 36, 0.60) !important;
+  border-color: rgba(255, 255, 255, 0.48) !important;
+}
+
+/* 侧栏搜索、顶栏按钮、筛选胶囊、视图切换条、标签：统一高可读液态玻璃胶囊 */
+html.mac-app .sidebar-search-btn,
+html.mac-app .folder-scope-tabs,
+html.mac-app .folder-group-badge,
+html.mac-app .view-mode-switch,
+html.mac-app .apps-group-pill,
+html.mac-app .theme-toggle-btn,
+html.mac-app .custom-select-trigger,
+html.mac-app .custom-select-btn,
+html.mac-app .btn-secondary,
+html.mac-app .btn-ghost,
+html.mac-app .btn-back-pill,
+html.mac-app .footer-btn,
+html.mac-app .icon-btn,
+html.mac-app .storage-card,
+html.mac-app .tag-chip,
+html.mac-app .tag-more-btn {
+  background: rgba(14, 18, 28, 0.44) !important;
+  border-color: rgba(255, 255, 255, 0.26) !important;
+  color: rgba(255, 255, 255, 0.92) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22) !important;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+}
+
+html.mac-app .folder-scope-btn,
+html.mac-app .mode-btn {
+  color: rgba(255, 255, 255, 0.86) !important;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+}
+
+html.mac-app .folder-scope-count,
+html.mac-app .tag-count,
+html.mac-app .apps-group-cnt {
+  color: rgba(255, 255, 255, 0.90) !important;
+  background: rgba(255, 255, 255, 0.16) !important;
+  opacity: 1 !important;
+}
+
+html.mac-app .sidebar-search-btn:hover,
+html.mac-app .theme-toggle-btn:hover,
+html.mac-app .custom-select-trigger:hover,
+html.mac-app .custom-select-btn:hover,
+html.mac-app .btn-secondary:hover,
+html.mac-app .btn-ghost:hover,
+html.mac-app .footer-btn:hover,
+html.mac-app .icon-btn:hover,
+html.mac-app .apps-group-pill:hover,
+html.mac-app .tag-chip:hover,
+html.mac-app .mode-btn:hover,
+html.mac-app .folder-scope-btn:hover {
+  background: rgba(255, 255, 255, 0.20) !important;
+  border-color: rgba(255, 255, 255, 0.42) !important;
+  color: #ffffff !important;
+}
+
+html.mac-app .folder-scope-btn.active,
+html.mac-app .mode-btn.active,
+html.mac-app .nav-item.active,
+html.mac-app .tree-root-header.scope-active {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.28) 0%, rgba(255, 255, 255, 0.16) 100%) !important;
+  border-color: rgba(255, 255, 255, 0.48) !important;
+  color: #ffffff !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.50), 0 4px 12px rgba(0, 0, 0, 0.18) !important;
+}
+
+html.mac-app .apps-group-pill.active {
+  background: linear-gradient(180deg, #ffffff 0%, #eaeff8 100%) !important;
+  border-color: #ffffff !important;
+  color: #111520 !important;
+  text-shadow: none !important;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.22) !important;
+}
+
+html.mac-app .apps-group-pill.active .apps-group-cnt {
+  background: rgba(17, 21, 32, 0.12) !important;
+  color: #111520 !important;
+}
+
+html.mac-app .btn-primary {
+  background: linear-gradient(180deg, #ffffff 0%, #e8ecf5 100%) !important;
+  color: #0e1118 !important;
+  border: 1px solid rgba(255, 255, 255, 0.92) !important;
+  text-shadow: none !important;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22), inset 0 1px 0 #ffffff !important;
+}
+
+/* 分段切换凹槽（VisionOS 凹陷玻璃轨道，让选中胶囊立体浮起） */
+html.mac-app .folder-scope-tabs,
+html.mac-app .view-mode-switch {
+  background: rgba(8, 12, 20, 0.42) !important;
+  border: 1px solid rgba(255, 255, 255, 0.20) !important;
+  box-shadow:
+    inset 0 1px 3px rgba(0, 0, 0, 0.26),
+    0 1px 0 rgba(255, 255, 255, 0.16) !important;
+  backdrop-filter: blur(18px) saturate(150%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+}
+
+/* ==================== 文件夹卡片、3D 轮播舞台、卡片平铺、列表与子页全液态玻璃化（方向性光学折光边） ==================== */
+html.mac-app .folder-card,
+html.mac-app .folder-hero-top,
+html.mac-app .folder-subfolders-wrap,
+html.mac-app .subfolder-chip-card,
+html.mac-app .folder-page-hero,
+html.mac-app .file-card,
+html.mac-app .app-card,
+html.mac-app .card-3d,
+html.mac-app .file-table-wrap,
+html.mac-app .empty-state,
+html.mac-app .version-card,
+html.mac-app .organize-mode-card {
+  border-radius: 22px !important;
+  background: linear-gradient(150deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.05) 36%, rgba(12, 16, 26, 0.42) 100%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.20) !important;
+  border-top-color: rgba(255, 255, 255, 0.44) !important;
+  border-left-color: rgba(255, 255, 255, 0.30) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.46),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.08),
+    0 14px 34px -6px rgba(0, 0, 0, 0.28),
+    0 4px 10px rgba(0, 0, 0, 0.14) !important;
+  backdrop-filter: blur(22px) saturate(160%);
+  -webkit-backdrop-filter: blur(22px) saturate(160%);
+}
+
+html.mac-app .folder-card:hover,
+html.mac-app .file-card:hover,
+html.mac-app .app-card:hover,
+html.mac-app .card-3d:hover,
+html.mac-app .subfolder-chip-card:hover {
+  background: linear-gradient(150deg, rgba(255, 255, 255, 0.24) 0%, rgba(255, 255, 255, 0.08) 38%, rgba(16, 21, 34, 0.48) 100%) !important;
+  border-color: rgba(255, 255, 255, 0.34) !important;
+  border-top-color: rgba(255, 255, 255, 0.64) !important;
+  border-left-color: rgba(255, 255, 255, 0.48) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.60),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.14),
+    0 20px 44px -6px rgba(0, 0, 0, 0.34),
+    0 6px 16px rgba(0, 0, 0, 0.18) !important;
+}
+
+/* 列表来源宝石玻璃微徽章、回收站提示条、存储条与晶体滚动条 */
+html.mac-app .source-avatar.upload {
+  background: rgba(139, 92, 246, 0.30) !important;
+  border: 1px solid rgba(196, 181, 253, 0.44) !important;
+  color: #e9d5ff !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+html.mac-app .source-avatar.desktop {
+  background: rgba(16, 185, 129, 0.28) !important;
+  border: 1px solid rgba(110, 231, 183, 0.44) !important;
+  color: #a7f3d0 !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+html.mac-app .trash-banner {
+  background: linear-gradient(150deg, rgba(239, 68, 68, 0.22) 0%, rgba(127, 29, 29, 0.32) 100%) !important;
+  border: 1px solid rgba(252, 165, 165, 0.36) !important;
+  color: #fee2e2 !important;
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
+}
+
+html.mac-app .storage-bar-track {
+  background: rgba(8, 12, 20, 0.44) !important;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.30);
+}
+
+html.mac-app .storage-bar-fill {
+  background: linear-gradient(90deg, rgba(160, 210, 255, 0.78) 0%, #ffffff 100%) !important;
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.45);
+}
+
+html.mac-app ::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.22) !important;
+  border-radius: 999px;
+}
+
+html.mac-app ::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.40) !important;
+}
+
+/* 3D 环形轮播舞台 & 舞台内 3D 卡片 & 底部检视 Dock：彻底告别实心纯黑大块！ */
+html.mac-app .ring-stage-wrap {
+  border-radius: 24px !important;
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.11) 0%, rgba(14, 18, 28, 0.46) 100%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.28) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.38),
+    0 18px 46px rgba(0, 0, 0, 0.28) !important;
+  backdrop-filter: blur(24px) saturate(155%);
+  -webkit-backdrop-filter: blur(24px) saturate(155%);
+}
+
+html.mac-app .ring-card-shell {
+  background: linear-gradient(165deg, rgba(36, 42, 58, 0.70) 0%, rgba(16, 20, 30, 0.80) 100%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.28) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.38),
+    0 24px 52px rgba(0, 0, 0, 0.42) !important;
+  backdrop-filter: blur(22px) saturate(155%);
+  -webkit-backdrop-filter: blur(22px) saturate(155%);
+}
+
+html.mac-app .ring-card.is-center .ring-card-shell {
+  border-color: rgba(255, 255, 255, 0.44) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.48),
+    0 28px 64px rgba(0, 0, 0, 0.48) !important;
+}
+
+html.mac-app .art-card {
+  background:
+    radial-gradient(ellipse 75% 42% at 18% 8%, rgba(255, 255, 255, 0.12), transparent 65%),
+    linear-gradient(170deg, rgba(255, 255, 255, 0.08) 0%, rgba(16, 20, 32, 0.38) 100%) !important;
+}
+
+html.mac-app .art-media-frame,
+html.mac-app .ring-card-stage,
+html.mac-app .card-3d-stage {
+  background: rgba(12, 16, 26, 0.34) !important;
+  border-color: rgba(255, 255, 255, 0.16) !important;
+}
+
+html.mac-app .card-3d.is-art-card .card-3d-footer {
+  background: rgba(255, 255, 255, 0.06) !important;
+  border-top-color: rgba(255, 255, 255, 0.18) !important;
+}
+
+html.mac-app .card-3d-footer > span,
+html.mac-app .art-sub,
+html.mac-app .art-row-label {
+  color: rgba(255, 255, 255, 0.84) !important;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+}
+
+html.mac-app .art-row {
+  background: rgba(255, 255, 255, 0.10) !important;
+  border-color: rgba(255, 255, 255, 0.22) !important;
+}
+
+html.mac-app .art-row-val,
+html.mac-app .art-title {
+  color: #ffffff !important;
+}
+
+html.mac-app .art-row-chip,
+html.mac-app .art-pill {
+  background: rgba(255, 255, 255, 0.14) !important;
+  border-color: rgba(255, 255, 255, 0.24) !important;
+  color: rgba(255, 255, 255, 0.92) !important;
+}
+
+html.mac-app .row-action-btn {
+  color: rgba(255, 255, 255, 0.88) !important;
+}
+
+html.mac-app .row-action-btn:hover {
+  background: rgba(255, 255, 255, 0.18) !important;
+  color: #ffffff !important;
+}
+
+/* 列表视图表头、体积/修改时间/来源列与复选框：清晰易读 */
+html.mac-app .file-table-head {
+  color: rgba(255, 255, 255, 0.88) !important;
+  border-bottom-color: rgba(255, 255, 255, 0.16) !important;
+}
+
+html.mac-app .col-size,
+html.mac-app .col-time,
+html.mac-app .col-source {
+  color: rgba(255, 255, 255, 0.88) !important;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+}
+
+html.mac-app .col-check input[type="checkbox"],
+html.mac-app #select-all-checkbox {
+  accent-color: #3b82f6;
+  filter: brightness(1.35);
+}
+
+html.mac-app .ring-dock-unified {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0%, rgba(16, 20, 32, 0.54) 100%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.28) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36), 0 10px 26px rgba(0, 0, 0, 0.26) !important;
+  backdrop-filter: blur(22px) saturate(160%);
+  -webkit-backdrop-filter: blur(22px) saturate(160%);
+}
+
+html.mac-app .ring-nav-btn,
+html.mac-app .ring-gesture-hint,
+html.mac-app .ring-ext-pill,
+html.mac-app .ring-stepper {
+  background: rgba(14, 18, 28, 0.52) !important;
+  border-color: rgba(255, 255, 255, 0.28) !important;
+  color: rgba(255, 255, 255, 0.94) !important;
+}
+
+html.mac-app .ring-step-btn {
+  color: rgba(255, 255, 255, 0.90) !important;
+}
+
+html.mac-app .file-row {
+  border-bottom-color: rgba(255, 255, 255, 0.12) !important;
+}
+
+html.mac-app .file-row:hover {
+  background: rgba(255, 255, 255, 0.14) !important;
+}
+
+html.mac-app .batch-bar {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.18) 0%, rgba(22, 30, 50, 0.64) 100%) !important;
+  border-color: rgba(140, 190, 255, 0.48) !important;
+  backdrop-filter: blur(26px) saturate(170%);
+  -webkit-backdrop-filter: blur(26px) saturate(170%);
+}
+
+/* ==================== 所有弹窗、Spotlight 搜索、右键菜单、悬浮气泡与 Toast：通透晶莹液态玻璃 ==================== */
+html.mac-app .modal-window,
+html.mac-app .modal-preview,
+html.mac-app .modal-spotlight,
+html.mac-app .modal-desktop,
+html.mac-app .modal-small,
+html.mac-app .custom-select-menu,
+html.mac-app .vault-ctx-menu,
+html.mac-app .context-menu,
+html.mac-app .relations-popover,
+html.mac-app .toast,
+html.mac-app .vault-drag-ghost {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.18) 0%, rgba(28, 34, 50, 0.54) 48%, rgba(16, 20, 32, 0.64) 100%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.36) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.50),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.12),
+    0 28px 72px rgba(0, 0, 0, 0.40) !important;
+  backdrop-filter: blur(36px) saturate(185%) !important;
+  -webkit-backdrop-filter: blur(36px) saturate(185%) !important;
+}
+
+html.mac-app .modal-backdrop,
+html.mac-app .search-backdrop {
+  background: rgba(10, 14, 24, 0.22) !important;
+  backdrop-filter: blur(8px) !important;
+  -webkit-backdrop-filter: blur(8px) !important;
+}
+
+html.mac-app .modal-header,
+html.mac-app .modal-footer,
+html.mac-app .spotlight-top,
+html.mac-app .spotlight-footer,
+html.mac-app .preview-body {
+  background: transparent !important;
+  border-color: rgba(255, 255, 255, 0.18) !important;
+}
+
+/* 独立/弹窗预览页：元信息条（分类/体积/修改/来源/标签/同步）高对比可读 + 表格/HTML 预览工具栏全液态玻璃化 */
+html.mac-app .preview-meta-bar {
+  background: rgba(255, 255, 255, 0.06) !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.16) !important;
+  color: rgba(255, 255, 255, 0.90) !important;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.38);
+}
+
+html.mac-app .preview-meta-bar span,
+html.mac-app .preview-meta-bar strong,
+html.mac-app .preview-meta-bar b {
+  color: rgba(255, 255, 255, 0.94) !important;
+}
+
+html.mac-app .meta-sync-pill {
+  background: rgba(16, 185, 129, 0.26) !important;
+  border: 1px solid rgba(110, 231, 183, 0.50) !important;
+  color: #bbf7d0 !important;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+}
+
+html.mac-app .meta-editor-panel {
+  background: rgba(16, 20, 32, 0.44) !important;
+  border-bottom-color: rgba(255, 255, 255, 0.16) !important;
+  backdrop-filter: blur(20px) saturate(155%);
+  -webkit-backdrop-filter: blur(20px) saturate(155%);
+}
+
+html.mac-app .meta-field label,
+html.mac-app .sheet-stats,
+html.mac-app .xlsx-edit-counter {
+  color: rgba(255, 255, 255, 0.88) !important;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.30);
+}
+
+html.mac-app .html-viewer,
+html.mac-app .sheet-viewer {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.11) 0%, rgba(14, 18, 28, 0.44) 100%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.26) !important;
+  border-top-color: rgba(255, 255, 255, 0.42) !important;
+  border-radius: 16px !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32), 0 14px 36px rgba(0, 0, 0, 0.28) !important;
+}
+
+html.mac-app .html-toolbar,
+html.mac-app .sheet-toolbar {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.12) 0%, rgba(16, 20, 32, 0.38) 100%) !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.18) !important;
+  backdrop-filter: blur(22px) saturate(160%);
+  -webkit-backdrop-filter: blur(22px) saturate(160%);
+}
+
+html.mac-app .sheet-tab {
+  color: rgba(255, 255, 255, 0.84) !important;
+}
+
+html.mac-app .sheet-tab.active {
+  background: rgba(255, 255, 255, 0.24) !important;
+  border-color: rgba(255, 255, 255, 0.40) !important;
+  color: #ffffff !important;
+}
+
+html.mac-app .sheet-filter-input {
+  background: rgba(14, 18, 28, 0.40) !important;
+  border-color: rgba(255, 255, 255, 0.28) !important;
+  color: #ffffff !important;
+}
+
+html.mac-app .sheet-grid-wrap {
+  background: rgba(14, 18, 28, 0.48) !important;
+}
+
+html.mac-app .sheet-table thead th,
+html.mac-app .sheet-table thead .row-num-col {
+  background: rgba(24, 30, 46, 0.72) !important;
+  color: rgba(255, 255, 255, 0.90) !important;
+}
+
+html.mac-app .sheet-table .row-num-col {
+  background: rgba(18, 23, 36, 0.56) !important;
+  color: rgba(255, 255, 255, 0.72) !important;
+}
+
+html.mac-app .sheet-table tbody td {
+  color: rgba(255, 255, 255, 0.92) !important;
+}
+
+html.mac-app .preview-pos {
+  background: rgba(255, 255, 255, 0.16) !important;
+  color: #ffffff !important;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+}
+
+/* Spotlight 搜索弹窗 & 表单弹窗内部输入框与条目：彻底移除实心黑底 */
+html.mac-app .spotlight-input,
+html.mac-app .modal-form-body input,
+html.mac-app .modal-form-body textarea,
+html.mac-app .modal-form-body select,
+html.mac-app .move-folder-list {
+  background: rgba(14, 18, 28, 0.34) !important;
+  border: 1px solid rgba(255, 255, 255, 0.30) !important;
+  color: #ffffff !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18) !important;
+}
+
+html.mac-app .spotlight-input:focus,
+html.mac-app .modal-form-body input:focus,
+html.mac-app .modal-form-body textarea:focus {
+  background: rgba(18, 24, 38, 0.48) !important;
+  border-color: rgba(255, 255, 255, 0.56) !important;
+}
+
+html.mac-app .spotlight-input::placeholder,
+html.mac-app .modal-form-body input::placeholder,
+html.mac-app .modal-form-body textarea::placeholder {
+  color: rgba(255, 255, 255, 0.72) !important;
+}
+
+html.mac-app .spotlight-title,
+html.mac-app .spotlight-item-title,
+html.mac-app .modal-title,
+html.mac-app .desktop-row-name {
+  color: #ffffff !important;
+}
+
+html.mac-app .spotlight-group-label,
+html.mac-app .spotlight-item-sub,
+html.mac-app .spotlight-item-right,
+html.mac-app .spotlight-footer,
+html.mac-app .spotlight-arrow,
+html.mac-app .spotlight-search-icon,
+html.mac-app .spotlight-empty,
+html.mac-app .desktop-row-meta,
+html.mac-app .confirm-message,
+html.mac-app .move-folder-disabled-hint {
+  color: rgba(255, 255, 255, 0.82) !important;
+}
+
+html.mac-app .spotlight-item:hover,
+html.mac-app .spotlight-item.active,
+html.mac-app .custom-select-option:hover,
+html.mac-app .custom-select-option.active,
+html.mac-app .desktop-row:hover,
+html.mac-app .move-folder-opt:hover {
+  background: rgba(255, 255, 255, 0.16) !important;
+  color: #ffffff !important;
+}
+
+html.mac-app .spotlight-item-icon {
+  background: rgba(255, 255, 255, 0.14) !important;
+  border-color: rgba(255, 255, 255, 0.26) !important;
+  color: #ffffff !important;
+}
+
+html.mac-app .spotlight-item-count,
+html.mac-app .spotlight-hints kbd {
+  background: rgba(255, 255, 255, 0.18) !important;
+  border-color: rgba(255, 255, 255, 0.28) !important;
+  color: #ffffff !important;
+}
+
+html.mac-app .desktop-mode-tab {
+  background: rgba(255, 255, 255, 0.10) !important;
+  border-color: rgba(255, 255, 255, 0.22) !important;
+  color: rgba(255, 255, 255, 0.88) !important;
+}
+
+html.mac-app .desktop-mode-tab.active {
+  background: rgba(255, 255, 255, 0.24) !important;
+  border-color: rgba(255, 255, 255, 0.44) !important;
+  color: #ffffff !important;
+}
+
+html.mac-app .preview-code,
+html.mac-app .preview-markdown {
+  background: rgba(14, 18, 28, 0.46) !important;
+  border: 1px solid rgba(255, 255, 255, 0.18) !important;
+}
+
+html.mac-app.vault-standalone-preview,
+html.mac-app.vault-standalone-preview body {
+  background: transparent !important;
+}
+
+html.mac-app.vault-standalone-preview #preview-modal .modal-preview {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.14) 0%, rgba(16, 20, 32, 0.56) 100%) !important;
+}
+
+/* ==================== 浅色模式冰晶液态玻璃双生适配 (html.mac-app[data-theme="light"]) ==================== */
+html.mac-app[data-theme="light"] {
+  --bg-root: transparent;
+  --bg-sidebar: rgba(255, 255, 255, 0.56);
+  --bg-main: transparent;
+  --bg-surface: rgba(255, 255, 255, 0.64);
+  --bg-surface-2: rgba(255, 255, 255, 0.50);
+  --bg-surface-hover: rgba(255, 255, 255, 0.82);
+  --bg-elevated: rgba(255, 255, 255, 0.88);
+  --border-hairline: rgba(15, 23, 42, 0.09);
+  --border-subtle: rgba(255, 255, 255, 0.78);
+  --border-strong: rgba(255, 255, 255, 0.96);
+  --tree-line: rgba(15, 23, 42, 0.16);
+  --text-primary: #0f1320;
+  --text-secondary: rgba(15, 19, 32, 0.78);
+  --text-muted: rgba(15, 19, 32, 0.62);
+}
+
+html.mac-app[data-theme="light"] .vault-splash {
+  background: linear-gradient(145deg, rgba(244, 247, 253, 0.64) 0%, rgba(232, 238, 249, 0.74) 100%) !important;
+}
+
+html.mac-app[data-theme="light"] .spatial-bg {
+  background:
+    radial-gradient(64% 50% at 18% 4%, rgba(255, 255, 255, 0.78) 0%, rgba(255, 255, 255, 0.30) 48%, transparent 78%),
+    linear-gradient(145deg, rgba(244, 247, 253, 0.54) 0%, rgba(228, 235, 247, 0.62) 100%) !important;
+}
+
+html.mac-app[data-theme="light"] .sidebar {
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.70) 0%, rgba(240, 245, 253, 0.56) 100%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.90) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.98),
+    0 12px 32px rgba(15, 23, 42, 0.10) !important;
+}
+
+html.mac-app[data-theme="light"] .topbar {
+  border-bottom: 1px solid rgba(15, 23, 42, 0.09) !important;
+}
+
+html.mac-app[data-theme="light"] .brand-title,
+html.mac-app[data-theme="light"] .block-title,
+html.mac-app[data-theme="light"] .section-title,
+html.mac-app[data-theme="light"] .page-title,
+html.mac-app[data-theme="light"] .folder-card-name,
+html.mac-app[data-theme="light"] .folder-group-title,
+html.mac-app[data-theme="light"] .folder-hero-name,
+html.mac-app[data-theme="light"] .crumb-current,
+html.mac-app[data-theme="light"] .storage-value,
+html.mac-app[data-theme="light"] .card-3d-title,
+html.mac-app[data-theme="light"] .ring-focus-title {
+  color: #0f1320 !important;
+  text-shadow: none !important;
+}
+
+html.mac-app[data-theme="light"] .brand-subtitle,
+html.mac-app[data-theme="light"] .crumb-root,
+html.mac-app[data-theme="light"] .crumb-sep,
+html.mac-app[data-theme="light"] .section-heading,
+html.mac-app[data-theme="light"] .section-action,
+html.mac-app[data-theme="light"] .sidebar-collapse-btn,
+html.mac-app[data-theme="light"] .block-subtitle,
+html.mac-app[data-theme="light"] .shortcut-tip,
+html.mac-app[data-theme="light"] .folder-group-sub,
+html.mac-app[data-theme="light"] .folder-hero-stats,
+html.mac-app[data-theme="light"] .folder-card-meta,
+html.mac-app[data-theme="light"] .subfolders-bar-title,
+html.mac-app[data-theme="light"] .subfolders-bar-hint,
+html.mac-app[data-theme="light"] .storage-label,
+html.mac-app[data-theme="light"] .storage-ic,
+html.mac-app[data-theme="light"] .card-3d-meta,
+html.mac-app[data-theme="light"] .ring-focus-sub,
+html.mac-app[data-theme="light"] .ring-counter,
+html.mac-app[data-theme="light"] .file-table-head,
+html.mac-app[data-theme="light"] .nav-item,
+html.mac-app[data-theme="light"] .tree-root-header,
+html.mac-app[data-theme="light"] .tree-root-label,
+html.mac-app[data-theme="light"] .tree-caret {
+  color: rgba(15, 19, 32, 0.78) !important;
+  text-shadow: none !important;
+}
+
+html.mac-app[data-theme="light"] .nav-badge,
+html.mac-app[data-theme="light"] .tree-root-count,
+html.mac-app[data-theme="light"] .kbd-hint,
+html.mac-app[data-theme="light"] .folder-scope-count,
+html.mac-app[data-theme="light"] .tag-count,
+html.mac-app[data-theme="light"] .apps-group-cnt {
+  color: rgba(15, 19, 32, 0.78) !important;
+  background: rgba(15, 23, 42, 0.08) !important;
+  border-color: rgba(15, 23, 42, 0.10) !important;
+}
+
+html.mac-app[data-theme="light"] .nav-item.active .nav-badge.has-count {
+  background: #111520 !important;
+  color: #ffffff !important;
+}
+
+html.mac-app[data-theme="light"] .search-box-icon {
+  color: rgba(15, 19, 32, 0.60) !important;
+}
+
+html.mac-app[data-theme="light"] .search-box input {
+  background: rgba(255, 255, 255, 0.68) !important;
+  border-color: rgba(255, 255, 255, 0.90) !important;
+  color: #0f1320 !important;
+}
+
+html.mac-app[data-theme="light"] .search-box input::placeholder {
+  color: rgba(15, 19, 32, 0.52) !important;
+}
+
+html.mac-app[data-theme="light"] .sidebar-search-btn,
+html.mac-app[data-theme="light"] .folder-scope-tabs,
+html.mac-app[data-theme="light"] .folder-group-badge,
+html.mac-app[data-theme="light"] .view-mode-switch,
+html.mac-app[data-theme="light"] .apps-group-pill,
+html.mac-app[data-theme="light"] .theme-toggle-btn,
+html.mac-app[data-theme="light"] .custom-select-trigger,
+html.mac-app[data-theme="light"] .custom-select-btn,
+html.mac-app[data-theme="light"] .btn-secondary,
+html.mac-app[data-theme="light"] .btn-ghost,
+html.mac-app[data-theme="light"] .btn-back-pill,
+html.mac-app[data-theme="light"] .footer-btn,
+html.mac-app[data-theme="light"] .icon-btn,
+html.mac-app[data-theme="light"] .storage-card,
+html.mac-app[data-theme="light"] .tag-chip,
+html.mac-app[data-theme="light"] .tag-more-btn {
+  background: rgba(255, 255, 255, 0.64) !important;
+  border-color: rgba(255, 255, 255, 0.88) !important;
+  color: #111520 !important;
+  text-shadow: none !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.96), 0 2px 6px rgba(15, 23, 42, 0.05) !important;
+}
+
+html.mac-app[data-theme="light"] .folder-scope-btn,
+html.mac-app[data-theme="light"] .mode-btn {
+  color: rgba(15, 19, 32, 0.74) !important;
+  text-shadow: none !important;
+}
+
+html.mac-app[data-theme="light"] .folder-scope-btn.active,
+html.mac-app[data-theme="light"] .mode-btn.active,
+html.mac-app[data-theme="light"] .nav-item.active,
+html.mac-app[data-theme="light"] .tree-root-header.scope-active {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(242, 246, 253, 0.88) 100%) !important;
+  border-color: #ffffff !important;
+  color: #0f1320 !important;
+  box-shadow: inset 0 1px 0 #ffffff, 0 4px 12px rgba(15, 23, 42, 0.09) !important;
+}
+
+html.mac-app[data-theme="light"] .apps-group-pill.active {
+  background: linear-gradient(180deg, #1b2234 0%, #0f1320 100%) !important;
+  border-color: #1b2234 !important;
+  color: #ffffff !important;
+}
+
+html.mac-app[data-theme="light"] .apps-group-pill.active .apps-group-cnt {
+  background: rgba(255, 255, 255, 0.18) !important;
+  color: #ffffff !important;
+}
+
+html.mac-app[data-theme="light"] .folder-card,
+html.mac-app[data-theme="light"] .folder-hero-top,
+html.mac-app[data-theme="light"] .folder-subfolders-wrap,
+html.mac-app[data-theme="light"] .subfolder-chip-card,
+html.mac-app[data-theme="light"] .folder-page-hero,
+html.mac-app[data-theme="light"] .file-card,
+html.mac-app[data-theme="light"] .app-card,
+html.mac-app[data-theme="light"] .card-3d,
+html.mac-app[data-theme="light"] .file-table-wrap,
+html.mac-app[data-theme="light"] .empty-state,
+html.mac-app[data-theme="light"] .organize-mode-card,
+html.mac-app[data-theme="light"] .ring-stage-wrap {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.72) 0%, rgba(244, 247, 253, 0.56) 100%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.90) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.98),
+    0 10px 26px rgba(15, 23, 42, 0.08) !important;
+}
+
+html.mac-app[data-theme="light"] .ring-card-shell {
+  background: linear-gradient(165deg, rgba(255, 255, 255, 0.86) 0%, rgba(238, 243, 252, 0.80) 100%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.96) !important;
+  box-shadow:
+    inset 0 1px 0 #ffffff,
+    0 20px 44px rgba(15, 23, 42, 0.14) !important;
+}
+
+html.mac-app[data-theme="light"] .art-card {
+  background:
+    radial-gradient(ellipse 75% 42% at 18% 8%, rgba(255, 255, 255, 0.65), transparent 65%),
+    linear-gradient(170deg, rgba(255, 255, 255, 0.50) 0%, rgba(234, 240, 250, 0.42) 100%) !important;
+}
+
+html.mac-app[data-theme="light"] .art-media-frame,
+html.mac-app[data-theme="light"] .ring-card-stage,
+html.mac-app[data-theme="light"] .card-3d-stage {
+  background: rgba(255, 255, 255, 0.46) !important;
+  border-color: rgba(15, 23, 42, 0.08) !important;
+}
+
+html.mac-app[data-theme="light"] .ring-dock-unified,
+html.mac-app[data-theme="light"] .ring-nav-btn,
+html.mac-app[data-theme="light"] .ring-gesture-hint,
+html.mac-app[data-theme="light"] .ring-stepper {
+  background: rgba(255, 255, 255, 0.78) !important;
+  border-color: rgba(255, 255, 255, 0.94) !important;
+  color: #111520 !important;
+}
+
+html.mac-app[data-theme="light"] .ring-step-btn {
+  color: #111520 !important;
+}
+
+html.mac-app[data-theme="light"] .file-row:hover {
+  background: rgba(255, 255, 255, 0.62) !important;
+}
+
+html.mac-app[data-theme="light"] .btn-primary {
+  background: linear-gradient(180deg, #1a2030 0%, #0e121b 100%) !important;
+  color: #ffffff !important;
+  border-color: rgba(255, 255, 255, 0.24) !important;
+}
+
+html.mac-app[data-theme="light"] .modal-window,
+html.mac-app[data-theme="light"] .modal-preview,
+html.mac-app[data-theme="light"] .modal-spotlight,
+html.mac-app[data-theme="light"] .modal-desktop,
+html.mac-app[data-theme="light"] .modal-small,
+html.mac-app[data-theme="light"] .custom-select-menu,
+html.mac-app[data-theme="light"] .vault-ctx-menu,
+html.mac-app[data-theme="light"] .context-menu,
+html.mac-app[data-theme="light"] .relations-popover,
+html.mac-app[data-theme="light"] .toast {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.84) 0%, rgba(240, 245, 254, 0.74) 100%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.96) !important;
+  box-shadow:
+    inset 0 1px 0 #ffffff,
+    0 24px 60px rgba(15, 23, 42, 0.16) !important;
+}
+
+html.mac-app[data-theme="light"] .tree-root-header:not(.collapsed),
+html.mac-app[data-theme="light"] .cat-item.active,
+html.mac-app[data-theme="light"] .nested-row.active {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.92) 0%, rgba(242, 246, 253, 0.82) 100%) !important;
+  border-color: #ffffff !important;
+  color: #0f1320 !important;
+}
+
+html.mac-app[data-theme="light"] .cat-item,
+html.mac-app[data-theme="light"] .nested-row,
+html.mac-app[data-theme="light"] .nested-caret,
+html.mac-app[data-theme="light"] .col-size,
+html.mac-app[data-theme="light"] .col-time,
+html.mac-app[data-theme="light"] .col-source,
+html.mac-app[data-theme="light"] .card-3d-footer > span,
+html.mac-app[data-theme="light"] .row-action-btn,
+html.mac-app[data-theme="light"] .art-sub,
+html.mac-app[data-theme="light"] .art-row-label,
+html.mac-app[data-theme="light"] .spotlight-group-label,
+html.mac-app[data-theme="light"] .spotlight-item-sub,
+html.mac-app[data-theme="light"] .spotlight-footer,
+html.mac-app[data-theme="light"] .spotlight-arrow,
+html.mac-app[data-theme="light"] .spotlight-search-icon {
+  color: rgba(15, 19, 32, 0.78) !important;
+  text-shadow: none !important;
+}
+
+html.mac-app[data-theme="light"] .spotlight-title,
+html.mac-app[data-theme="light"] .spotlight-item-title,
+html.mac-app[data-theme="light"] .modal-title,
+html.mac-app[data-theme="light"] .art-title,
+html.mac-app[data-theme="light"] .art-row-val {
+  color: #0f1320 !important;
+}
+
+html.mac-app[data-theme="light"] .section-toggle-btn,
+html.mac-app[data-theme="light"] .section-plus-btn,
+html.mac-app[data-theme="light"] .tag-pill,
+html.mac-app[data-theme="light"] .tag-pill-more,
+html.mac-app[data-theme="light"] .nested-row-actions,
+html.mac-app[data-theme="light"] .spotlight-input,
+html.mac-app[data-theme="light"] .modal-form-body input,
+html.mac-app[data-theme="light"] .modal-form-body textarea,
+html.mac-app[data-theme="light"] .modal-form-body select,
+html.mac-app[data-theme="light"] .move-folder-list {
+  background: rgba(255, 255, 255, 0.68) !important;
+  border-color: rgba(255, 255, 255, 0.92) !important;
+  color: #0f1320 !important;
+  text-shadow: none !important;
+}
+
+html.mac-app[data-theme="light"] .tag-hash {
+  color: rgba(15, 19, 32, 0.54) !important;
+}
+
+html.mac-app[data-theme="light"] .tag-num,
+html.mac-app[data-theme="light"] .cat-count,
+html.mac-app[data-theme="light"] .nested-folder-count,
+html.mac-app[data-theme="light"] .spotlight-item-count,
+html.mac-app[data-theme="light"] .spotlight-hints kbd {
+  background: rgba(15, 23, 42, 0.08) !important;
+  color: rgba(15, 19, 32, 0.80) !important;
+}
+
+html.mac-app[data-theme="light"] .nested-mini-btn {
+  color: rgba(15, 19, 32, 0.78) !important;
+}
+
+html.mac-app[data-theme="light"] .modal-header,
+html.mac-app[data-theme="light"] .modal-footer,
+html.mac-app[data-theme="light"] .spotlight-top,
+html.mac-app[data-theme="light"] .spotlight-footer,
+html.mac-app[data-theme="light"] .preview-body {
+  background: transparent !important;
+  border-color: rgba(15, 23, 42, 0.09) !important;
+}
+
+html.mac-app[data-theme="light"] .sidebar-header,
+html.mac-app[data-theme="light"] body.sidebar-collapsed .sidebar-header {
+  border-bottom-color: rgba(15, 23, 42, 0.09) !important;
+}
+
+html.mac-app[data-theme="light"] .preview-meta-bar {
+  background: rgba(255, 255, 255, 0.52) !important;
+  border-bottom-color: rgba(15, 23, 42, 0.09) !important;
+  color: rgba(15, 19, 32, 0.80) !important;
+  text-shadow: none !important;
+}
+
+html.mac-app[data-theme="light"] .preview-meta-bar span,
+html.mac-app[data-theme="light"] .preview-meta-bar strong,
+html.mac-app[data-theme="light"] .preview-meta-bar b {
+  color: #0f1320 !important;
+}
+
+html.mac-app[data-theme="light"] .meta-sync-pill {
+  background: rgba(16, 185, 129, 0.14) !important;
+  border-color: rgba(16, 185, 129, 0.36) !important;
+  color: #047857 !important;
+  text-shadow: none !important;
+}
+
+html.mac-app[data-theme="light"] .html-viewer,
+html.mac-app[data-theme="light"] .sheet-viewer,
+html.mac-app[data-theme="light"] .meta-editor-panel,
+html.mac-app[data-theme="light"] .version-card {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.78) 0%, rgba(242, 246, 254, 0.66) 100%) !important;
+  border-color: rgba(255, 255, 255, 0.92) !important;
+}
+
+html.mac-app[data-theme="light"] .html-toolbar,
+html.mac-app[data-theme="light"] .sheet-toolbar {
+  background: rgba(255, 255, 255, 0.64) !important;
+  border-bottom-color: rgba(15, 23, 42, 0.08) !important;
+}
+
+html.mac-app[data-theme="light"] .sheet-stats,
+html.mac-app[data-theme="light"] .xlsx-edit-counter,
+html.mac-app[data-theme="light"] .sheet-tab,
+html.mac-app[data-theme="light"] .meta-field label {
+  color: rgba(15, 19, 32, 0.76) !important;
+  text-shadow: none !important;
+}
+
+html.mac-app[data-theme="light"] .sheet-tab.active {
+  background: #ffffff !important;
+  color: #0f1320 !important;
+}
+
+html.mac-app[data-theme="light"] .folder-scope-tabs,
+html.mac-app[data-theme="light"] .view-mode-switch {
+  background: rgba(15, 23, 42, 0.06) !important;
+  border-color: rgba(255, 255, 255, 0.80) !important;
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.08), 0 1px 0 rgba(255, 255, 255, 0.92) !important;
+}
+
+html.mac-app[data-theme="light"] ::-webkit-scrollbar-thumb {
+  background: rgba(15, 23, 42, 0.18) !important;
+}
+
+html.mac-app[data-theme="light"] ::-webkit-scrollbar-thumb:hover {
+  background: rgba(15, 23, 42, 0.34) !important;
+}
+
+html.mac-app[data-theme="light"] .preview-code,
+html.mac-app[data-theme="light"] .preview-markdown {
+  background: rgba(255, 255, 255, 0.68) !important;
+  border: 1px solid rgba(15, 23, 42, 0.08) !important;
+}
+
+html.mac-app[data-theme="light"].vault-standalone-preview #preview-modal .modal-preview {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.76) 0%, rgba(242, 246, 253, 0.70) 100%) !important;
+}

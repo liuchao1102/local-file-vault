@@ -30,26 +30,30 @@ struct AppleConnectivityPanelView: View {
     @ObservedObject var actions: SystemActions
     @ObservedObject var audioBT: AudioBluetoothManager
     @ObservedObject var uiState: AppleFlyoutUIState
+    @ObservedObject private var prefs = AppPreferencesManager.shared
     var showBackdropShell: Bool = true
     var onRequestKeyFocus: () -> Void = {}
     var onDismiss: () -> Void = {}
 
-    private var isDark: Bool { actions.isDarkAppearance }
+    private var isPureGlass: Bool { prefs.uiTheme == .liquidGlass }
+    private var isDark: Bool { isPureGlass ? true : actions.isDarkAppearance }
+    private var systemIsDark: Bool { actions.isDarkAppearance }
     private let appleBlue = Color(red: 0.04, green: 0.52, blue: 1.0) // #0A84FF
 
     private var hairlineColor: Color {
-        isDark ? Color.white.opacity(0.13) : Color.black.opacity(0.09)
+        isDark ? Color.white.opacity(isPureGlass ? 0.18 : 0.13) : Color.black.opacity(0.09)
     }
 
     private var inactiveCircleFill: Color {
-        isDark ? Color.white.opacity(0.14) : Color.black.opacity(0.085)
+        isDark ? Color.white.opacity(isPureGlass ? 0.18 : 0.14) : Color.black.opacity(0.085)
     }
 
     private var hoverRowFill: Color {
-        isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.065)
+        isDark ? Color.white.opacity(isPureGlass ? 0.15 : 0.10) : Color.black.opacity(0.065)
     }
 
     var body: some View {
+        let cornerR: CGFloat = isPureGlass ? 22 : 18
         VStack(alignment: .leading, spacing: 0) {
             switch kind {
             case .wifi:
@@ -62,26 +66,39 @@ struct AppleConnectivityPanelView: View {
         }
         .frame(width: 292)
         .padding(.vertical, 8)
+        .environment(\.colorScheme, isPureGlass ? .dark : (systemIsDark ? .dark : .light))
         .background(
             Group {
                 if showBackdropShell {
-                    ZStack {
-                        VisualEffectBackdrop(isDark: isDark, cornerRadius: 18)
-                        (isDark
-                         ? Color(red: 0.135, green: 0.142, blue: 0.165).opacity(0.68)
-                         : Color.white.opacity(0.76))
+                    if isPureGlass {
+                        // macOS 27 原生控制中心同源真·液态玻璃弹窗（isFlyout 强化底层磨砂防透字）
+                        ObsidianCrystalWidgetBackdrop(
+                            isDark: systemIsDark,
+                            opacityFactor: prefs.panelOpacity,
+                            interactive: false,
+                            bezelThickness: 0.0,
+                            cornerRadius: cornerR,
+                            isFlyout: true
+                        )
+                    } else {
+                        ZStack {
+                            VisualEffectBackdrop(isDark: systemIsDark, cornerRadius: cornerR)
+                            (systemIsDark
+                             ? Color(red: 0.135, green: 0.142, blue: 0.165).opacity(0.68)
+                             : Color.white.opacity(0.76))
+                        }
                     }
                 }
             }
         )
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: cornerR, style: .continuous))
         .overlay(
             Group {
-                if showBackdropShell {
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                if showBackdropShell && !isPureGlass {
+                    RoundedRectangle(cornerRadius: cornerR, style: .continuous)
                         .stroke(
                             LinearGradient(
-                                colors: isDark
+                                colors: systemIsDark
                                     ? [Color.white.opacity(0.24), Color.white.opacity(0.07)]
                                     : [Color.white.opacity(0.95), Color.black.opacity(0.10)],
                                 startPoint: .top,
@@ -394,7 +411,10 @@ struct AppleConnectivityPanelView: View {
                     actions.toggleBluetooth()
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
                         audioBT.refreshAll()
-                        actions.refreshPairedBluetoothDevices(batteryDevices: audioBT.bluetoothDevices)
+                        actions.refreshPairedBluetoothDevices(
+                            batteryDevices: audioBT.bluetoothDevices,
+                            connectedAudioNames: audioBT.connectedBluetoothAudioNames
+                        )
                     }
                 }
             }
@@ -414,7 +434,10 @@ struct AppleConnectivityPanelView: View {
                             Spacer()
                             Button {
                                 audioBT.refreshAll()
-                                actions.refreshPairedBluetoothDevices(batteryDevices: audioBT.bluetoothDevices)
+                                actions.refreshPairedBluetoothDevices(
+                                    batteryDevices: audioBT.bluetoothDevices,
+                                    connectedAudioNames: audioBT.connectedBluetoothAudioNames
+                                )
                             } label: {
                                 Image(systemName: "arrow.clockwise")
                                     .font(.system(size: 10, weight: .medium))
@@ -457,6 +480,13 @@ struct AppleConnectivityPanelView: View {
                 actions.openBluetoothSettings()
             }
             .padding(.top, 4)
+        }
+        .onAppear {
+            audioBT.refreshAll()
+            actions.refreshPairedBluetoothDevices(
+                batteryDevices: audioBT.bluetoothDevices,
+                connectedAudioNames: audioBT.connectedBluetoothAudioNames
+            )
         }
     }
 

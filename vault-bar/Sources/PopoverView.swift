@@ -613,7 +613,7 @@ struct PopoverView: View {
     @ViewBuilder
     private var liquidPopoverBackdrop: some View {
         let aura = activeThemeAccent
-        let r: CGFloat = notch.presentationMode == .notch ? prefs.uiTheme.cardCornerRadius + 2 : 0
+        let r: CGFloat = prefs.uiTheme.cardCornerRadius + 2
         let op = prefs.panelOpacity
         ZStack {
             if prefs.uiTheme == .liquidGlass {
@@ -814,7 +814,7 @@ struct PopoverView: View {
                     ? Color(red: 1.0, green: 0.36, blue: 0.42)
                     : activeThemeAccent
                 ZStack {
-                    Color.black.opacity(isDark ? 0.62 : 0.30)
+                    Color.black.opacity(prefs.uiTheme == .liquidGlass ? (isDark ? 0.34 : 0.16) : (isDark ? 0.62 : 0.30))
                         .contentShape(Rectangle())
                         .onTapGesture {
                             withAnimation(.easeOut(duration: 0.16)) { ui.pendingConfirm = nil }
@@ -883,33 +883,43 @@ struct PopoverView: View {
                     .padding(18)
                     .frame(width: 318)
                     .background(
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                                .fill(
-                                    isDark
-                                    ? LinearGradient(colors: [Color(red: 0.115, green: 0.125, blue: 0.158), Color(red: 0.080, green: 0.088, blue: 0.114)], startPoint: .top, endPoint: .bottom)
-                                    : LinearGradient(colors: [Color.white, Color(red: 0.982, green: 0.986, blue: 0.996)], startPoint: .top, endPoint: .bottom)
-                                )
-                            RadialGradient(
-                                colors: [emblemTint.opacity(isDark ? 0.16 : 0.08), Color.clear],
-                                center: .top,
-                                startRadius: 6,
-                                endRadius: 150
-                            )
-                            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                        Group {
+                            if prefs.uiTheme == .liquidGlass {
+                                UnifiedLiquidGlassSheetBackdrop(isDark: isDark, cornerRadius: 24, tintAccent: emblemTint, opacityFactor: prefs.panelOpacity)
+                            } else {
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                                        .fill(
+                                            isDark
+                                            ? LinearGradient(colors: [Color(red: 0.115, green: 0.125, blue: 0.158), Color(red: 0.080, green: 0.088, blue: 0.114)], startPoint: .top, endPoint: .bottom)
+                                            : LinearGradient(colors: [Color.white, Color(red: 0.982, green: 0.986, blue: 0.996)], startPoint: .top, endPoint: .bottom)
+                                        )
+                                    RadialGradient(
+                                        colors: [emblemTint.opacity(isDark ? 0.16 : 0.08), Color.clear],
+                                        center: .top,
+                                        startRadius: 6,
+                                        endRadius: 150
+                                    )
+                                    .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                                }
+                            }
                         }
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 22, style: .continuous)
-                            .stroke(
-                                LinearGradient(
-                                    colors: isDark ? [Color.white.opacity(0.22), Color.white.opacity(0.06)] : [Color.white, Color.black.opacity(0.08)],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                ),
-                                lineWidth: 0.75
-                            )
-                            .allowsHitTesting(false)
+                        Group {
+                            if prefs.uiTheme != .liquidGlass {
+                                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                                    .stroke(
+                                        LinearGradient(
+                                            colors: isDark ? [Color.white.opacity(0.22), Color.white.opacity(0.06)] : [Color.white, Color.black.opacity(0.08)],
+                                            startPoint: .top,
+                                            endPoint: .bottom
+                                        ),
+                                        lineWidth: 0.75
+                                    )
+                                    .allowsHitTesting(false)
+                            }
+                        }
                     )
                     .shadow(color: .black.opacity(isDark ? 0.56 : 0.20), radius: 28, y: 12)
                     .transition(.scale(scale: 0.92).combined(with: .opacity))
@@ -1992,21 +2002,44 @@ struct PopoverView: View {
                             .foregroundColor(.secondary)
                             .lineLimit(1)
 
-                        Button {
-                            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                                ui.showLyricsDrawer.toggle()
+                        HStack(spacing: 5) {
+                            Button {
+                                withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                                    ui.showLyricsDrawer.toggle()
+                                }
+                            } label: {
+                                Text("♪ \(music.currentLyricText.isEmpty ? "\(music.source.rawValue) · 点击查看同步歌词" : music.currentLyricText)")
+                                    .font(.system(size: 9.8, weight: .medium))
+                                    .foregroundColor(music.currentLyricText.isEmpty ? .secondary : inkPrimary.opacity(0.80))
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .background(Capsule().fill(isDark ? Color.white.opacity(0.085) : accent.opacity(0.09)))
+                                    .animation(.easeInOut(duration: 0.25), value: music.currentLyricText)
                             }
-                        } label: {
-                            Text("♪ \(music.currentLyricText.isEmpty ? "\(music.source.rawValue) · 点击查看同步歌词" : music.currentLyricText)")
-                                .font(.system(size: 9.8, weight: .medium))
-                                .foregroundColor(music.currentLyricText.isEmpty ? .secondary : inkPrimary.opacity(0.80))
-                                .lineLimit(1)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
-                                .background(Capsule().fill(isDark ? Color.white.opacity(0.085) : accent.opacity(0.09)))
-                                .animation(.easeInOut(duration: 0.25), value: music.currentLyricText)
+                            .buttonStyle(.plain)
+
+                            if music.source == .netease && !music.neteaseBackgroundSyncGranted {
+                                Button {
+                                    music.requestNeteaseHistoryAccess { msg in
+                                        actions.showToast(msg)
+                                    }
+                                } label: {
+                                    HStack(spacing: 3) {
+                                        Image(systemName: "bolt.horizontal.circle.fill")
+                                            .font(.system(size: 9))
+                                        Text("后台同步")
+                                            .font(.system(size: 9.2, weight: .semibold))
+                                    }
+                                    .foregroundColor(Color(red: 0.96, green: 0.34, blue: 0.38))
+                                    .padding(.horizontal, 6.5)
+                                    .padding(.vertical, 2)
+                                    .background(Capsule().fill(Color(red: 0.96, green: 0.34, blue: 0.38).opacity(isDark ? 0.18 : 0.11)))
+                                }
+                                .buttonStyle(TactilePressStyle())
+                                .help("授权读取网易云本地播放记录：关闭网易云主窗口到后台播放时也可实时同步歌名与封面")
+                            }
                         }
-                        .buttonStyle(.plain)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -2555,7 +2588,7 @@ struct PopoverView: View {
     private var translatorModalOverlay: some View {
         let trAccent = Color(red: 0.42, green: 0.58, blue: 1.0)
         return ZStack {
-            Color.black.opacity(isDark ? 0.62 : 0.30)
+            Color.black.opacity(prefs.uiTheme == .liquidGlass ? (isDark ? 0.34 : 0.16) : (isDark ? 0.62 : 0.30))
                 .contentShape(Rectangle())
                 .onTapGesture {
                     withAnimation(.easeOut(duration: 0.16)) { ui.showTranslatorModal = false }
@@ -2775,33 +2808,43 @@ struct PopoverView: View {
             .padding(16)
             .frame(width: 392)
             .background(
-                ZStack {
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
-                        .fill(
-                            isDark
-                            ? LinearGradient(colors: [Color(red: 0.115, green: 0.125, blue: 0.158), Color(red: 0.080, green: 0.088, blue: 0.114)], startPoint: .top, endPoint: .bottom)
-                            : LinearGradient(colors: [Color.white, Color(red: 0.982, green: 0.986, blue: 0.996)], startPoint: .top, endPoint: .bottom)
-                        )
-                    RadialGradient(
-                        colors: [trAccent.opacity(isDark ? 0.16 : 0.08), Color.clear],
-                        center: UnitPoint(x: 0.2, y: 0.0),
-                        startRadius: 8,
-                        endRadius: 220
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                Group {
+                    if prefs.uiTheme == .liquidGlass {
+                        UnifiedLiquidGlassSheetBackdrop(isDark: isDark, cornerRadius: 24, tintAccent: trAccent, opacityFactor: prefs.panelOpacity)
+                    } else {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                                .fill(
+                                    isDark
+                                    ? LinearGradient(colors: [Color(red: 0.115, green: 0.125, blue: 0.158), Color(red: 0.080, green: 0.088, blue: 0.114)], startPoint: .top, endPoint: .bottom)
+                                    : LinearGradient(colors: [Color.white, Color(red: 0.982, green: 0.986, blue: 0.996)], startPoint: .top, endPoint: .bottom)
+                                )
+                            RadialGradient(
+                                colors: [trAccent.opacity(isDark ? 0.16 : 0.08), Color.clear],
+                                center: UnitPoint(x: 0.2, y: 0.0),
+                                startRadius: 8,
+                                endRadius: 220
+                            )
+                            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                        }
+                    }
                 }
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .stroke(
-                        LinearGradient(
-                            colors: isDark ? [Color.white.opacity(0.22), Color.white.opacity(0.06)] : [Color.white, Color.black.opacity(0.08)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        ),
-                        lineWidth: 0.75
-                    )
-                    .allowsHitTesting(false)
+                Group {
+                    if prefs.uiTheme != .liquidGlass {
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .stroke(
+                                LinearGradient(
+                                    colors: isDark ? [Color.white.opacity(0.22), Color.white.opacity(0.06)] : [Color.white, Color.black.opacity(0.08)],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ),
+                                lineWidth: 0.75
+                            )
+                            .allowsHitTesting(false)
+                    }
+                }
             )
             .shadow(color: .black.opacity(isDark ? 0.56 : 0.20), radius: 28, y: 12)
             .transition(.scale(scale: 0.94).combined(with: .opacity))
@@ -2813,7 +2856,7 @@ struct PopoverView: View {
     // MARK: - 苹果原生控制中心风格 Wi-Fi / 蓝牙 / 隔空投送 统一弹层（与桌面小组件浮窗 100% 样式一致）
     private func appleConnectivityOverlay(kind: AppleConnectivityKind, onDismiss: @escaping () -> Void) -> some View {
         ZStack {
-            Color.black.opacity(isDark ? 0.50 : 0.24)
+            Color.black.opacity(prefs.uiTheme == .liquidGlass ? (isDark ? 0.28 : 0.14) : (isDark ? 0.50 : 0.24))
                 .contentShape(Rectangle())
                 .onTapGesture {
                     onDismiss()
@@ -2840,7 +2883,7 @@ struct PopoverView: View {
         let mint = Color(red: 0.22, green: 0.86, blue: 0.54)
 
         return ZStack {
-            Color.black.opacity(isDark ? 0.62 : 0.30)
+            Color.black.opacity(prefs.uiTheme == .liquidGlass ? (isDark ? 0.34 : 0.16) : (isDark ? 0.62 : 0.30))
                 .contentShape(Rectangle())
                 .onTapGesture {
                     withAnimation(.easeOut(duration: 0.16)) { ui.showDesktopWidgetsModal = false }
@@ -2936,25 +2979,35 @@ struct PopoverView: View {
             .padding(14)
             .frame(width: 416)
             .background(
-                ZStack {
-                    VisualEffectBackdrop(isDark: isDark)
-                    (isDark
-                     ? LinearGradient(colors: [Color(red: 0.115, green: 0.125, blue: 0.158).opacity(0.92), Color(red: 0.078, green: 0.086, blue: 0.112).opacity(0.92)], startPoint: .top, endPoint: .bottom)
-                     : LinearGradient(colors: [Color.white.opacity(0.96), Color(red: 0.980, green: 0.984, blue: 0.995).opacity(0.96)], startPoint: .top, endPoint: .bottom))
+                Group {
+                    if prefs.uiTheme == .liquidGlass {
+                        UnifiedLiquidGlassSheetBackdrop(isDark: isDark, cornerRadius: 24, opacityFactor: prefs.panelOpacity)
+                    } else {
+                        ZStack {
+                            VisualEffectBackdrop(isDark: isDark)
+                            (isDark
+                             ? LinearGradient(colors: [Color(red: 0.115, green: 0.125, blue: 0.158).opacity(0.92), Color(red: 0.078, green: 0.086, blue: 0.112).opacity(0.92)], startPoint: .top, endPoint: .bottom)
+                             : LinearGradient(colors: [Color.white.opacity(0.96), Color(red: 0.980, green: 0.984, blue: 0.995).opacity(0.96)], startPoint: .top, endPoint: .bottom))
+                        }
+                    }
                 }
             )
-            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: prefs.uiTheme == .liquidGlass ? 24 : 20, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .stroke(
-                        LinearGradient(
-                            colors: isDark ? [Color.white.opacity(0.22), Color.white.opacity(0.06)] : [Color.white, Color.black.opacity(0.08)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        ),
-                        lineWidth: 0.75
-                    )
-                    .allowsHitTesting(false)
+                Group {
+                    if prefs.uiTheme != .liquidGlass {
+                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                            .stroke(
+                                LinearGradient(
+                                    colors: isDark ? [Color.white.opacity(0.22), Color.white.opacity(0.06)] : [Color.white, Color.black.opacity(0.08)],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ),
+                                lineWidth: 0.75
+                            )
+                            .allowsHitTesting(false)
+                    }
+                }
             )
             .shadow(color: .black.opacity(isDark ? 0.56 : 0.20), radius: 28, y: 12)
             .transition(.scale(scale: 0.94).combined(with: .opacity))
@@ -3080,7 +3133,7 @@ struct PopoverView: View {
         let palette = StickyNotePalette.from(activeNote?.colorKey ?? "amber")
 
         return ZStack {
-            Color.black.opacity(isDark ? 0.62 : 0.30)
+            Color.black.opacity(prefs.uiTheme == .liquidGlass ? (isDark ? 0.34 : 0.16) : (isDark ? 0.62 : 0.30))
                 .contentShape(Rectangle())
                 .onTapGesture {
                     withAnimation(.easeOut(duration: 0.16)) { ui.showStickyNotesModal = false }
@@ -3372,11 +3425,20 @@ struct PopoverView: View {
                     .padding(12)
                     .background(
                         RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .fill(isDark ? Color(red: 0.080, green: 0.086, blue: 0.112) : Color(red: 0.972, green: 0.976, blue: 0.988))
+                            .fill(
+                                prefs.uiTheme == .liquidGlass
+                                ? (isDark ? Color.white.opacity(0.075) : Color.white.opacity(0.42))
+                                : (isDark ? Color(red: 0.080, green: 0.086, blue: 0.112) : Color(red: 0.972, green: 0.976, blue: 0.988))
+                            )
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .stroke(palette.accent.opacity(isDark ? 0.34 : 0.28), lineWidth: 0.75)
+                            .stroke(
+                                prefs.uiTheme == .liquidGlass
+                                ? Color.white.opacity(isDark ? 0.20 : 0.68)
+                                : palette.accent.opacity(isDark ? 0.34 : 0.28),
+                                lineWidth: 0.75
+                            )
                             .allowsHitTesting(false)
                     )
                 }
@@ -3384,33 +3446,43 @@ struct PopoverView: View {
             .padding(16)
             .frame(width: 404)
             .background(
-                ZStack {
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
-                        .fill(
-                            isDark
-                            ? LinearGradient(colors: [Color(red: 0.115, green: 0.125, blue: 0.158), Color(red: 0.080, green: 0.088, blue: 0.114)], startPoint: .top, endPoint: .bottom)
-                            : LinearGradient(colors: [Color.white, Color(red: 0.982, green: 0.986, blue: 0.996)], startPoint: .top, endPoint: .bottom)
-                        )
-                    RadialGradient(
-                        colors: [palette.accent.opacity(isDark ? 0.16 : 0.09), Color.clear],
-                        center: UnitPoint(x: 0.2, y: 0.0),
-                        startRadius: 8,
-                        endRadius: 230
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                Group {
+                    if prefs.uiTheme == .liquidGlass {
+                        UnifiedLiquidGlassSheetBackdrop(isDark: isDark, cornerRadius: 24, tintAccent: palette.accent, opacityFactor: prefs.panelOpacity)
+                    } else {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                                .fill(
+                                    isDark
+                                    ? LinearGradient(colors: [Color(red: 0.115, green: 0.125, blue: 0.158), Color(red: 0.080, green: 0.088, blue: 0.114)], startPoint: .top, endPoint: .bottom)
+                                    : LinearGradient(colors: [Color.white, Color(red: 0.982, green: 0.986, blue: 0.996)], startPoint: .top, endPoint: .bottom)
+                                )
+                            RadialGradient(
+                                colors: [palette.accent.opacity(isDark ? 0.16 : 0.09), Color.clear],
+                                center: UnitPoint(x: 0.2, y: 0.0),
+                                startRadius: 8,
+                                endRadius: 230
+                            )
+                            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                        }
+                    }
                 }
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .stroke(
-                        LinearGradient(
-                            colors: isDark ? [Color.white.opacity(0.22), Color.white.opacity(0.06)] : [Color.white, Color.black.opacity(0.08)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        ),
-                        lineWidth: 0.75
-                    )
-                    .allowsHitTesting(false)
+                Group {
+                    if prefs.uiTheme != .liquidGlass {
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .stroke(
+                                LinearGradient(
+                                    colors: isDark ? [Color.white.opacity(0.22), Color.white.opacity(0.06)] : [Color.white, Color.black.opacity(0.08)],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ),
+                                lineWidth: 0.75
+                            )
+                            .allowsHitTesting(false)
+                    }
+                }
             )
             .shadow(color: .black.opacity(isDark ? 0.56 : 0.20), radius: 28, y: 12)
             .transition(.scale(scale: 0.94).combined(with: .opacity))
@@ -6544,7 +6616,7 @@ struct PopoverView: View {
             ("forever", "持续常亮")
         ]
         return ZStack {
-            Color.black.opacity(isDark ? 0.62 : 0.30)
+            Color.black.opacity(prefs.uiTheme == .liquidGlass ? (isDark ? 0.34 : 0.16) : (isDark ? 0.62 : 0.30))
                 .contentShape(Rectangle())
                 .onTapGesture {
                     withAnimation(.easeOut(duration: 0.16)) { ui.showKeepAwakeModal = false }
@@ -6663,33 +6735,43 @@ struct PopoverView: View {
             .padding(16)
             .frame(width: 332)
             .background(
-                ZStack {
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
-                        .fill(
-                            isDark
-                            ? LinearGradient(colors: [Color(red: 0.115, green: 0.125, blue: 0.158), Color(red: 0.080, green: 0.088, blue: 0.114)], startPoint: .top, endPoint: .bottom)
-                            : LinearGradient(colors: [Color.white, Color(red: 0.982, green: 0.986, blue: 0.996)], startPoint: .top, endPoint: .bottom)
-                        )
-                    RadialGradient(
-                        colors: [amber.opacity(isDark ? 0.16 : 0.09), Color.clear],
-                        center: .top,
-                        startRadius: 6,
-                        endRadius: 170
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                Group {
+                    if prefs.uiTheme == .liquidGlass {
+                        UnifiedLiquidGlassSheetBackdrop(isDark: isDark, cornerRadius: 24, tintAccent: amber, opacityFactor: prefs.panelOpacity)
+                    } else {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                                .fill(
+                                    isDark
+                                    ? LinearGradient(colors: [Color(red: 0.115, green: 0.125, blue: 0.158), Color(red: 0.080, green: 0.088, blue: 0.114)], startPoint: .top, endPoint: .bottom)
+                                    : LinearGradient(colors: [Color.white, Color(red: 0.982, green: 0.986, blue: 0.996)], startPoint: .top, endPoint: .bottom)
+                                )
+                            RadialGradient(
+                                colors: [amber.opacity(isDark ? 0.16 : 0.09), Color.clear],
+                                center: .top,
+                                startRadius: 6,
+                                endRadius: 170
+                            )
+                            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                        }
+                    }
                 }
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .stroke(
-                        LinearGradient(
-                            colors: isDark ? [Color.white.opacity(0.22), Color.white.opacity(0.06)] : [Color.white, Color.black.opacity(0.08)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        ),
-                        lineWidth: 0.75
-                    )
-                    .allowsHitTesting(false)
+                Group {
+                    if prefs.uiTheme != .liquidGlass {
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .stroke(
+                                LinearGradient(
+                                    colors: isDark ? [Color.white.opacity(0.22), Color.white.opacity(0.06)] : [Color.white, Color.black.opacity(0.08)],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ),
+                                lineWidth: 0.75
+                            )
+                            .allowsHitTesting(false)
+                    }
+                }
             )
             .shadow(color: .black.opacity(isDark ? 0.56 : 0.20), radius: 28, y: 12)
             .transition(.scale(scale: 0.92).combined(with: .opacity))

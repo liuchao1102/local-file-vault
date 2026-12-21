@@ -131,7 +131,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         win.titlebarAppearsTransparent = true
         win.titleVisibility = .hidden
         win.isMovableByWindowBackground = false
-        win.backgroundColor = .windowBackgroundColor
+        win.isOpaque = false
+        win.backgroundColor = .clear
         win.appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
         win.isReleasedWhenClosed = false
         win.delegate = self
@@ -175,6 +176,7 @@ struct VaultBarSettingsView: View {
     @ObservedObject var nav: SettingsNavState
     @ObservedObject var prefs: AppPreferencesManager
     @ObservedObject var actions: SystemActions
+    @ObservedObject var music: MusicPlayerManager
     @ObservedObject var notch: DynamicNotchManager
     @ObservedObject var widgets: DesktopWidgetManager
     @ObservedObject var aiToken: AITokenUsageManager
@@ -184,7 +186,8 @@ struct VaultBarSettingsView: View {
     var onStatusModeChanged: (StatusDisplayMode) -> Void
     var onOpenPermissions: () -> Void
 
-    private var isDark: Bool { actions.isDarkAppearance }
+    private var systemIsDark: Bool { actions.isDarkAppearance }
+    private var isDark: Bool { theme == .liquidGlass ? true : systemIsDark }
     private var theme: AppUITheme { prefs.uiTheme }
     private var themeAccent: Color { theme.fixedAccent ?? Color(red: 0.04, green: 0.52, blue: 1.0) }
     private var groupCorner: CGFloat { min(15, max(6, theme.cardCornerRadius * 0.72)) }
@@ -199,7 +202,7 @@ struct VaultBarSettingsView: View {
         let op = prefs.panelOpacity
         switch theme {
         case .liquidGlass:
-            return isDark ? Color(red: 0.105, green: 0.114, blue: 0.144).opacity(0.86 * op) : Color.white.opacity(0.92 * op)
+            return isDark ? Color.white.opacity(0.085 * op) : Color.white.opacity(0.46 * op)
         case .opticPebble:
             return isDark ? Color(red: 0.086, green: 0.114, blue: 0.158).opacity(0.78 * op) : Color.white.opacity(0.88 * op)
         case .softClay:
@@ -211,7 +214,7 @@ struct VaultBarSettingsView: View {
 
     private var groupCardBorder: Color {
         switch theme {
-        case .liquidGlass:   return isDark ? Color.white.opacity(0.13) : Color.black.opacity(0.075)
+        case .liquidGlass:   return isDark ? Color.white.opacity(0.22) : Color.white.opacity(0.72)
         case .opticPebble:   return isDark ? Color(red: 0.78, green: 0.88, blue: 1.0).opacity(0.20) : Color(red: 0.42, green: 0.62, blue: 0.90).opacity(0.16)
         case .softClay:      return isDark ? Color.white.opacity(0.20) : Color.black.opacity(0.085)
         case .editorialCard: return isDark ? Color.white.opacity(0.12) : Color.black.opacity(0.085)
@@ -224,35 +227,106 @@ struct VaultBarSettingsView: View {
 
     var body: some View {
         ZStack {
-            // 与主界面 100% 同源的实时风格背景与透明度
-            VisualEffectBackdrop(isDark: isDark, cornerRadius: 0)
+            // 与桌面小组件 100% 同源的常亮水润液态玻璃背景（始终清透可见动态壁纸、不发黑不发灰、文字清晰锐利）
+            if theme == .liquidGlass {
+                let op = max(0.45, min(1.0, prefs.panelOpacity))
+                AlwaysActiveLiquidBackdrop(
+                    isDark: systemIsDark,
+                    cornerRadius: 0,
+                    blurAlpha: CGFloat((systemIsDark ? 0.48 : 0.40) * op)
+                )
                 .ignoresSafeArea()
-            theme.backdropTint(isDark: isDark, opacityFactor: prefs.panelOpacity)
+
+                LinearGradient(
+                    colors: systemIsDark
+                        ? [
+                            Color(red: 0.07, green: 0.08, blue: 0.11).opacity(0.36 * op),
+                            Color(red: 0.05, green: 0.06, blue: 0.09).opacity(0.42 * op)
+                          ]
+                        : [
+                            Color(red: 0.10, green: 0.11, blue: 0.14).opacity(0.28 * op),
+                            Color(red: 0.08, green: 0.09, blue: 0.12).opacity(0.34 * op)
+                          ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
                 .ignoresSafeArea()
-            if theme == .liquidGlass || theme == .softClay {
+                .allowsHitTesting(false)
+
                 RadialGradient(
-                    colors: [themeAccent.opacity((isDark ? 0.18 : 0.09) * prefs.panelOpacity), .clear],
-                    center: UnitPoint(x: theme == .softClay ? 0.25 : 0.78, y: 0.12),
-                    startRadius: 18,
+                    colors: [
+                        Color.white.opacity((systemIsDark ? 0.12 : 0.18) * op),
+                        Color.white.opacity(0.02),
+                        Color.clear
+                    ],
+                    center: UnitPoint(x: 0.22, y: 0.04),
+                    startRadius: 8,
                     endRadius: 420
                 )
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
+            } else {
+                VisualEffectBackdrop(isDark: systemIsDark, cornerRadius: 0)
+                    .ignoresSafeArea()
+                theme.backdropTint(isDark: systemIsDark, opacityFactor: prefs.panelOpacity)
+                    .ignoresSafeArea()
+                if theme == .softClay {
+                    RadialGradient(
+                        colors: [themeAccent.opacity((systemIsDark ? 0.12 : 0.06) * prefs.panelOpacity), .clear],
+                        center: UnitPoint(x: 0.25, y: 0.12),
+                        startRadius: 18,
+                        endRadius: 420
+                    )
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+                }
             }
 
             HStack(spacing: 0) {
-                // 左侧同步主风格的通透侧边栏
-                ZStack {
-                    (isDark ? Color.black.opacity(theme == .liquidGlass ? 0.24 : 0.30) : Color.black.opacity(0.035))
-                        .ignoresSafeArea()
+                // 左侧同步主风格的通透侧边栏（纯液态玻璃下悬浮起边于红黄绿交通灯按钮下方 y=38，绝不穿切按钮！）
+                if theme == .liquidGlass {
+                    let sideShape = RoundedRectangle(cornerRadius: 18, style: .continuous)
                     sidebarContent
-                }
-                .frame(width: 222)
+                        .frame(width: 210)
+                        .background(
+                            sideShape
+                                .fill(Color.black.opacity(systemIsDark ? 0.24 : 0.17))
+                                .allowsHitTesting(false)
+                        )
+                        .overlay(
+                            sideShape
+                                .strokeBorder(
+                                    LinearGradient(
+                                        colors: [
+                                            Color.white.opacity(systemIsDark ? 0.36 : 0.46),
+                                            Color.white.opacity(0.10),
+                                            Color.white.opacity(systemIsDark ? 0.24 : 0.32)
+                                        ],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    ),
+                                    lineWidth: 0.85
+                                )
+                                .allowsHitTesting(false)
+                        )
+                        .clipShape(sideShape)
+                        .padding(.top, 38)
+                        .padding(.bottom, 12)
+                        .padding(.leading, 12)
+                        .padding(.trailing, 4)
+                } else {
+                    ZStack {
+                        (isDark ? Color.black.opacity(0.30) : Color.black.opacity(0.035))
+                            .ignoresSafeArea()
+                        sidebarContent
+                    }
+                    .frame(width: 222)
 
-                Rectangle()
-                    .fill(dividerColor)
-                    .frame(width: 0.8)
-                    .ignoresSafeArea()
+                    Rectangle()
+                        .fill(dividerColor)
+                        .frame(width: 0.8)
+                        .ignoresSafeArea()
+                }
 
                 // 右侧内容画布
                 VStack(spacing: 0) {
@@ -360,8 +434,8 @@ struct VaultBarSettingsView: View {
                 }
             }
             .padding(.horizontal, 14)
-            .padding(.top, 42)
-            .padding(.bottom, 16)
+            .padding(.top, theme == .liquidGlass ? 14 : 42)
+            .padding(.bottom, 14)
 
             ForEach(SettingsSection.allCases) { sec in
                 let selected = (nav.selectedSection == sec)
@@ -509,6 +583,42 @@ struct VaultBarSettingsView: View {
             appleGroup(header: "系统权限与热更新") {
                 appleRow(icon: "checkmark.shield.fill", tint: appleBlue, title: "屏幕录制与辅助功能权限", subtitle: "截图 OCR、贴图标注、录屏与 Spotify/Music 播控所需") {
                     appleSecondaryButton("检查与开启…") { onOpenPermissions() }
+                }
+                rowDivider
+                appleRow(
+                    icon: "music.note.house.fill",
+                    tint: Color(red: 0.92, green: 0.24, blue: 0.28),
+                    title: "网易云音乐后台同步",
+                    subtitle: music.neteaseBackgroundSyncGranted
+                        ? "已授权 · 关闭网易云主窗口到后台播放也可秒级实时同步歌名与高清封面"
+                        : "授权读取网易云本地播放记录，关闭主窗口到后台播放时也能实时更新歌名、封面与歌词"
+                ) {
+                    if music.neteaseBackgroundSyncGranted {
+                        HStack(spacing: 7) {
+                            HStack(spacing: 4) {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(.system(size: 10.5))
+                                Text("已开启")
+                                    .font(.system(size: 11, weight: .semibold))
+                            }
+                            .foregroundColor(mint)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4.5)
+                            .background(Capsule().fill(mint.opacity(isDark ? 0.16 : 0.12)))
+
+                            appleSecondaryButton("重新授权") {
+                                music.requestNeteaseHistoryAccess { msg in
+                                    actions.showToast(msg)
+                                }
+                            }
+                        }
+                    } else {
+                        applePrimaryButton("一键开启") {
+                            music.requestNeteaseHistoryAccess { msg in
+                                actions.showToast(msg)
+                            }
+                        }
+                    }
                 }
                 rowDivider
                 appleRow(icon: "arrow.down.circle.fill", tint: mint, title: "软件版本与热更新", subtitle: "当前版本 v\(updater.currentVersion) · 支持一键无感升级") {
@@ -1644,22 +1754,43 @@ struct VaultBarSettingsView: View {
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
-                ZStack {
-                    shape.fill(groupCardBg)
-                    if theme == .editorialCard {
-                        VStack {
-                            LinearGradient(colors: [.clear, Color.white.opacity(isDark ? 0.20 : 0.85), .clear], startPoint: .leading, endPoint: .trailing)
-                                .frame(height: 1)
-                            Spacer()
-                        }
-                        .clipShape(shape)
+                if theme == .liquidGlass {
+                    ZStack {
+                        shape.fill(Color.black.opacity(systemIsDark ? 0.24 : 0.17))
+                        shape.strokeBorder(
+                            LinearGradient(
+                                colors: [
+                                    Color.white.opacity(systemIsDark ? 0.34 : 0.44),
+                                    Color.white.opacity(0.09),
+                                    Color.white.opacity(systemIsDark ? 0.22 : 0.30)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: 0.8
+                        )
                     }
+                    .allowsHitTesting(false)
+                } else {
+                    ZStack {
+                        shape.fill(groupCardBg)
+                        if theme == .editorialCard {
+                            VStack {
+                                LinearGradient(colors: [.clear, Color.white.opacity(isDark ? 0.20 : 0.85), .clear], startPoint: .leading, endPoint: .trailing)
+                                    .frame(height: 1)
+                                Spacer()
+                            }
+                            .clipShape(shape)
+                        }
+                    }
+                    .allowsHitTesting(false)
                 }
-                .allowsHitTesting(false)
             }
             .overlay {
-                shape.stroke(groupCardBorder, lineWidth: theme == .softClay ? 0.95 : 0.7)
-                    .allowsHitTesting(false)
+                if theme != .liquidGlass {
+                    shape.stroke(groupCardBorder, lineWidth: theme == .softClay ? 0.95 : 0.7)
+                        .allowsHitTesting(false)
+                }
             }
             .shadow(color: .black.opacity(theme == .softClay ? (isDark ? 0.28 : 0.08) : (isDark ? 0.16 : 0.04)), radius: theme == .softClay ? 10 : 6, y: theme == .softClay ? 4 : 2)
         }

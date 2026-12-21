@@ -478,10 +478,13 @@ final class StickyNotesManager: ObservableObject {
 struct FloatingStickyNoteWindowView: View {
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var manager: StickyNotesManager
+    @ObservedObject private var prefs = AppPreferencesManager.shared
     let noteId: String
     var onClose: () -> Void
 
-    private var isDark: Bool { colorScheme == .dark }
+    private var isPureGlass: Bool { prefs.uiTheme == .liquidGlass }
+    private var systemIsDark: Bool { colorScheme == .dark }
+    private var isDark: Bool { isPureGlass ? true : systemIsDark }
 
     private var currentNote: StickyNoteItem? {
         manager.note(by: noteId)
@@ -490,21 +493,40 @@ struct FloatingStickyNoteWindowView: View {
     var body: some View {
         let note = currentNote ?? StickyNoteItem(id: noteId, title: "便签", content: "", colorKey: "amber", pinned: false, updatedAt: Date())
         let palette = StickyNotePalette.from(note.colorKey)
+        let cornerR: CGFloat = isPureGlass ? 22 : 20
 
         ZStack {
-            VisualEffectBackdrop(isDark: isDark)
+            if isPureGlass {
+                ObsidianCrystalWidgetBackdrop(
+                    isDark: systemIsDark,
+                    opacityFactor: prefs.panelOpacity,
+                    interactive: false,
+                    bezelThickness: 0.0,
+                    cornerRadius: cornerR,
+                    isFlyout: true
+                )
+                RadialGradient(
+                    colors: [palette.accent.opacity(0.18), Color.clear],
+                    center: .top,
+                    startRadius: 8,
+                    endRadius: 190
+                )
                 .allowsHitTesting(false)
-            (isDark
-             ? LinearGradient(colors: [Color(red: 0.115, green: 0.125, blue: 0.158).opacity(0.92), Color(red: 0.076, green: 0.084, blue: 0.108).opacity(0.92)], startPoint: .top, endPoint: .bottom)
-             : LinearGradient(colors: [Color.white.opacity(0.96), Color(red: 0.976, green: 0.982, blue: 0.994).opacity(0.96)], startPoint: .top, endPoint: .bottom))
+            } else {
+                VisualEffectBackdrop(isDark: systemIsDark)
+                    .allowsHitTesting(false)
+                (systemIsDark
+                 ? LinearGradient(colors: [Color(red: 0.115, green: 0.125, blue: 0.158).opacity(0.92), Color(red: 0.076, green: 0.084, blue: 0.108).opacity(0.92)], startPoint: .top, endPoint: .bottom)
+                 : LinearGradient(colors: [Color.white.opacity(0.96), Color(red: 0.976, green: 0.982, blue: 0.994).opacity(0.96)], startPoint: .top, endPoint: .bottom))
+                    .allowsHitTesting(false)
+                RadialGradient(
+                    colors: [palette.accent.opacity(systemIsDark ? 0.22 : 0.14), Color.clear],
+                    center: .top,
+                    startRadius: 8,
+                    endRadius: 190
+                )
                 .allowsHitTesting(false)
-            RadialGradient(
-                colors: [palette.accent.opacity(isDark ? 0.22 : 0.14), Color.clear],
-                center: .top,
-                startRadius: 8,
-                endRadius: 190
-            )
-            .allowsHitTesting(false)
+            }
 
             VStack(spacing: 0) {
                 // 顶部专属拖拽手柄条（按住任意位置即可顺滑拖动悬浮窗）
@@ -587,12 +609,16 @@ struct FloatingStickyNoteWindowView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(5)
                     .background(
-                        RoundedRectangle(cornerRadius: 11, style: .continuous)
-                            .fill(isDark ? Color(red: 0.056, green: 0.062, blue: 0.082).opacity(0.86) : Color(red: 0.952, green: 0.958, blue: 0.974))
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(
+                                isPureGlass
+                                ? Color.white.opacity(0.09)
+                                : (isDark ? Color(red: 0.056, green: 0.062, blue: 0.082).opacity(0.86) : Color(red: 0.952, green: 0.958, blue: 0.974))
+                            )
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: 11, style: .continuous)
-                            .stroke(isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.05), lineWidth: 0.55)
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(isPureGlass ? Color.white.opacity(0.22) : (isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.05)), lineWidth: 0.65)
                             .allowsHitTesting(false)
                     )
                 }
@@ -600,18 +626,23 @@ struct FloatingStickyNoteWindowView: View {
                 .padding(.bottom, 12)
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .environment(\.colorScheme, isPureGlass ? .dark : (systemIsDark ? .dark : .light))
+        .clipShape(RoundedRectangle(cornerRadius: cornerR, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .stroke(
-                    LinearGradient(
-                        colors: isDark ? [palette.accent.opacity(0.45), Color.white.opacity(0.10)] : [Color.white, palette.accent.opacity(0.26)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
-                    lineWidth: 0.85
-                )
-                .allowsHitTesting(false)
+            Group {
+                if !isPureGlass {
+                    RoundedRectangle(cornerRadius: cornerR, style: .continuous)
+                        .stroke(
+                            LinearGradient(
+                                colors: isDark ? [palette.accent.opacity(0.45), Color.white.opacity(0.10)] : [Color.white, palette.accent.opacity(0.26)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.85
+                        )
+                        .allowsHitTesting(false)
+                }
+            }
         )
     }
 }

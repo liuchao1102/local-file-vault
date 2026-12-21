@@ -8873,13 +8873,13 @@
       return !!(node && node.closest && node.closest('button, a, input, textarea, select, [role="button"], .custom-select, .search-box, .brand-badge'));
     }
 
-    // 侧栏顶部 40px 交通灯空白带 + 主顶栏空白区 + 独立预览窗标题栏：按住拖动窗口，双击缩放最大化
+    // 顶部 44px 交通灯与悬浮侧栏上方空白带 + 主顶栏空白区 + 独立预览窗标题栏：按住拖动窗口，双击缩放最大化
     document.addEventListener('mousedown', function (e) {
       if (e.button !== 0 || isInteractiveEl(e.target)) return;
       var inTopbar = e.target && e.target.closest && e.target.closest('.topbar');
-      var inSidebarTop = e.target && e.target.closest && e.target.closest('.sidebar') && e.clientY <= 52;
+      var inTopStrip = e.clientY <= 44;
       var inStandaloneHeader = standalonePreviewId && e.target && e.target.closest && e.target.closest('#preview-modal .modal-header');
-      if (inTopbar || inSidebarTop || inStandaloneHeader) {
+      if (inTopbar || inTopStrip || inStandaloneHeader) {
         try { handler.postMessage('drag'); } catch (_) {}
       }
     });
@@ -8887,9 +8887,9 @@
     document.addEventListener('dblclick', function (e) {
       if (isInteractiveEl(e.target)) return;
       var inTopbar = e.target && e.target.closest && e.target.closest('.topbar');
-      var inSidebarTop = e.target && e.target.closest && e.target.closest('.sidebar') && e.clientY <= 52;
+      var inTopStrip = e.clientY <= 44;
       var inStandaloneHeader = standalonePreviewId && e.target && e.target.closest && e.target.closest('#preview-modal .modal-header');
-      if (inTopbar || inSidebarTop || inStandaloneHeader) {
+      if (inTopbar || inTopStrip || inStandaloneHeader) {
         try { handler.postMessage('zoom'); } catch (_) {}
       }
     });

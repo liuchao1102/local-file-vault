@@ -29,7 +29,8 @@ struct DesktopWidgetCardView: View {
 
     private var systemIsDark: Bool { prefs.isDarkAppearance }
     private var isObsidianCrystal: Bool { prefs.widgetStyle == .liquidGlass }
-    private var isDark: Bool { prefs.isDarkAppearance }
+    /// 纯液态玻璃采用 macOS 27 原生控制中心同款通透烟熏光学玻璃，前景文字与图标恒为高对比纯白（无论白底或暗底壁纸均清晰锐利）
+    private var isDark: Bool { isObsidianCrystal ? true : prefs.isDarkAppearance }
     private var cfg: DesktopWidgetConfig { widgetManager.config(for: kind) }
     private var stackMembers: [DesktopWidgetKind] { isPreviewMode ? [kind] : widgetManager.stackMembers(for: kind) }
     private var activeStackIndex: Int { isPreviewMode ? 0 : widgetManager.activeStackIndex(for: kind) }
@@ -72,12 +73,12 @@ struct DesktopWidgetCardView: View {
         }
     }
 
-    /// 随小组件风格变化的内部次级卡片底色与圆角
+    /// 随小组件风格变化的内部次级卡片同心圆角（遵循 Apple HIG 同心原则：innerR = outerR - inset）
     private var innerTileCorner: CGFloat {
         switch prefs.widgetStyle {
-        case .liquidGlass:   return 16
-        case .opticPebble:   return 18
-        case .softClay:      return 15
+        case .liquidGlass:   return 14
+        case .opticPebble:   return 16
+        case .softClay:      return 12
         case .editorialCard: return 8
         }
     }
@@ -91,7 +92,7 @@ struct DesktopWidgetCardView: View {
         case .editorialCard:
             return isDark ? Color.black.opacity(0.30) : Color.black.opacity(0.045)
         case .liquidGlass:
-            return isDark ? Color.white.opacity(0.085) : Color(red: 0.10, green: 0.16, blue: 0.28).opacity(0.062)
+            return Color.black.opacity(systemIsDark ? 0.24 : 0.18)
         }
     }
 
@@ -104,7 +105,7 @@ struct DesktopWidgetCardView: View {
         case .editorialCard:
             return isDark ? Color.white.opacity(0.12) : Color.black.opacity(0.10)
         case .liquidGlass:
-            return isDark ? Color.white.opacity(0.15) : Color(red: 0.10, green: 0.16, blue: 0.28).opacity(0.11)
+            return Color.white.opacity(systemIsDark ? 0.24 : 0.32)
         }
     }
 
@@ -121,7 +122,7 @@ struct DesktopWidgetCardView: View {
             ? displayKind.size(for: effectiveWidgetSize)
             : widgetManager.effectiveSize(for: displayKind, widgetSize: effectiveWidgetSize)
         let wStyle = prefs.widgetStyle
-        let radius: CGFloat = isSmall ? max(26, wStyle.cornerRadius) : wStyle.cornerRadius
+        let radius: CGFloat = wStyle.cornerRadius
         let op = prefs.widgetOpacity
         let isHovered = !isPreviewMode && (widgetManager.hoveredWidgetKind == kind)
         let isDropTarget = !isPreviewMode && (widgetManager.stackDropTargetKind == kind)
@@ -141,12 +142,13 @@ struct DesktopWidgetCardView: View {
 
         ZStack(alignment: .topTrailing) {
             if wStyle == .liquidGlass {
-                // 纯液态玻璃（晶框曜石/冰瓷双外观）：n=3.75 真超椭圆折光透明玻璃壳 + 柔和羽化丝绒内枕（interactive:false 杜绝点击泛白）
+                // macOS 27 原生控制中心同源 NSGlassEffectView(.clear) 满幅液态玻璃底座（26pt 官方连续圆角，interactive:false 杜绝点击泛白）
                 ObsidianCrystalWidgetBackdrop(
                     isDark: systemIsDark,
                     opacityFactor: op,
                     interactive: false,
-                    bezelThickness: isSmall ? 7.0 : 7.5,
+                    bezelThickness: 0.0,
+                    cornerRadius: radius,
                     accentGlow: nil
                 )
             } else {
@@ -197,7 +199,7 @@ struct DesktopWidgetCardView: View {
                 .padding(.horizontal, 3)
                 .background(Capsule().fill(Color.black.opacity(isHovered ? 0.42 : 0.24)))
                 .frame(maxHeight: .infinity, alignment: .center)
-                .padding(.trailing, wStyle == .liquidGlass ? 11 : 4)
+                .padding(.trailing, wStyle == .liquidGlass ? 6 : 4)
                 .zIndex(25)
             }
 
@@ -264,8 +266,8 @@ struct DesktopWidgetCardView: View {
                     .buttonStyle(.plain)
                     .help(isStacked ? "从叠放组移除「\(displayKind.title)」" : "从桌面移除此小组件（立即释放内存）")
                 }
-                .padding(.top, wStyle == .liquidGlass ? 13 : 6)
-                .padding(.trailing, wStyle == .liquidGlass ? 14 : 7)
+                .padding(.top, wStyle == .liquidGlass ? 7 : 6)
+                .padding(.trailing, wStyle == .liquidGlass ? 8 : 7)
                 .shadow(color: .black.opacity(isDark ? 0.36 : 0.12), radius: 5, y: 2)
                 .opacity(showControls ? 1 : 0)
                 .scaleEffect(showControls ? 1 : 0.86)
@@ -275,8 +277,8 @@ struct DesktopWidgetCardView: View {
             }
         }
         .frame(width: sz.width, height: sz.height)
-        .clipShape(wStyle == .liquidGlass ? AnyShape(AppleSquircleShape(n: 3.75, insetAmount: 0)) : AnyShape(RoundedRectangle(cornerRadius: radius, style: .continuous)))
-        .contentShape(wStyle == .liquidGlass ? AnyShape(AppleSquircleShape(n: 3.75, insetAmount: 0)) : AnyShape(RoundedRectangle(cornerRadius: radius, style: .continuous)))
+        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         .onHover { hovering in
             guard !isPreviewMode else { return }
             if hovering {
@@ -285,19 +287,6 @@ struct DesktopWidgetCardView: View {
                 widgetManager.hoveredWidgetKind = nil
             }
         }
-        .gesture(
-            DragGesture(minimumDistance: 5)
-                .onChanged { _ in
-                    if !isPreviewMode {
-                        widgetManager.handleWidgetDragChanged(kind: kind)
-                    }
-                }
-                .onEnded { _ in
-                    if !isPreviewMode {
-                        widgetManager.handleWidgetDragEnded(kind: kind)
-                    }
-                }
-        )
         .overlay {
             if wStyle != .liquidGlass {
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
@@ -446,20 +435,11 @@ struct DesktopWidgetCardView: View {
     @ViewBuilder
     private func widgetContentContainer(wStyle: DesktopWidgetStyle, sz: NSSize) -> some View {
         if wStyle == .liquidGlass {
-            if sz.height > 200 {
-                moduleBody
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 16)
-                    .frame(width: sz.width, height: sz.height)
-                    .environment(\.colorScheme, systemIsDark ? .dark : .light)
-            } else {
-                let safeScale: CGFloat = isSmall ? 0.84 : 0.855
-                moduleBody
-                    .frame(width: sz.width, height: sz.height)
-                    .scaleEffect(safeScale, anchor: .center)
-                    .frame(width: sz.width, height: sz.height)
-                    .environment(\.colorScheme, systemIsDark ? .dark : .light)
-            }
+            // 无假外框阻挡：全尺寸 1:1 遵循 Apple 官方 26pt HIG 间距铺排，前景恒用高对比纯白 + 轻柔护眼阴影确保白底壁纸下清晰锐利
+            moduleBody
+                .shadow(color: Color.black.opacity(0.28), radius: 1.6, y: 0.8)
+                .frame(width: sz.width, height: sz.height)
+                .environment(\.colorScheme, .dark)
         } else {
             moduleBody
                 .frame(width: sz.width, height: sz.height)
@@ -471,44 +451,47 @@ struct DesktopWidgetCardView: View {
     private func cardBackdropLayer(wStyle: DesktopWidgetStyle, radius: CGFloat, op: Double, sz: NSSize, rimAccent: Color) -> some View {
         switch wStyle {
         case .liquidGlass:
-            // 晶框曜石风格：三层光学底座已由外层 ObsidianCrystalWidgetBackdrop 完整承担；
-            // 音乐小组件在此将专辑封面/氛围晕光精确限制在羽化内枕超椭圆内，绝不切穿外层透明玻璃壳！
+            // macOS 27 原生控制中心液态玻璃：底层已由满幅常亮 SwiftUI .glassEffect(.clear) 完整呈现；
+            // 音乐小组件将真实歌曲专辑封面柔融加载至液态玻璃背景中，并叠加通透护眼暗角保证时间与播控按钮清晰易读！
             ZStack {
                 if displayKind == .music {
                     ScopedWidgetObserver1(obj: music) {
-                        let innerSq = AppleSquircleShape(n: 3.75, insetAmount: isSmall ? 7.0 : 7.5)
-                        if isSmall && music.hasActiveTrack {
+                        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        if music.hasActiveTrack {
                             ZStack {
-                                ZStack {
-                                    if let art = music.artworkImage {
-                                        Image(nsImage: art)
-                                            .resizable()
-                                            .aspectRatio(contentMode: .fill)
-                                            .frame(width: sz.width, height: sz.height)
-                                    } else {
-                                        LinearGradient(
-                                            colors: [music.artworkAccent.opacity(0.88), Color(red: 0.10, green: 0.12, blue: 0.16)],
-                                            startPoint: .topLeading,
-                                            endPoint: .bottomTrailing
-                                        )
-                                    }
+                                if let art = music.artworkImage {
+                                    Image(nsImage: art)
+                                        .resizable()
+                                        .aspectRatio(contentMode: .fill)
+                                        .frame(width: sz.width, height: sz.height)
+                                        .blur(radius: isSmall ? 2.5 : 14)
+                                        .opacity((isSmall ? 0.64 : 0.38) * op)
+                                } else {
                                     LinearGradient(
-                                        colors: [Color.black.opacity(0.28), Color.black.opacity(0.08), Color.black.opacity(0.68)],
-                                        startPoint: .top,
-                                        endPoint: .bottom
+                                        colors: [music.artworkAccent.opacity(0.52 * op), Color.black.opacity(0.32 * op)],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
                                     )
                                 }
-                                .frame(width: sz.width, height: sz.height)
-                                .clipShape(innerSq)
+                                // 柔和可读性渐变遮罩（兼顾封面层次、透明边缘折光与纯白文字清晰度）
+                                LinearGradient(
+                                    colors: isSmall
+                                        ? [Color.black.opacity(0.26), Color.black.opacity(0.12), Color.black.opacity(0.56)]
+                                        : [Color.black.opacity(0.20), Color.black.opacity(0.34)],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
                             }
-                            .blur(radius: 3.4)
+                            .frame(width: sz.width, height: sz.height)
+                            .clipShape(shape)
                         } else {
-                            let aura = music.hasActiveTrack ? music.artworkAccent : displayKind.accentColor
-                            ZStack {
-                                RadialGradient(colors: [aura.opacity((isDark ? 0.18 : 0.14) * op), .clear], center: UnitPoint(x: 0.22, y: 0.80), startRadius: 6, endRadius: sz.width * 0.52)
-                                    .clipShape(innerSq)
-                            }
-                            .blur(radius: 3.4)
+                            let aura = displayKind.accentColor
+                            RadialGradient(
+                                colors: [aura.opacity(0.22 * op), .clear],
+                                center: UnitPoint(x: 0.25, y: 0.35),
+                                startRadius: 8,
+                                endRadius: sz.width * 0.70
+                            )
                         }
                     }
                 }

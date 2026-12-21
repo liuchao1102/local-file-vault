@@ -81,6 +81,12 @@ final class AudioBluetoothManager: ObservableObject {
         return unsafeBitCast(sym, to: DSSetBrightnessFn.self)
     }()
 
+    var connectedBluetoothAudioNames: [String] {
+        outputDevices
+            .filter { $0.transportType == kAudioDeviceTransportTypeBluetooth || $0.transportType == kAudioDeviceTransportTypeBluetoothLE }
+            .map { $0.name }
+    }
+
     var activeBluetoothBatteryBadge: String? {
         // 若当前输出设备是蓝牙耳机，优先展示其电量；否则展示第一个有电量的蓝牙设备
         let curLower = currentOutputName.lowercased()

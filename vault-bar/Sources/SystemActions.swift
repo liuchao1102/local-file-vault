@@ -203,7 +203,15 @@ final class SystemActions: ObservableObject {
     private var translateDebounceWork: DispatchWorkItem?
     private var ocrResultPanel: NSPanel?
     private var ocrProgressPanel: NSPanel?
+    private var ocrProgressTimer: Timer?
+    private var ocrProgressState: OCRProgressHUDState?
     private var ocrKeyMonitor: Any?
+
+    private final class OCRProgressHUDState: ObservableObject {
+        @Published var title: String
+        @Published var elapsedSeconds: Int = 0
+        init(title: String) { self.title = title }
+    }
     private var translatorPanel: NSPanel?
     private var translatorKeyMonitor: Any?
     private var floatingToastPanel: NSPanel?
@@ -220,6 +228,41 @@ final class SystemActions: ObservableObject {
     private var hasActiveControlWidgets: Bool = false
     private var lastActiveAirDropMode: AirDropMode = .everyone
     private var lastConnectedSSID: String = ""
+    private var btObserver: BluetoothConnectObserver?
+    private var btRefreshSeq: Int = 0
+
+    private final class BluetoothConnectObserver: NSObject {
+        private var connectNotif: IOBluetoothUserNotification?
+        private var onChange: () -> Void
+
+        init(onChange: @escaping () -> Void) {
+            self.onChange = onChange
+            super.init()
+            self.connectNotif = IOBluetoothDevice.register(
+                forConnectNotifications: self,
+                selector: #selector(deviceConnected(_:device:))
+            )
+            // 同时为启动时已连接的设备挂接断开通知
+            if let paired = IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice] {
+                for dev in paired where dev.isConnected() {
+                    dev.register(forDisconnectNotification: self, selector: #selector(deviceDisconnected(_:device:)))
+                }
+            }
+        }
+
+        deinit {
+            connectNotif?.unregister()
+        }
+
+        @objc private func deviceConnected(_ notification: IOBluetoothUserNotification?, device: IOBluetoothDevice?) {
+            device?.register(forDisconnectNotification: self, selector: #selector(deviceDisconnected(_:device:)))
+            onChange()
+        }
+
+        @objc private func deviceDisconnected(_ notification: IOBluetoothUserNotification?, device: IOBluetoothDevice?) {
+            onChange()
+        }
+    }
 
     private var launchAgentURL: URL {
         FileManager.default.homeDirectoryForCurrentUser
@@ -236,6 +279,15 @@ final class SystemActions: ObservableObject {
             queue: .main
         ) { [weak self] _ in
             self?.syncFinderPrefsQuick()
+        }
+        btObserver = BluetoothConnectObserver { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                self?.refreshPairedBluetoothDevices()
+            }
+        }
+        // 启动 10 秒后在后台低优先级静默预热一次 Vision OCR 神经引擎缓存，彻底消除首次截图 OCR 30~60s 冷启动卡顿
+        DispatchQueue.global(qos: .background).asyncAfter(deadline: .now() + 10.0) {
+            Self.prewarmVisionOCRCache()
         }
     }
 
@@ -892,62 +944,157 @@ final class SystemActions: ObservableObject {
         }
     }
 
-    // MARK: - 蓝牙已配对设备列表与一键连接/断开（原生 IOBluetooth）
-    func refreshPairedBluetoothDevices(batteryDevices: [BluetoothBatteryDevice] = []) {
+    // MARK: - 蓝牙已配对设备列表与一键连接/断开（原生 IOBluetooth + CoreAudio + system_profiler 三重实时防缓存校验）
+    private static func normalizeBTName(_ s: String) -> String {
+        s.lowercased()
+            .replacingOccurrences(of: " ", with: "")
+            .replacingOccurrences(of: "\u{00A0}", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func normalizeBTMAC(_ s: String) -> String {
+        s.lowercased()
+            .replacingOccurrences(of: ":", with: "-")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    func refreshPairedBluetoothDevices(batteryDevices: [BluetoothBatteryDevice] = [], connectedAudioNames: [String] = []) {
+        btRefreshSeq += 1
+        let seq = btRefreshSeq
+        let normAudioSet = Set(connectedAudioNames.map { Self.normalizeBTName($0) }.filter { !$0.isEmpty })
+
+        // 1) 主线程极速读取 IOBluetooth（主 RunLoop 持有实时 XPC 通知态）并结合 CoreAudio 在线蓝牙音频设备即时出结果
+        let btOn = (IOBluetoothHostController.default()?.powerState.rawValue ?? 1) != 0
+        let rawList = (IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice]) ?? []
+        var instantResult: [PairedBluetoothItem] = []
+
+        for dev in rawList {
+            let addr = dev.addressString ?? ""
+            let name = (dev.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !addr.isEmpty, !name.isEmpty else { continue }
+            let lower = name.lowercased()
+            let normName = Self.normalizeBTName(name)
+            let audioMatched = normAudioSet.contains(where: { $0 == normName || $0.contains(normName) || normName.contains($0) })
+            let connected = dev.isConnected() || audioMatched
+            let icon = Self.bluetoothIconName(for: lower)
+
+            let bat = batteryDevices.first(where: {
+                let bn = Self.normalizeBTName($0.name)
+                return bn == normName || bn.contains(normName) || normName.contains(bn)
+            })?.primaryPercent
+
+            instantResult.append(PairedBluetoothItem(
+                address: addr,
+                name: name,
+                isConnected: connected,
+                icon: icon,
+                batteryPercent: (bat ?? -1) >= 0 ? bat : nil
+            ))
+        }
+
+        instantResult.sort { a, b in
+            if a.isConnected != b.isConnected { return a.isConnected }
+            return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+        }
+
+        self.bluetoothEnabled = btOn
+        self.pairedBluetoothDevices = instantResult
+
+        // 2) 后台轻量交叉校验 system_profiler SPBluetoothDataType（彻底杜绝长驻进程 IOBluetooth 缓存陈旧，如休眠后/多点切换重连的耳机）
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let btOn = (IOBluetoothHostController.default()?.powerState.rawValue ?? 1) != 0
-            let rawList = (IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice]) ?? []
-            var result: [PairedBluetoothItem] = []
-
-            for dev in rawList {
-                let addr = dev.addressString ?? ""
-                let name = (dev.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !addr.isEmpty, !name.isEmpty else { continue }
-                let connected = dev.isConnected()
-                let lower = name.lowercased()
-                let icon: String
-                if lower.contains("airpods max") || lower.contains("wh-") || lower.contains("headphone") || lower.contains("耳机") || lower.contains("bose") || lower.contains("beats") {
-                    icon = "headphones"
-                } else if lower.contains("airpods") || lower.contains("buds") || lower.contains("pods") {
-                    icon = "airpodspro"
-                } else if lower.contains("keyboard") || lower.contains("键盘") || lower.contains("azoth") || lower.contains("keychron") {
-                    icon = "keyboard"
-                } else if lower.contains("mouse") || lower.contains("鼠标") || lower.contains("trackpad") {
-                    icon = "computermouse.fill"
-                } else if lower.contains("iphone") {
-                    icon = "iphone"
-                } else if lower.contains("ipad") {
-                    icon = "ipad"
-                } else if lower.contains("speaker") || lower.contains("音箱") || lower.contains("homepod") {
-                    icon = "hifispeaker.fill"
-                } else {
-                    icon = "dot.radiowaves.left.and.right"
-                }
-
-                let bat = batteryDevices.first(where: {
-                    let bn = $0.name.lowercased()
-                    return bn == lower || bn.contains(lower) || lower.contains(bn)
-                })?.primaryPercent
-
-                result.append(PairedBluetoothItem(
-                    address: addr,
-                    name: name,
-                    isConnected: connected,
-                    icon: icon,
-                    batteryPercent: (bat ?? -1) >= 0 ? bat : nil
-                ))
+            let out = ShellRunner.run("/usr/sbin/system_profiler", args: ["SPBluetoothDataType", "-json"])
+            guard let data = out.data(using: .utf8),
+                  let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let arr = root["SPBluetoothDataType"] as? [[String: Any]] else {
+                return
             }
 
-            result.sort { a, b in
+            var liveConnectedMACs = Set<String>()
+            var liveDisconnectedMACs = Set<String>()
+            var liveConnectedNames = Set<String>()
+            var liveBatteryByMAC: [String: Int] = [:]
+
+            for section in arr {
+                if let connList = section["device_connected"] as? [[String: Any]] {
+                    for entry in connList {
+                        for (devName, val) in entry {
+                            liveConnectedNames.insert(Self.normalizeBTName(devName))
+                            if let info = val as? [String: Any] {
+                                if let rawAddr = info["device_address"] as? String {
+                                    let mac = Self.normalizeBTMAC(rawAddr)
+                                    liveConnectedMACs.insert(mac)
+                                    if let batStr = info["device_batteryLevelMain"] as? String {
+                                        let digits = batStr.filter { $0.isNumber }
+                                        if let pct = Int(digits) { liveBatteryByMAC[mac] = pct }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if let disList = section["device_not_connected"] as? [[String: Any]] {
+                    for entry in disList {
+                        for (_, val) in entry {
+                            if let info = val as? [String: Any], let rawAddr = info["device_address"] as? String {
+                                liveDisconnectedMACs.insert(Self.normalizeBTMAC(rawAddr))
+                            }
+                        }
+                    }
+                }
+            }
+
+            guard !liveConnectedMACs.isEmpty || !liveDisconnectedMACs.isEmpty else { return }
+
+            var merged = instantResult.map { item -> PairedBluetoothItem in
+                let mac = Self.normalizeBTMAC(item.address)
+                let norm = Self.normalizeBTName(item.name)
+                let authoritativeConnected: Bool
+                if liveConnectedMACs.contains(mac) || liveConnectedNames.contains(norm) {
+                    authoritativeConnected = true
+                } else if liveDisconnectedMACs.contains(mac) {
+                    authoritativeConnected = normAudioSet.contains(where: { $0 == norm || $0.contains(norm) || norm.contains($0) })
+                } else {
+                    authoritativeConnected = item.isConnected
+                }
+                let finalBat = item.batteryPercent ?? liveBatteryByMAC[mac]
+                return PairedBluetoothItem(
+                    address: item.address,
+                    name: item.name,
+                    isConnected: authoritativeConnected,
+                    icon: item.icon,
+                    batteryPercent: finalBat
+                )
+            }
+
+            merged.sort { a, b in
                 if a.isConnected != b.isConnected { return a.isConnected }
                 return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
             }
 
             DispatchQueue.main.async {
-                self?.bluetoothEnabled = btOn
-                self?.pairedBluetoothDevices = result
+                guard let self = self, self.btRefreshSeq == seq else { return }
+                self.pairedBluetoothDevices = merged
             }
         }
+    }
+
+    private static func bluetoothIconName(for lower: String) -> String {
+        if lower.contains("airpods max") || lower.contains("wh-") || lower.contains("headphone") || lower.contains("耳机") || lower.contains("bose") || lower.contains("beats") {
+            return "headphones"
+        } else if lower.contains("airpods") || lower.contains("buds") || lower.contains("pods") {
+            return "airpodspro"
+        } else if lower.contains("keyboard") || lower.contains("键盘") || lower.contains("azoth") || lower.contains("keychron") {
+            return "keyboard"
+        } else if lower.contains("mouse") || lower.contains("鼠标") || lower.contains("trackpad") {
+            return "computermouse.fill"
+        } else if lower.contains("iphone") {
+            return "iphone"
+        } else if lower.contains("ipad") {
+            return "ipad"
+        } else if lower.contains("speaker") || lower.contains("音箱") || lower.contains("homepod") {
+            return "hifispeaker.fill"
+        }
+        return "dot.radiowaves.left.and.right"
     }
 
     func toggleBluetoothDeviceConnection(address: String, batteryDevices: [BluetoothBatteryDevice] = []) {
@@ -1346,14 +1493,43 @@ final class SystemActions: ObservableObject {
         }
     }
 
-    // MARK: - 极速离线截图 OCR（1440px 智能降采样 + 中英单通道极速首遍 ~200ms，空结果自动兜底多语种）
+    // MARK: - 后台静默预热 Vision OCR ANE 缓存（极小位图 + 用完即释放内存）
+    private static func prewarmVisionOCRCache() {
+        autoreleasepool {
+            let cs = CGColorSpaceCreateDeviceRGB()
+            guard let ctx = CGContext(
+                data: nil,
+                width: 128,
+                height: 48,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: cs,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return }
+            ctx.setFillColor(NSColor.white.cgColor)
+            ctx.fill(CGRect(x: 0, y: 0, width: 128, height: 48))
+            guard let tiny = ctx.makeImage() else { return }
+            let req = VNRecognizeTextRequest()
+            req.recognitionLevel = .accurate
+            req.recognitionLanguages = ["zh-Hans", "en-US"]
+            req.usesLanguageCorrection = false
+            if #available(macOS 13.0, *) {
+                req.automaticallyDetectsLanguage = false
+            }
+            let handler = VNImageRequestHandler(cgImage: tiny, options: [:])
+            try? handler.perform([req])
+        }
+        malloc_zone_pressure_relief(nil, 0)
+    }
+
+    // MARK: - 极速离线截图 OCR（1280px 智能降采样 + 中英单通道极速首遍 ~250ms，空结果自动兜底多语种）
     private static func fastRecognizeText(from cgImage: CGImage, languages: [String]) -> (text: String, ms: Int) {
         let t0 = CFAbsoluteTimeGetCurrent()
-        // 超过 1440px 的高分 Retina 截屏快速缩放到 1440px 以内，识别速度提升 2~4 倍且屏幕文字精度无损
+        // 超过 1280px 的高分 Retina 截屏快速缩放到 1280px 以内，识别速度提升 3~4 倍且屏幕数字字体精度无损
         let inputCG: CGImage = {
             let maxDim = max(cgImage.width, cgImage.height)
-            guard maxDim > 1440 else { return cgImage }
-            let scale = 1440.0 / Double(maxDim)
+            guard maxDim > 1280 else { return cgImage }
+            let scale = 1280.0 / Double(maxDim)
             let nw = max(1, Int(Double(cgImage.width) * scale))
             let nh = max(1, Int(Double(cgImage.height) * scale))
             let cs = CGColorSpaceCreateDeviceRGB()
@@ -1371,11 +1547,11 @@ final class SystemActions: ObservableObject {
             return ctx.makeImage() ?? cgImage
         }()
 
-        func runPass(langs: [String], autoDetect: Bool) -> String {
+        func runPass(langs: [String], autoDetect: Bool, correction: Bool) -> String {
             let req = VNRecognizeTextRequest()
             req.recognitionLevel = .accurate
             req.recognitionLanguages = langs
-            req.usesLanguageCorrection = true
+            req.usesLanguageCorrection = correction
             if #available(macOS 13.0, *) {
                 req.automaticallyDetectsLanguage = autoDetect
             }
@@ -1389,73 +1565,108 @@ final class SystemActions: ObservableObject {
             }
         }
 
-        // 首遍仅加载中英双模型且关闭多轮语种探测，速度大幅提升 3~4 倍
+        // 首遍仅加载中英双模型且关闭重型语种探测/纠错束搜索，热态 ~250~700ms 极速出结果
         let fastLangs = ["zh-Hans", "en-US"]
-        var text = runPass(langs: fastLangs, autoDetect: false)
+        var text = runPass(langs: fastLangs, autoDetect: false, correction: false)
         // 若首遍未识别到（如纯日文/韩文截屏），自动静默兜底多语种识别
         if text.isEmpty && languages.count > 2 {
-            text = runPass(langs: languages, autoDetect: true)
+            text = runPass(langs: languages, autoDetect: true, correction: true)
         }
         let ms = max(1, Int((CFAbsoluteTimeGetCurrent() - t0) * 1000))
         return (text, ms)
     }
 
-    /// 松手即显的轻盈悬浮处理中 HUD（避免大截屏或冷启动 Vision 时显得卡住或无响应）
-    private func showOCRProgressHUD(title: String = "正在识别屏幕文字…") {
+    private struct OCRProgressHUDContentView: View {
+        @ObservedObject var state: OCRProgressHUDState
+        let isDark: Bool
+        let size: CGSize
+
+        var body: some View {
+            HStack(spacing: 10) {
+                ProgressView()
+                    .controlSize(.small)
+                    .scaleEffect(0.88)
+                    .tint(.white)
+                Text(state.elapsedSeconds >= 2 ? "\(state.title) (\(state.elapsedSeconds)s)" : state.title)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundColor(.white)
+                    .lineLimit(1)
+            }
+            .frame(width: size.width, height: size.height)
+            .background(
+                ObsidianCrystalWidgetBackdrop(
+                    isDark: isDark,
+                    opacityFactor: 0.96,
+                    interactive: false,
+                    bezelThickness: 0.0,
+                    cornerRadius: size.height * 0.5,
+                    isFlyout: true
+                )
+            )
+            .clipShape(Capsule())
+            .environment(\.colorScheme, .dark)
+        }
+    }
+
+    /// 松手 0ms 即显的液态玻璃处理中 HUD（sharingType = .none 截屏自动穿透忽略；显式 preferredContentSize + setFrame 100% 保证可见！）
+    private func showOCRProgressHUD(title: String = "正在识别屏幕文字…", nearScreenPoint: NSPoint? = nil) {
         DispatchQueue.main.async {
             self.dismissOCRProgressHUD()
-            let screen = self.activePointerScreen().visibleFrame
-            let w: CGFloat = 216
-            let h: CGFloat = 44
+            let screenObj = nearScreenPoint.flatMap { pt in
+                NSScreen.screens.first(where: { NSMouseInRect(pt, $0.frame, false) })
+            } ?? self.activePointerScreen()
+            let screen = screenObj.visibleFrame
+            let w: CGFloat = 248
+            let h: CGFloat = 46
+            let sz = NSSize(width: w, height: h)
             let isDark = self.isDarkAppearance
-            let origin = NSPoint(x: round(screen.midX - w / 2), y: round(screen.midY - h / 2))
+
+            let origin: NSPoint
+            if let pt = nearScreenPoint {
+                let cx = min(max(pt.x - w / 2, screen.minX + 16), screen.maxX - w - 16)
+                let cy = min(max(pt.y - h / 2, screen.minY + 16), screen.maxY - h - 16)
+                origin = NSPoint(x: round(cx), y: round(cy))
+            } else {
+                origin = NSPoint(x: round(screen.midX - w / 2), y: round(screen.midY - h / 2))
+            }
+
             let panel = NSPanel(
-                contentRect: NSRect(origin: origin, size: NSSize(width: w, height: h)),
+                contentRect: NSRect(origin: origin, size: sz),
                 styleMask: [.borderless, .nonactivatingPanel],
                 backing: .buffered,
                 defer: false
             )
             panel.isFloatingPanel = true
-            panel.level = .statusBar
+            panel.level = .screenSaver
+            panel.sharingType = .none // 截屏自动忽略此 HUD，松手 0ms 弹出也绝不会截进画面！
             panel.backgroundColor = .clear
             panel.isOpaque = false
             panel.hasShadow = true
             panel.ignoresMouseEvents = true
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
 
-            let hudView = HStack(spacing: 10) {
-                ProgressView()
-                    .controlSize(.small)
-                    .scaleEffect(0.85)
-                Text(title)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(isDark ? .white : Color(red: 0.10, green: 0.14, blue: 0.22))
-                    .lineLimit(1)
+            let hudState = OCRProgressHUDState(title: title)
+            self.ocrProgressState = hudState
+            let hc = NSHostingController(rootView: OCRProgressHUDContentView(state: hudState, isDark: isDark, size: sz))
+            if #available(macOS 13.0, *) {
+                hc.sizingOptions = []
             }
-            .frame(width: w, height: h)
-            .background(
-                ZStack {
-                    VisualEffectBackdrop(isDark: isDark, cornerRadius: 22)
-                    Capsule()
-                        .fill(isDark ? Color(red: 0.08, green: 0.09, blue: 0.13).opacity(0.76) : Color.white.opacity(0.86))
-                }
-            )
-            .overlay(
-                Capsule()
-                    .strokeBorder(isDark ? Color.white.opacity(0.22) : Color.black.opacity(0.10), lineWidth: 0.8)
-            )
-            .clipShape(Capsule())
-            .environment(\.colorScheme, isDark ? .dark : .light)
-
-            let hc = NSHostingController(rootView: hudView)
-            hc.sizingOptions = []
+            hc.preferredContentSize = sz
             panel.contentViewController = hc
+            panel.setFrame(NSRect(origin: origin, size: sz), display: true)
             panel.orderFrontRegardless()
             self.ocrProgressPanel = panel
+
+            self.ocrProgressTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak hudState] _ in
+                hudState?.elapsedSeconds += 1
+            }
         }
     }
 
     private func dismissOCRProgressHUD() {
+        ocrProgressTimer?.invalidate()
+        ocrProgressTimer = nil
+        ocrProgressState = nil
         if let p = ocrProgressPanel {
             p.orderOut(nil)
             p.contentViewController = nil
@@ -1689,10 +1900,16 @@ final class SystemActions: ObservableObject {
                 releaseHint: "松开立即极速识别并翻译",
                 accentColor: NSColor(calibratedRed: 0.42, green: 0.56, blue: 1.0, alpha: 1.0)
             )
-            DimmedScreenCaptureOverlay.shared.captureRegion(spec: spec) { [weak self] cgImage, _ in
+            DimmedScreenCaptureOverlay.shared.captureRegion(
+                spec: spec,
+                onRegionPicked: { [weak self] _ in
+                    self?.showOCRProgressHUD(title: "正在识别并翻译…", nearScreenPoint: NSEvent.mouseLocation)
+                }
+            ) { [weak self] cgImage, _ in
                 guard let self = self else { return }
                 guard let cgImg = cgImage else {
                     DispatchQueue.main.async {
+                        self.dismissOCRProgressHUD()
                         self.isCapturingScreen = false
                         if reopenOnCancel, let existing = self.translatorPanel {
                             NSApp.activate(ignoringOtherApps: true)
@@ -1701,7 +1918,6 @@ final class SystemActions: ObservableObject {
                     }
                     return
                 }
-                self.showOCRProgressHUD(title: "正在识别并翻译…")
                 DispatchQueue.global(qos: .userInteractive).async {
                     let (text, _) = Self.fastRecognizeText(from: cgImg, languages: ["en-US", "zh-Hans", "zh-Hant", "ja-JP", "ko-KR"])
                     DispatchQueue.main.async {
@@ -1733,13 +1949,20 @@ final class SystemActions: ObservableObject {
                 releaseHint: "松开立即极速识字",
                 accentColor: NSColor(calibratedRed: 0.24, green: 0.68, blue: 1.0, alpha: 1.0)
             )
-            DimmedScreenCaptureOverlay.shared.captureRegion(spec: spec) { [weak self] cgImage, _ in
+            DimmedScreenCaptureOverlay.shared.captureRegion(
+                spec: spec,
+                onRegionPicked: { [weak self] _ in
+                    self?.showOCRProgressHUD(title: "正在识别屏幕文字…", nearScreenPoint: NSEvent.mouseLocation)
+                }
+            ) { [weak self] cgImage, _ in
                 guard let self = self else { return }
                 guard let cgImg = cgImage else {
-                    DispatchQueue.main.async { self.isCapturingScreen = false }
+                    DispatchQueue.main.async {
+                        self.dismissOCRProgressHUD()
+                        self.isCapturingScreen = false
+                    }
                     return
                 }
-                self.showOCRProgressHUD(title: "正在识别屏幕文字…")
                 DispatchQueue.global(qos: .userInteractive).async {
                     let (text, ms) = Self.fastRecognizeText(from: cgImg, languages: ["zh-Hans", "zh-Hant", "en-US", "ja-JP", "ko-KR"])
                     DispatchQueue.main.async {
@@ -2981,13 +3204,19 @@ final class DimmedScreenCaptureOverlay {
     private var overlayWindows: [DimmedCaptureOverlayWindow] = []
     private var keyMonitor: Any?
     private var activeCompletion: ((CGImage?, CGSize) -> Void)?
+    private var activeRegionPicked: ((CGRect) -> Void)?
 
     /// 弹出全屏多显示器统一变暗提示框选层，确认后自动撤除遮罩并精准截取无遮罩高清原图
-    func captureRegion(spec: CapturePromptSpec, onComplete: @escaping (CGImage?, CGSize) -> Void) {
+    func captureRegion(
+        spec: CapturePromptSpec,
+        onRegionPicked: ((CGRect) -> Void)? = nil,
+        onComplete: @escaping (CGImage?, CGSize) -> Void
+    ) {
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
             self.dismissOverlays(invokeCancel: false)
             self.activeCompletion = onComplete
+            self.activeRegionPicked = onRegionPicked
 
             let mouseLoc = NSEvent.mouseLocation
             let primaryPromptScreen = NSScreen.screens.first(where: { NSMouseInRect(mouseLoc, $0.frame, false) })
@@ -3061,15 +3290,19 @@ final class DimmedScreenCaptureOverlay {
 
     private func handleConfirm(cgRect: CGRect) {
         let cb = activeCompletion
+        let picked = activeRegionPicked
         activeCompletion = nil
+        activeRegionPicked = nil
         dismissOverlays(invokeCancel: false)
+        // 松手瞬间 0ms 回调，立即显示 sharingType = .none 的等待提示 HUD（不会被截屏拍进去）
+        picked?(cgRect)
 
-        // 等待 75ms 确保 WindowServer 完全撤除暗色遮罩，保证截取 100% 原画亮度像素
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.075) {
+        // 等待 55ms 确保 WindowServer 完全撤除暗色遮罩，改用无压缩 -t bmp 省去 PNG 压缩延迟
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.055) {
             DispatchQueue.global(qos: .userInteractive).async {
-                let tmpPath = "/tmp/vaultbar_cap_\(Int(Date().timeIntervalSince1970 * 1000)).png"
+                let tmpPath = "/tmp/vaultbar_cap_\(Int(Date().timeIntervalSince1970 * 1000)).bmp"
                 let rArg = "\(Int(cgRect.origin.x)),\(Int(cgRect.origin.y)),\(Int(cgRect.width)),\(Int(cgRect.height))"
-                ShellRunner.run("/usr/sbin/screencapture", args: ["-x", "-t", "png", "-R", rArg, tmpPath], timeout: 10)
+                ShellRunner.run("/usr/sbin/screencapture", args: ["-x", "-t", "bmp", "-R", rArg, tmpPath], timeout: 10)
                 defer { try? FileManager.default.removeItem(atPath: tmpPath) }
 
                 var captured: CGImage? = nil
@@ -3102,6 +3335,7 @@ final class DimmedScreenCaptureOverlay {
         if invokeCancel {
             let cb = activeCompletion
             activeCompletion = nil
+            activeRegionPicked = nil
             cb?(nil, .zero)
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {

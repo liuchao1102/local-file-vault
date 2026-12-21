@@ -144,8 +144,8 @@ enum DesktopWidgetStyle: String, CaseIterable, Identifiable {
 
     var subtitle: String {
         switch self {
-        case .liquidGlass:   return "真超椭圆折光厚玻璃框 · 黑里透白柔雾内腔 · 3D 晶莹球泡"
-        case .opticPebble:   return "28pt 冰蓝棱纹焦点 · 清透雾面玻璃与瓷白按钮"
+        case .liquidGlass:   return "macOS 27 原生控制中心同源液态玻璃 · 26pt 连续圆角与真实边缘折射"
+        case .opticPebble:   return "26pt 冰蓝棱纹焦点 · 清透雾面玻璃与瓷白按钮"
         case .softClay:      return "22pt 双层微浮雕光影 · 温润立体质感"
         case .editorialCard: return "12pt 干练现代卡片 · 细高光线与清晰秩序"
         }
@@ -154,7 +154,7 @@ enum DesktopWidgetStyle: String, CaseIterable, Identifiable {
     var cornerRadius: CGFloat {
         switch self {
         case .liquidGlass:   return 26
-        case .opticPebble:   return 28
+        case .opticPebble:   return 26
         case .softClay:      return 22
         case .editorialCard: return 12
         }

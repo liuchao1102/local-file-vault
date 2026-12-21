@@ -105,6 +105,7 @@ swiftc -O -j "$(sysctl -n hw.ncpu)" -swift-version 5 \
   -framework SwiftUI \
   -framework WebKit \
   -framework Vision \
+  -framework ScreenCaptureKit \
   -framework CoreImage \
   -framework CoreAudio \
   -framework CoreWLAN \
@@ -119,6 +120,7 @@ swiftc -O -j "$(sysctl -n hw.ncpu)" -swift-version 5 \
   -framework EventKit \
   -framework Accelerate \
   -framework Combine \
+  -lsqlite3 \
   -o "$APP_DIR/Contents/MacOS/VaultBar"
 
 echo "4/6 Bundling self-contained Node.js runtime & full Vault server assets..."

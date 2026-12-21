@@ -31,9 +31,39 @@ final class StatusDropView: NSView {
     }
 }
 
-final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+/// 经典菜单栏模式与刘海屏模式 100% 同源的无边框透明圆角外壳（26pt 连续圆角 + 镜面细边框）
+private struct MenuBarFloatingDrawerShell<Content: View>: View {
+    @ObservedObject var actions: SystemActions
+    @ObservedObject var prefs: AppPreferencesManager = .shared
+    let content: () -> Content
+
+    var body: some View {
+        let cornerR = prefs.uiTheme.cardCornerRadius + 2
+        let shape = RoundedRectangle(cornerRadius: cornerR, style: .continuous)
+        content()
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .clipShape(shape)
+            .overlay(
+                shape
+                    .stroke(
+                        LinearGradient(
+                            colors: actions.isDarkAppearance
+                                ? [Color.white.opacity(0.24), Color.white.opacity(0.05)]
+                                : [Color(red: 0.10, green: 0.15, blue: 0.24).opacity(0.22), Color(red: 0.10, green: 0.15, blue: 0.24).opacity(0.12)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: actions.isDarkAppearance ? 0.85 : 1.0
+                    )
+                    .allowsHitTesting(false)
+            )
+    }
+}
+
+final class VaultBarAppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem!
-    private var popover: NSPopover!
+    private var menuBarPanel: DynamicNotchPanel?
+    private var isMenuBarPanelShown: Bool = false
     private var eventMonitor: Any?
     private var outsideMouseDownPoint: NSPoint?
     private var outsideDidDrag: Bool = false
@@ -180,7 +210,7 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
                 AppPreferencesManager.shared.isDarkAppearance = dark
                 ObsidianPillowCache.shared.clear()
                 let app = NSAppearance(named: dark ? .darkAqua : .aqua)
-                self?.popover.appearance = app
+                self?.menuBarPanel?.appearance = app
                 self?.stickyNotes.applyAppearance(isDark: dark)
                 self?.widgets.applyAppearance(isDark: dark)
                 self?.actions.applyFloatingPanelsAppearance(isDark: dark)
@@ -359,32 +389,69 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
     }
 
     private func setupPopover() {
-        let size = NSSize(width: 448, height: 666)
-        popover = NSPopover()
-        popover.contentSize = size
-        // 使用 applicationDefined 防止在桌面/Finder 按下拖动文件时弹窗被系统立即收起
-        popover.behavior = .applicationDefined
-        popover.animates = true
-        popover.delegate = self
-        // 延迟按需挂载 PopoverView（灵动岛模式或未打开弹窗时 0 视图树内存占用）
+        // 经典菜单栏模式改用与灵动刘海屏 100% 同源的透明无边框 DynamicNotchPanel，按需延迟创建，未打开时 0 视图树内存占用
+    }
+
+    private func computeMenuBarPanelFrame(height: CGFloat) -> NSRect {
+        let w: CGFloat = 448
+        let h = max(340, min(842, ceil(height)))
+        if let btn = statusItem.button, let btnWin = btn.window {
+            let btnScreenRect = btnWin.convertToScreen(btn.convert(btn.bounds, to: nil))
+            let screen = NSScreen.screens.first(where: { $0.frame.intersects(btnScreenRect) })
+                ?? NSScreen.main
+                ?? NSScreen.screens.first
+            let vf = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+            let rawX = btnScreenRect.midX - w * 0.5
+            let x = round(min(max(rawX, vf.minX + 10), vf.maxX - w - 10))
+            let topY = min(btnScreenRect.minY - 6, vf.maxY - 4)
+            let y = round(max(vf.minY + 10, topY - h))
+            return NSRect(x: x, y: y, width: w, height: h)
+        }
+        let vf = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        return NSRect(x: round(vf.maxX - w - 16), y: round(vf.maxY - h - 8), width: w, height: h)
     }
 
     private func ensurePopoverContentMounted() {
-        guard popover.contentViewController == nil else { return }
-        let size = NSSize(width: 448, height: popoverTargetHeight)
-        let hc = NSHostingController(rootView: makePopoverContentView())
-        hc.preferredContentSize = size
+        if menuBarPanel != nil { return }
+        let frame = computeMenuBarPanelFrame(height: popoverTargetHeight)
+        let dp = DynamicNotchPanel(
+            contentRect: frame,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        dp.isFloatingPanel = true
+        dp.hidesOnDeactivate = false
+        dp.isOpaque = false
+        dp.backgroundColor = .clear
+        dp.hasShadow = true
+        dp.level = .floating
+        dp.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        dp.allowKeyFocus = true
+        dp.isMovable = false
+
+        let shell = MenuBarFloatingDrawerShell(actions: actions) {
+            self.makePopoverContentView()
+        }
+        let hc = NSHostingController(rootView: shell)
+        hc.preferredContentSize = frame.size
         if #available(macOS 13.0, *) {
             hc.sizingOptions = []
         }
-        popover.contentViewController = hc
+        hc.view.wantsLayer = true
+        hc.view.layer?.backgroundColor = NSColor.clear.cgColor
+        hc.view.autoresizingMask = [.width, .height]
+        hc.view.frame = NSRect(origin: .zero, size: frame.size)
+        dp.contentViewController = hc
+        dp.setFrame(frame, display: true)
+        menuBarPanel = dp
     }
 
     private func setupDynamicNotch() {
         notch.onModeChanged = { [weak self] mode in
             guard let self = self else { return }
             if mode == .notch {
-                if self.popover.isShown { self.closePopover() }
+                if self.isMenuBarPanelShown { self.closePopover() }
             }
             self.syncBackgroundPolling()
             self.updateStatusButtonTitle()
@@ -553,6 +620,7 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
                     nav: nav,
                     prefs: AppPreferencesManager.shared,
                     actions: self.actions,
+                    music: self.music,
                     notch: self.notch,
                     widgets: self.widgets,
                     aiToken: self.aiToken,
@@ -605,10 +673,12 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
     }
 
     private func performIdleMemoryReclaimIfInactive() {
-        if self.popover.isShown || self.notch.isExpanded { return }
+        if self.isMenuBarPanelShown || self.notch.isExpanded { return }
         // 卸载闲置的经典菜单栏 7 标签 SwiftUI 视图树（节省 15~25MB AttributeGraph 内存，再次点击 <20ms 秒级重建）
-        if !self.popover.isShown && self.popover.contentViewController != nil {
-            self.popover.contentViewController = nil
+        if !self.isMenuBarPanelShown, let dp = self.menuBarPanel {
+            dp.orderOut(nil)
+            dp.contentViewController = nil
+            self.menuBarPanel = nil
         }
         self.cleaner.reclaimMemory()
         self.uninstaller.reclaimIdleMemory()
@@ -630,10 +700,10 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
         idleReclaimWork = nil
     }
 
-    /// 60fps 逐帧同步插值伸缩高度：彻底规避 AppKit NSPopover 内部动画时 hcView 与 winH 错位导致的顶部颤抖（实测顶部 0.00px 漂移，仅底部丝滑过渡）
+    /// 60fps 顶部锚定平滑伸缩高度：彻底规避高度变化时窗口顶部跳动（仅底部丝滑过渡，与刘海屏展开面板 100% 一致）
     private func animatePopoverHeight(to rawTarget: CGFloat) {
         let targetH = max(340, min(842, ceil(rawTarget)))
-        let currentH = popover.contentSize.height
+        let currentH = menuBarPanel?.frame.height ?? popoverTargetHeight
         if abs(targetH - popoverTargetHeight) < 0.8 && abs(targetH - currentH) < 0.8 {
             return
         }
@@ -641,39 +711,48 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
         popoverResizeTimer?.invalidate()
         popoverResizeTimer = nil
 
-        guard popover.isShown else {
-            let ns = NSSize(width: 448, height: targetH)
-            popover.contentViewController?.preferredContentSize = ns
-            popover.contentSize = ns
+        guard isMenuBarPanelShown, let dp = menuBarPanel else {
+            if let dp = menuBarPanel {
+                let f = computeMenuBarPanelFrame(height: targetH)
+                dp.contentViewController?.preferredContentSize = f.size
+                dp.setFrame(f, display: true)
+            }
             return
         }
 
-        let startH = currentH
+        let startFrame = dp.frame
+        let fixedTopY = startFrame.maxY
+        let startH = startFrame.height
         let delta = targetH - startH
         if abs(delta) < 1.0 {
-            let ns = NSSize(width: 448, height: targetH)
-            popover.contentViewController?.preferredContentSize = ns
-            popover.contentSize = ns
+            let f = NSRect(x: startFrame.origin.x, y: round(fixedTopY - targetH), width: startFrame.width, height: targetH)
+            dp.contentViewController?.preferredContentSize = f.size
+            dp.setFrame(f, display: true)
+            dp.invalidateShadow()
             return
         }
 
         let startT = CFAbsoluteTimeGetCurrent()
-        let duration: Double = 0.22
-        popover.animates = false
+        let duration: Double = 0.20
 
         let timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] t in
-            guard let self = self else { t.invalidate(); return }
+            guard let self = self, let panel = self.menuBarPanel, self.isMenuBarPanelShown else {
+                t.invalidate()
+                return
+            }
             let p = min(1.0, (CFAbsoluteTimeGetCurrent() - startT) / duration)
-            // Apple 丝滑三次缓出曲线：1 - (1 - p)^3
             let eased = 1.0 - pow(1.0 - p, 3.0)
             let h = round(startH + delta * CGFloat(eased))
-            let ns = NSSize(width: 448, height: h)
-            self.popover.contentViewController?.preferredContentSize = ns
-            self.popover.contentSize = ns
+            let f = NSRect(x: startFrame.origin.x, y: round(fixedTopY - h), width: startFrame.width, height: h)
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            panel.contentViewController?.preferredContentSize = f.size
+            panel.setFrame(f, display: true)
+            panel.invalidateShadow()
+            CATransaction.commit()
             if p >= 1.0 {
                 t.invalidate()
                 self.popoverResizeTimer = nil
-                self.popover.animates = true
             }
         }
         popoverResizeTimer = timer
@@ -689,7 +768,7 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
             notch.toggleExpand()
             return
         }
-        if popover.isShown {
+        if isMenuBarPanelShown {
             closePopover()
         } else {
             openPopover()
@@ -701,9 +780,11 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
             notch.expand()
             return
         }
-        guard let btn = statusItem.button else { return }
+        guard statusItem.button != nil else { return }
         cancelIdleMemoryReclaim()
         ensurePopoverContentMounted()
+        guard let dp = menuBarPanel else { return }
+
         monitor.onPopoverOpened()
         music.onPopoverOpened()
         audioBT.refreshAll()
@@ -711,12 +792,22 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
         actions.setPanelVisible(true)
         vault.refresh()
 
-        popover.appearance = NSAppearance(named: actions.isDarkAppearance ? .darkAqua : .aqua)
+        let frame = computeMenuBarPanelFrame(height: popoverTargetHeight)
+        dp.appearance = NSAppearance(named: actions.isDarkAppearance ? .darkAqua : .aqua)
+        dp.allowKeyFocus = true
+        dp.ignoresMouseEvents = false
+        dp.contentViewController?.preferredContentSize = frame.size
+        dp.setFrame(frame, display: true)
+        dp.alphaValue = 0.0
         NSApp.activate(ignoringOtherApps: true)
-        popover.show(relativeTo: btn.bounds, of: btn, preferredEdge: .minY)
-        // 保持浮在 Finder / 桌面之上，确保外部文件拖放至 Vault 投放区时不会被遮挡
-        if let popWin = popover.contentViewController?.view.window {
-            popWin.level = .floating
+        dp.makeKeyAndOrderFront(nil)
+        dp.invalidateShadow()
+        isMenuBarPanelShown = true
+
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.16
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            dp.animator().alphaValue = 1.0
         }
 
         if let m = eventMonitor {
@@ -731,11 +822,11 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
         // - 拖动距离 > 4px 判定为拖拽操作（文件拖入 / 拖移窗口），全程保持弹窗展开；
         // - 仅当在外部纯点击（未拖动）且未命中悬浮便签窗 / 弹窗自身 / 顶栏图标时，松开后自动收起。
         eventMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown]) { [weak self] event in
-            guard let self = self, self.popover.isShown else { return }
+            guard let self = self, self.isMenuBarPanelShown else { return }
             let screenPt = NSEvent.mouseLocation
 
             let insideOwnWindow: Bool = {
-                if let popWin = self.popover.contentViewController?.view.window, popWin.frame.contains(screenPt) {
+                if let popWin = self.menuBarPanel, popWin.frame.contains(screenPt) {
                     return true
                 }
                 if let btnWin = self.statusItem.button?.window, btnWin.frame.contains(screenPt) {
@@ -786,18 +877,14 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate, NSPopoverDeleg
     }
 
     private func closePopover() {
-        popover.performClose(nil)
-        monitor.onPopoverClosed()
-        music.onPopoverClosed()
-        actions.setPanelVisible(false)
-        if let m = eventMonitor {
-            NSEvent.removeMonitor(m)
-            eventMonitor = nil
+        popoverResizeTimer?.invalidate()
+        popoverResizeTimer = nil
+        isMenuBarPanelShown = false
+        if let dp = menuBarPanel {
+            dp.allowKeyFocus = false
+            dp.ignoresMouseEvents = true
+            dp.orderOut(nil)
         }
-        scheduleIdleMemoryReclaim()
-    }
-
-    func popoverDidClose(_ notification: Notification) {
         monitor.onPopoverClosed()
         music.onPopoverClosed()
         actions.setPanelVisible(false)
