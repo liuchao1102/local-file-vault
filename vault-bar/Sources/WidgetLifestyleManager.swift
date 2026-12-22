@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import CoreLocation
+import MapKit
 import EventKit
 
 struct HourlyWeatherSlot: Identifiable, Codable {
@@ -82,7 +83,8 @@ final class WidgetLifestyleManager: NSObject, ObservableObject, CLLocationManage
         m.desiredAccuracy = kCLLocationAccuracyKilometer
         return m
     }()
-    private let geocoder = CLGeocoder()
+    private var legacyGeocoderBox: AnyObject?
+    private var activeReverseGeocodeRequest: AnyObject?
     private var pendingLocationTimeout: DispatchWorkItem?
     private var awaitingLocationFix: Bool = false
 
@@ -174,8 +176,8 @@ final class WidgetLifestyleManager: NSObject, ObservableObject, CLLocationManage
     }
 
     func refreshWeather() {
-        DispatchQueue.main.async {
-            guard !self.isLoadingWeather else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, !self.isLoadingWeather else { return }
             self.isLoadingWeather = true
 
             // 1. 用户指定了预设城市：直接用精准经纬度查 Open-Meteo，秒级返回
@@ -237,17 +239,48 @@ final class WidgetLifestyleManager: NSObject, ObservableObject, CLLocationManage
         UserDefaults.standard.set(lon, forKey: cachedLonKey)
 
         // 用中文 locale 反向地理编码出精准城市名（如「深圳市」→「深圳」）
-        geocoder.cancelGeocode()
-        geocoder.reverseGeocodeLocation(loc, preferredLocale: Locale(identifier: "zh_Hans_CN")) { [weak self] placemarks, _ in
+        reverseGeocodeCity(for: loc) { [weak self] rawCity in
             guard let self = self else { return }
-            let pm = placemarks?.first
-            let rawCity = pm?.locality ?? pm?.subAdministrativeArea ?? pm?.administrativeArea ?? ""
             let cleanCity = Self.cleanChineseCityName(rawCity)
             let finalName = cleanCity.isEmpty ? (UserDefaults.standard.string(forKey: self.cachedGeoCityKey) ?? "本地") : cleanCity
             if !cleanCity.isEmpty {
                 UserDefaults.standard.set(cleanCity, forKey: self.cachedGeoCityKey)
             }
             self.fetchOpenMeteo(lat: lat, lon: lon, cityName: finalName)
+        }
+    }
+
+    private func reverseGeocodeCity(for loc: CLLocation, completion: @escaping (String) -> Void) {
+        if #available(macOS 26.0, *) {
+            (activeReverseGeocodeRequest as? MKReverseGeocodingRequest)?.cancel()
+            guard let req = MKReverseGeocodingRequest(location: loc) else {
+                completion("")
+                return
+            }
+            req.preferredLocale = Locale(identifier: "zh_Hans_CN")
+            activeReverseGeocodeRequest = req
+            req.getMapItems { items, _ in
+                let item = items?.first
+                let rawCity = item?.addressRepresentations?.cityName
+                    ?? item?.addressRepresentations?.cityWithContext
+                    ?? item?.name
+                    ?? ""
+                completion(rawCity)
+            }
+        } else {
+            reverseGeocodeCityLegacy(for: loc, completion: completion)
+        }
+    }
+
+    @available(macOS, introduced: 13.0, deprecated: 26.0)
+    private func reverseGeocodeCityLegacy(for loc: CLLocation, completion: @escaping (String) -> Void) {
+        let g = (legacyGeocoderBox as? CLGeocoder) ?? CLGeocoder()
+        legacyGeocoderBox = g
+        g.cancelGeocode()
+        g.reverseGeocodeLocation(loc, preferredLocale: Locale(identifier: "zh_Hans_CN")) { placemarks, _ in
+            let pm = placemarks?.first
+            let rawCity = pm?.locality ?? pm?.subAdministrativeArea ?? pm?.administrativeArea ?? ""
+            completion(rawCity)
         }
     }
 
@@ -478,10 +511,8 @@ final class WidgetLifestyleManager: NSObject, ObservableObject, CLLocationManage
         let end = cal.date(byAdding: .day, value: 1, to: start) ?? Date().addingTimeInterval(86400)
         let pred = eventStore.predicateForEvents(withStart: start, end: end, calendars: nil)
         let raw = eventStore.events(matching: pred).sorted { $0.startDate < $1.startDate }
-        let df = DateFormatter()
-        df.dateFormat = "HH:mm"
         let mapped: [CalendarAgendaItem] = raw.prefix(4).map { ev in
-            let timeStr = ev.isAllDay ? "全天" : df.string(from: ev.startDate)
+            let timeStr = ev.isAllDay ? "全天" : SharedFormatters.hm(ev.startDate)
             return CalendarAgendaItem(
                 id: ev.eventIdentifier ?? UUID().uuidString,
                 title: ev.title ?? "日程",

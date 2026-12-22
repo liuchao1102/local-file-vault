@@ -4819,12 +4819,7 @@ struct DesktopWidgetCardView: View {
     }
 
     private static func formatClockHM(_ date: Date, tzIdentifier: String? = nil) -> String {
-        let df = DateFormatter()
-        df.dateFormat = "HH:mm"
-        if let tzId = tzIdentifier, let tz = TimeZone(identifier: tzId) {
-            df.timeZone = tz
-        }
-        return df.string(from: date)
+        SharedFormatters.hm(date, tzIdentifier: tzIdentifier)
     }
 
     private static func formatClockDateCN(_ date: Date) -> String {

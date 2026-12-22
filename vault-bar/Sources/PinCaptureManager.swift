@@ -881,11 +881,9 @@ final class PinnedScreenshotSession: ObservableObject {
 
     func saveAnnotatedAsFile() {
         guard let png = canvas.renderFlattenedPNG() else { return }
-        let df = DateFormatter()
-        df.dateFormat = "yyyyMMdd_HHmmss"
         let sp = NSSavePanel()
         sp.title = "保存标注截图"
-        sp.nameFieldStringValue = "VaultBar_截图_\(df.string(from: Date())).png"
+        sp.nameFieldStringValue = "VaultBar_截图_\(SharedFormatters.fileTimestamp()).png"
         sp.canCreateDirectories = true
         sp.directoryURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop")
         NSApp.activate(ignoringOtherApps: true)
@@ -901,9 +899,7 @@ final class PinnedScreenshotSession: ObservableObject {
 
     func saveAnnotatedToVault() {
         guard let png = canvas.renderFlattenedPNG() else { return }
-        let df = DateFormatter()
-        df.dateFormat = "yyyyMMdd_HHmmss"
-        let tmpURL = URL(fileURLWithPath: "/tmp/贴图标注_\(df.string(from: Date())).png")
+        let tmpURL = URL(fileURLWithPath: "/tmp/贴图标注_\(SharedFormatters.fileTimestamp()).png")
         do {
             try png.write(to: tmpURL, options: .atomic)
             vault?.importFiles([tmpURL]) { [weak self] msg in

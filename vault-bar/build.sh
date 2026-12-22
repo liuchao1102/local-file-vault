@@ -6,14 +6,26 @@ REPO_DIR="$(cd "$ROOT_DIR/.." && pwd)"
 APP_DIR="$REPO_DIR/Vault Bar.app"
 DIST_DIR="$REPO_DIR/dist"
 BUILD_TMP="/tmp/vault-bar-unified-build"
+CACHE_DIR="/tmp/vault-bar-incremental-cache"
+
+CLEAN_BUILD=0
+for arg in "$@"; do
+  case "$arg" in
+    --clean|-c) CLEAN_BUILD=1 ;;
+  esac
+done
+
+if [ "$CLEAN_BUILD" -eq 1 ]; then
+  rm -rf "$CACHE_DIR"
+fi
 
 rm -rf "$BUILD_TMP" "$APP_DIR"
-mkdir -p "$BUILD_TMP/iconset" "$DIST_DIR" \
+mkdir -p "$BUILD_TMP/AppIcon.iconset" "$CACHE_DIR/obj" "$CACHE_DIR/deps" "$DIST_DIR" \
   "$APP_DIR/Contents/MacOS" \
   "$APP_DIR/Contents/Resources/runtime" \
   "$APP_DIR/Contents/Resources/server"
 
-# 优先复用已有内置独立 Node 二进制，其次回退系统 Node
+# 优先复用已有内置独立 Node 二进制（供内置 Vault Web Server 使用），其次回退系统 Node
 NODE_SRC=""
 for cand in \
   "$REPO_DIR/Vault 文件库.app/Contents/Resources/runtime/node" \
@@ -21,7 +33,7 @@ for cand in \
   "/opt/homebrew/bin/node" \
   "/usr/local/bin/node"; do
   if [ -n "$cand" ] && [ -x "$cand" ]; then
-    NODE_SRC="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$cand")"
+    NODE_SRC="$(readlink -f "$cand" 2>/dev/null || printf '%s/%s' "$(cd "$(dirname "$cand")" && pwd -P)" "$(basename "$cand")")"
     break
   fi
 done
@@ -30,97 +42,123 @@ if [ -z "$NODE_SRC" ]; then
   exit 1
 fi
 
-echo "1/6 Rendering 1024x1024 unified Vault Bar icon..."
-swiftc -O "$ROOT_DIR/render_icon.swift" -framework Cocoa -o "$BUILD_TMP/render_icon"
-"$BUILD_TMP/render_icon" "$BUILD_TMP/AppIcon_1024.png"
+# 1-2/6: 纯原生渲染 1024x1024 图标并用系统 iconutil 打包 .icns（带增量缓存，零 Node 构建依赖）
+CACHED_ICNS="$CACHE_DIR/AppIcon.icns"
+if [ ! -f "$CACHED_ICNS" ] || [ "$ROOT_DIR/render_icon.swift" -nt "$CACHED_ICNS" ]; then
+  echo "1/6 Rendering 1024x1024 unified Vault Bar icon..."
+  swiftc -O "$ROOT_DIR/render_icon.swift" -framework Cocoa -o "$BUILD_TMP/render_icon"
+  "$BUILD_TMP/render_icon" "$BUILD_TMP/AppIcon_1024.png"
 
-echo "2/6 Generating AppIcon.icns..."
-for sz in 16 32 64 128 256 512 1024; do
-  sips -z $sz $sz "$BUILD_TMP/AppIcon_1024.png" --out "$BUILD_TMP/icon_${sz}.png" >/dev/null
-done
+  echo "2/6 Generating AppIcon.icns via native iconutil..."
+  ICONSET="$BUILD_TMP/AppIcon.iconset"
+  sips -z 16   16   "$BUILD_TMP/AppIcon_1024.png" --out "$ICONSET/icon_16x16.png"      >/dev/null
+  sips -z 32   32   "$BUILD_TMP/AppIcon_1024.png" --out "$ICONSET/icon_16x16@2x.png"   >/dev/null
+  sips -z 32   32   "$BUILD_TMP/AppIcon_1024.png" --out "$ICONSET/icon_32x32.png"      >/dev/null
+  sips -z 64   64   "$BUILD_TMP/AppIcon_1024.png" --out "$ICONSET/icon_32x32@2x.png"   >/dev/null
+  sips -z 128  128  "$BUILD_TMP/AppIcon_1024.png" --out "$ICONSET/icon_128x128.png"     >/dev/null
+  sips -z 256  256  "$BUILD_TMP/AppIcon_1024.png" --out "$ICONSET/icon_128x128@2x.png"  >/dev/null
+  sips -z 256  256  "$BUILD_TMP/AppIcon_1024.png" --out "$ICONSET/icon_256x256.png"     >/dev/null
+  sips -z 512  512  "$BUILD_TMP/AppIcon_1024.png" --out "$ICONSET/icon_256x256@2x.png"  >/dev/null
+  sips -z 512  512  "$BUILD_TMP/AppIcon_1024.png" --out "$ICONSET/icon_512x512.png"     >/dev/null
+  cp "$BUILD_TMP/AppIcon_1024.png" "$ICONSET/icon_512x512@2x.png"
+  iconutil -c icns "$ICONSET" -o "$CACHED_ICNS"
+else
+  echo "1-2/6 Reusing cached AppIcon.icns..."
+fi
+cp "$CACHED_ICNS" "$APP_DIR/Contents/Resources/AppIcon.icns"
 
-"$NODE_SRC" -e '
-const fs = require("fs");
-const dir = "/tmp/vault-bar-unified-build";
-const pairs = [
-  ["icp4", "icon_16.png"],
-  ["icp5", "icon_32.png"],
-  ["icp6", "icon_64.png"],
-  ["ic07", "icon_128.png"],
-  ["ic08", "icon_256.png"],
-  ["ic09", "icon_512.png"],
-  ["ic10", "icon_1024.png"]
-];
-const chunks = pairs.map(([tag, file]) => {
-  const data = fs.readFileSync(dir + "/" + file);
-  const hdr = Buffer.alloc(8);
-  hdr.write(tag, 0, 4, "ascii");
-  hdr.writeUInt32BE(8 + data.length, 4);
-  return Buffer.concat([hdr, data]);
-});
-const body = Buffer.concat(chunks);
-const head = Buffer.alloc(8);
-head.write("icns", 0, 4, "ascii");
-head.writeUInt32BE(8 + body.length, 4);
-fs.writeFileSync(dir + "/AppIcon.icns", Buffer.concat([head, body]));
-'
-cp "$BUILD_TMP/AppIcon.icns" "$APP_DIR/Contents/Resources/AppIcon.icns"
+# 3/6: 原生 Swift 增量编译（swiftc -incremental + output-file-map.json）
+SOURCES=(
+  "$ROOT_DIR/Sources/SystemMonitor.swift"
+  "$ROOT_DIR/Sources/ClipboardManager.swift"
+  "$ROOT_DIR/Sources/SystemActions.swift"
+  "$ROOT_DIR/Sources/DiskCleanerManager.swift"
+  "$ROOT_DIR/Sources/AppUninstallerManager.swift"
+  "$ROOT_DIR/Sources/SystemDataAnalyzer.swift"
+  "$ROOT_DIR/Sources/CleanerAdvancedViews.swift"
+  "$ROOT_DIR/Sources/MusicPlayerManager.swift"
+  "$ROOT_DIR/Sources/PermissionManager.swift"
+  "$ROOT_DIR/Sources/ScrollingCaptureManager.swift"
+  "$ROOT_DIR/Sources/PinCaptureManager.swift"
+  "$ROOT_DIR/Sources/StickyNotesManager.swift"
+  "$ROOT_DIR/Sources/LANShareManager.swift"
+  "$ROOT_DIR/Sources/AudioBluetoothManager.swift"
+  "$ROOT_DIR/Sources/AppUpdaterManager.swift"
+  "$ROOT_DIR/Sources/AppLauncherManager.swift"
+  "$ROOT_DIR/Sources/VaultWindowController.swift"
+  "$ROOT_DIR/Sources/VaultBridge.swift"
+  "$ROOT_DIR/Sources/AITokenUsageManager.swift"
+  "$ROOT_DIR/Sources/AppPreferencesManager.swift"
+  "$ROOT_DIR/Sources/LiquidGlassViews.swift"
+  "$ROOT_DIR/Sources/WidgetLifestyleManager.swift"
+  "$ROOT_DIR/Sources/OpticPebbleViews.swift"
+  "$ROOT_DIR/Sources/GlobalShortcutManager.swift"
+  "$ROOT_DIR/Sources/DynamicNotchManager.swift"
+  "$ROOT_DIR/Sources/DynamicNotchView.swift"
+  "$ROOT_DIR/Sources/AppleControlCenterPanels.swift"
+  "$ROOT_DIR/Sources/DesktopWidgetManager.swift"
+  "$ROOT_DIR/Sources/DesktopWidgetViews.swift"
+  "$ROOT_DIR/Sources/PopoverView.swift"
+  "$ROOT_DIR/Sources/SettingsView.swift"
+  "$ROOT_DIR/Sources/main.swift"
+)
 
-echo "3/6 Compiling unified native Swift (Menu Bar + Full 3D Vault Window)..."
-swiftc -O -j "$(sysctl -n hw.ncpu)" -swift-version 5 \
-  "$ROOT_DIR/Sources/SystemMonitor.swift" \
-  "$ROOT_DIR/Sources/ClipboardManager.swift" \
-  "$ROOT_DIR/Sources/SystemActions.swift" \
-  "$ROOT_DIR/Sources/DiskCleanerManager.swift" \
-  "$ROOT_DIR/Sources/AppUninstallerManager.swift" \
-  "$ROOT_DIR/Sources/SystemDataAnalyzer.swift" \
-  "$ROOT_DIR/Sources/CleanerAdvancedViews.swift" \
-  "$ROOT_DIR/Sources/MusicPlayerManager.swift" \
-  "$ROOT_DIR/Sources/PermissionManager.swift" \
-  "$ROOT_DIR/Sources/ScrollingCaptureManager.swift" \
-  "$ROOT_DIR/Sources/PinCaptureManager.swift" \
-  "$ROOT_DIR/Sources/StickyNotesManager.swift" \
-  "$ROOT_DIR/Sources/LANShareManager.swift" \
-  "$ROOT_DIR/Sources/AudioBluetoothManager.swift" \
-  "$ROOT_DIR/Sources/AppUpdaterManager.swift" \
-  "$ROOT_DIR/Sources/AppLauncherManager.swift" \
-  "$ROOT_DIR/Sources/VaultWindowController.swift" \
-  "$ROOT_DIR/Sources/VaultBridge.swift" \
-  "$ROOT_DIR/Sources/AITokenUsageManager.swift" \
-  "$ROOT_DIR/Sources/AppPreferencesManager.swift" \
-  "$ROOT_DIR/Sources/LiquidGlassViews.swift" \
-  "$ROOT_DIR/Sources/WidgetLifestyleManager.swift" \
-  "$ROOT_DIR/Sources/OpticPebbleViews.swift" \
-  "$ROOT_DIR/Sources/GlobalShortcutManager.swift" \
-  "$ROOT_DIR/Sources/DynamicNotchManager.swift" \
-  "$ROOT_DIR/Sources/DynamicNotchView.swift" \
-  "$ROOT_DIR/Sources/AppleControlCenterPanels.swift" \
-  "$ROOT_DIR/Sources/DesktopWidgetManager.swift" \
-  "$ROOT_DIR/Sources/DesktopWidgetViews.swift" \
-  "$ROOT_DIR/Sources/PopoverView.swift" \
-  "$ROOT_DIR/Sources/SettingsView.swift" \
-  "$ROOT_DIR/Sources/main.swift" \
-  -framework Cocoa \
-  -framework Carbon \
-  -framework SwiftUI \
-  -framework WebKit \
-  -framework Vision \
-  -framework ScreenCaptureKit \
-  -framework CoreImage \
-  -framework CoreAudio \
-  -framework CoreWLAN \
-  -framework IOBluetooth \
-  -framework AVFoundation \
-  -framework CoreMedia \
-  -framework Network \
-  -framework CryptoKit \
-  -framework IOKit \
-  -framework ApplicationServices \
-  -framework CoreLocation \
-  -framework EventKit \
-  -framework Accelerate \
-  -framework Combine \
-  -lsqlite3 \
+FRAMEWORKS=(
+  -framework Cocoa
+  -framework Carbon
+  -framework SwiftUI
+  -framework WebKit
+  -framework Vision
+  -framework ScreenCaptureKit
+  -framework CoreImage
+  -framework CoreAudio
+  -framework CoreWLAN
+  -framework IOBluetooth
+  -framework AVFoundation
+  -framework CoreMedia
+  -framework Network
+  -framework CryptoKit
+  -framework IOKit
+  -framework ApplicationServices
+  -framework CoreLocation
+  -framework MapKit
+  -framework EventKit
+  -framework Accelerate
+  -framework Combine
+  -lsqlite3
+)
+
+BUILD_SIG="$(swiftc --version | head -n 1)|${SOURCES[*]}|${FRAMEWORKS[*]}"
+if [ ! -f "$CACHE_DIR/build.sig" ] || [ "$(cat "$CACHE_DIR/build.sig")" != "$BUILD_SIG" ]; then
+  rm -rf "$CACHE_DIR/obj" "$CACHE_DIR/deps" "$CACHE_DIR/master.swiftdeps" "$CACHE_DIR/output-file-map.json"
+  mkdir -p "$CACHE_DIR/obj" "$CACHE_DIR/deps"
+  printf '%s' "$BUILD_SIG" > "$CACHE_DIR/build.sig"
+fi
+
+OFM="$CACHE_DIR/output-file-map.json"
+{
+  printf '{\n'
+  printf '  "": {\n'
+  printf '    "swift-dependencies": "%s/master.swiftdeps"\n' "$CACHE_DIR"
+  printf '  }'
+  for src in "${SOURCES[@]}"; do
+    base="$(basename "$src" .swift)"
+    printf ',\n  "%s": {\n' "$src"
+    printf '    "object": "%s/obj/%s.o",\n' "$CACHE_DIR" "$base"
+    printf '    "dependencies": "%s/deps/%s.d",\n' "$CACHE_DIR" "$base"
+    printf '    "swift-dependencies": "%s/deps/%s.swiftdeps"\n' "$CACHE_DIR" "$base"
+    printf '  }'
+  done
+  printf '\n}\n'
+} > "$OFM"
+
+echo "3/6 Compiling unified native Swift (incremental, ${#SOURCES[@]} files)..."
+swiftc -O -incremental -module-name VaultBar \
+  -output-file-map "$OFM" \
+  -j "$(sysctl -n hw.ncpu)" \
+  -swift-version 5 \
+  "${SOURCES[@]}" \
+  "${FRAMEWORKS[@]}" \
   -o "$APP_DIR/Contents/MacOS/VaultBar"
 
 echo "4/6 Bundling self-contained Node.js runtime & full Vault server assets..."

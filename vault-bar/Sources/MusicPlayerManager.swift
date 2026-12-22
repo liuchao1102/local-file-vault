@@ -112,13 +112,17 @@ final class MusicPlayerManager: ObservableObject {
         let duration: Double
         let localArtwork: NSImage?
         var elapsedKnown: Bool = true
+        var neteaseSongId: Int64 = 0
     }
 
     private struct NeteaseOnlineMeta {
         let duration: Double
         let picURL: String
         let album: String
+        let songId: Int64
     }
+
+    private var neteaseLyricsLoadedKey: String = ""
 
     // 刷新并发保护 + 网易云进度/元数据缓存
     private let refreshLock = NSLock()
@@ -130,15 +134,21 @@ final class MusicPlayerManager: ObservableObject {
     private var lastNeteaseProgressRatio: Double? = nil
     private var lastNeteaseProgressAt: CFAbsoluteTime = 0
     private var neteaseStorageReliable: Bool? = nil
+    private var neteaseStorageMatchedTitles: Set<String> = []
     private var neteaseStorageMismatchTitle: String = ""
     private let neteaseMetaLock = NSLock()
     private var neteaseMetaCache: [String: NeteaseOnlineMeta] = [:]
     private var neteaseMetaMisses: [String: Date] = [:]
     private var neteaseMetaInflight: Set<String> = []
 
-    // 网易云音乐 3.x 多级官方同步缓存（AX 菜单状态 + 授权本地 storage/history/SQLite + kqueue 实时监听 + ScreenCaptureKit 底部播放栏像素差分）
-    private var neteaseHistoryMTime: TimeInterval = 0
-    private var cachedHistoryTrack: NeteaseCapturedTrack?
+    // 网易云音乐 3.x 多级官方同步缓存（AX 菜单状态 + 授权本地 storage/history/SQLite/CEFCache + kqueue 实时监听 + ScreenCaptureKit 底部播放栏像素差分）
+    private var neteaseFileTrackCache: [String: (mtime: TimeInterval, track: NeteaseCapturedTrack)] = [:]
+    private var neteaseStorageDiagLoggedKey: String = ""
+    private var neteaseWebdataListingKey: String = ""
+    private var neteaseStorageRecentScanAt: CFAbsoluteTime = 0
+    private var neteaseStorageRecentSummaryKey: String = ""
+    private var neteaseSchemaLoggedFiles: Set<String> = []
+    private var neteasePlayingListIndexCache: (mtime: TimeInterval, byId: [Int64: NeteaseCapturedTrack]) = (0, [:])
     private var lastNeteaseStripDigest: [UInt8] = []
     private var lastNeteaseCapturedTrack: NeteaseCapturedTrack?
     private let neteaseOCRLock = NSLock()
@@ -496,9 +506,9 @@ final class MusicPlayerManager: ObservableObject {
         let work = DispatchWorkItem {
             switch src {
             case .spotify:
-                ShellRunner.run("/usr/bin/osascript", args: ["-e", "tell application \"Spotify\" to set sound volume to \(pct)"], timeout: 1.5)
+                _ = AppleScriptRunner.run("tell application \"Spotify\" to set sound volume to \(pct)", fallbackToCLI: true)
             case .appleMusic:
-                ShellRunner.run("/usr/bin/osascript", args: ["-e", "tell application \"Music\" to set sound volume to \(pct)"], timeout: 1.5)
+                _ = AppleScriptRunner.run("tell application \"Music\" to set sound volume to \(pct)", fallbackToCLI: true)
             case .netease, .qqMusic, .none:
                 AudioBluetoothManager.writeSystemVolume(Float32(clamped))
             }
@@ -510,12 +520,12 @@ final class MusicPlayerManager: ObservableObject {
     private func fetchCurrentPlayerVolume(for src: MusicPlayerSource) -> Double? {
         switch src {
         case .spotify:
-            let s = ShellRunner.run("/usr/bin/osascript", args: ["-e", "tell application \"Spotify\" to get sound volume"], timeout: 1.5)
+            let s = AppleScriptRunner.run("tell application \"Spotify\" to get sound volume", fallbackToCLI: true)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             if let v = Double(s) { return max(0, min(1, v / 100.0)) }
             return nil
         case .appleMusic:
-            let s = ShellRunner.run("/usr/bin/osascript", args: ["-e", "tell application \"Music\" to get sound volume"], timeout: 1.5)
+            let s = AppleScriptRunner.run("tell application \"Music\" to get sound volume", fallbackToCLI: true)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             if let v = Double(s) { return max(0, min(1, v / 100.0)) }
             return nil
@@ -528,7 +538,7 @@ final class MusicPlayerManager: ObservableObject {
 
     private func runAppleScriptAsync(_ script: String, after: @escaping () -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
-            ShellRunner.run("/usr/bin/osascript", args: ["-e", script], timeout: 2.5)
+            _ = AppleScriptRunner.run(script, fallbackToCLI: true)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.32) {
                 after()
             }
@@ -679,6 +689,12 @@ final class MusicPlayerManager: ObservableObject {
                         self.loadArtworkAndMeta(source: src, title: t, artist: ar, directURL: artURL, expectedTrackKey: newKey, hasLocalArtwork: localArt != nil)
                     }
                 }
+
+                // 网易云：拿到官方曲库 songId 后拉取网易云官方同步歌词（华语/说唱覆盖率远高于 LRCLIB）
+                if src == .netease, pick.neteaseSongId > 0, self.neteaseLyricsLoadedKey != "\(newKey)#\(pick.neteaseSongId)" {
+                    self.neteaseLyricsLoadedKey = "\(newKey)#\(pick.neteaseSongId)"
+                    self.loadNeteaseLyrics(songId: pick.neteaseSongId, expectedTrackKey: newKey)
+                }
             }
         }
     }
@@ -698,7 +714,7 @@ final class MusicPlayerManager: ObservableObject {
         end tell
         return ""
         """
-        let out = ShellRunner.run("/usr/bin/osascript", args: ["-e", script], timeout: 2.0)
+        let out = AppleScriptRunner.run(script, fallbackToCLI: true)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let parts = out.components(separatedBy: "|||")
         guard parts.count >= 6, !parts[1].isEmpty else { return nil }
@@ -724,7 +740,7 @@ final class MusicPlayerManager: ObservableObject {
         end tell
         return ""
         """
-        let out = ShellRunner.run("/usr/bin/osascript", args: ["-e", script], timeout: 2.0)
+        let out = AppleScriptRunner.run(script, fallbackToCLI: true)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let parts = out.components(separatedBy: "|||")
         guard parts.count >= 7, !parts[1].isEmpty else { return nil }
@@ -780,7 +796,7 @@ final class MusicPlayerManager: ObservableObject {
                 elapsed = max(0, min(duration, r * duration))
                 known = true
             }
-            return NowPlayingCandidate(source: .netease, isPlaying: playing, title: base.title, artist: base.artist, album: album, artURL: artURL, elapsed: elapsed, duration: duration, localArtwork: base.localArtwork, elapsedKnown: known)
+            return NowPlayingCandidate(source: .netease, isPlaying: playing, title: base.title, artist: base.artist, album: album, artURL: artURL, elapsed: elapsed, duration: duration, localArtwork: base.localArtwork, elapsedKnown: known, neteaseSongId: meta?.songId ?? 0)
         }
 
         // 2. 系统窗口标题 / AX 标题（仅采信规范「歌名 - 歌手」，开启状态栏歌词等场景 0ms 获取）
@@ -789,12 +805,14 @@ final class MusicPlayerManager: ObservableObject {
             neteaseOCRLock.lock()
             lastNeteaseCapturedTrack = track
             neteaseOCRLock.unlock()
+            neteaseDebug("path=windowTitle title=\(track.title) artist=\(track.artist)")
             return finalize(track, progressRatio: currentNeteaseProgressRatio(playing: isPlayingNow), playing: playingState ?? true)
         }
         if let axTrack = queryNeteaseTitleFromAX(pid: pid) {
             neteaseOCRLock.lock()
             lastNeteaseCapturedTrack = axTrack
             neteaseOCRLock.unlock()
+            neteaseDebug("path=axTitle title=\(axTrack.title) artist=\(axTrack.artist)")
             return finalize(axTrack, progressRatio: currentNeteaseProgressRatio(playing: isPlayingNow), playing: playingState ?? true)
         }
 
@@ -804,7 +822,11 @@ final class MusicPlayerManager: ObservableObject {
             neteaseOCRLock.lock()
             if let (hist, _) = historyEntry {
                 if Self.isSameSongTitle(ocrTrack.title, hist.title) {
-                    neteaseStorageReliable = true
+                    // 本地记录与实时画面匹配即视为可信（若曾被标记为固定旧曲，需在 2 首不同曲目上均命中再恢复）
+                    neteaseStorageMatchedTitles.insert(Self.normalizeForMatch(hist.title))
+                    if neteaseStorageReliable != false || neteaseStorageMatchedTitles.count >= 2 {
+                        neteaseStorageReliable = true
+                    }
                     neteaseStorageMismatchTitle = ""
                     merged = NeteaseCapturedTrack(
                         title: hist.title,
@@ -816,42 +838,48 @@ final class MusicPlayerManager: ObservableObject {
                     )
                 } else {
                     neteaseStorageReliable = false
+                    neteaseStorageMatchedTitles.removeAll()
                     neteaseStorageMismatchTitle = hist.title
                 }
             }
             lastNeteaseCapturedTrack = merged
             neteaseOCRLock.unlock()
+            neteaseDebug("path=ocr title=\(merged.title) artist=\(merged.artist) storage=\(historyEntry?.0.title ?? "-")")
             return finalize(merged, progressRatio: currentNeteaseProgressRatio(playing: isPlayingNow), playing: playingState ?? true)
         }
 
-        // 4. 主窗口已关闭/最小化到后台：使用本地播放记录（kqueue 监听写入，0.35s 内同步切歌）
+        // 4. 主窗口已关闭/最小化到后台：若本地播放记录可信，或文件刚刚更新为新歌，立即同步切歌
         neteaseOCRLock.lock()
         let cached = lastNeteaseCapturedTrack
         let reliable = neteaseStorageReliable
         let mismatchTitle = neteaseStorageMismatchTitle
         neteaseOCRLock.unlock()
 
-        if let (hist, _) = historyEntry {
-            // 曾与实时画面不一致的存储源，只有在其内容发生变化（写入了新歌）后才重新采信，杜绝显示旧歌
-            let storageMovedOn = !mismatchTitle.isEmpty && !Self.isSameSongTitle(hist.title, mismatchTitle)
-            if reliable != false || storageMovedOn || cached == nil {
-                if storageMovedOn {
+        if let (hist, mtime) = historyEntry {
+            let isFresh = (Date().timeIntervalSince1970 - mtime) < 180
+            let movedOn = !mismatchTitle.isEmpty && !Self.isSameSongTitle(hist.title, mismatchTitle)
+            if reliable == true || movedOn || (reliable == nil && isFresh) || (cached == nil && reliable != false) {
+                if movedOn {
                     neteaseOCRLock.lock()
-                    neteaseStorageReliable = nil
+                    neteaseStorageReliable = true
                     neteaseStorageMismatchTitle = ""
                     neteaseOCRLock.unlock()
                 }
                 neteaseOCRLock.lock()
                 lastNeteaseCapturedTrack = hist
                 neteaseOCRLock.unlock()
+                neteaseDebug("path=storage title=\(hist.title) artist=\(hist.artist)")
                 return finalize(hist, progressRatio: nil, playing: isPlayingNow)
             }
+            neteaseDebug("storage-ignored(reliable=\(String(describing: reliable))) title=\(hist.title) artist=\(hist.artist)")
         }
 
         // 5. 保留上次已同步曲目（进度由本地计时器平滑推进）
         if let cached = cached {
+            neteaseDebug("path=cached title=\(cached.title)")
             return finalize(cached, progressRatio: nil, playing: isPlayingNow)
         }
+        neteaseDebug("path=none playing=\(isPlayingNow)")
         if isPlayingNow {
             let hint = neteaseBackgroundSyncGranted
                 ? "正在播放 · 等待下一次切歌同步"
@@ -859,6 +887,63 @@ final class MusicPlayerManager: ObservableObject {
             return NowPlayingCandidate(source: .netease, isPlaying: true, title: "网易云音乐", artist: hint, album: "", artURL: "", elapsed: 0, duration: 0, localArtwork: nil, elapsedKnown: false)
         }
         return nil
+    }
+
+    /// 预编译正则表达式集合（零热路径重复编译开销）
+    private static let webdataTrackIdRegex = try? NSRegularExpression(
+        pattern: #"(?i)"(?:currentTrackId|playingTrackId|curTrackId|songId|trackId|resourceId|id)"\s*:\s*"?(\d{5,14})"?"#
+    )
+    private static let leveldbTrackIdRegexes: [NSRegularExpression] = [
+        #"(?i)"(?:currentTrackId|playingTrackId|curTrackId|currentSongId|trackId|songId|resourceId)"\s*:\s*"?(\d{5,14})"?"#,
+        #"(?i)playingTrack[^\{\n]{0,40}\{"id"\s*:\s*(\d{5,14})"#
+    ].compactMap { try? NSRegularExpression(pattern: $0) }
+    private static let leveldbJsonTrackRegex = try? NSRegularExpression(
+        pattern: #"\{"[^\{\}]{0,120}"name"\s*:\s*"([^"\\]{1,120})"[^\{\}]{0,400}"(?:artists|ar)"\s*:\s*\[([^\]]{1,400})\]"#
+    )
+    private static let leveldbArtistNameRegex = try? NSRegularExpression(
+        pattern: #""name"\s*:\s*"([^"\\]{1,80})""#
+    )
+    private static let bottomBarTimeRegex = try? NSRegularExpression(
+        pattern: #"(\d{1,2}):(\d{2})\s*/\s*(\d{1,2}):(\d{2})"#
+    )
+    private static let statBadgeRegex = try? NSRegularExpression(
+        pattern: #"^[\(\（\[【]?\d+(?:\.\d+)?\s*[wWkK万千]?[\+·・\|\]】\)\）]*$"#
+    )
+    private static let trailingBadgesRegex = try? NSRegularExpression(
+        pattern: #"(?i)[\s\|·•]+(SVIP|VIP|VP|SQ|Hi-?Res|HR|MV|试听|无损|极高|标准|独享|超清母带|黑胶|沉浸声|全景声)$"#
+    )
+    private static let lrcTimestampRegex = try? NSRegularExpression(
+        pattern: #"\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]"#
+    )
+
+    /// 网易云同步诊断日志（默认关闭零磁盘 I/O；仅在 defaults write com.vault.bar VaultBarMusicDebugLog -bool true 时写入 ~/Library/Logs/VaultBar/music-sync.log，并带多行去重与 256KB 轮转）
+    private static let neteaseDebugQueue = DispatchQueue(label: "com.vault.bar.netease.debuglog", qos: .background)
+    private static var neteaseRecentDebugLines: [String: CFAbsoluteTime] = [:]
+    private func neteaseDebug(_ line: String) {
+        guard UserDefaults.standard.bool(forKey: "VaultBarMusicDebugLog") else { return }
+        Self.neteaseDebugQueue.async {
+            let now = CFAbsoluteTimeGetCurrent()
+            if let lastAt = Self.neteaseRecentDebugLines[line], now - lastAt < 30.0 { return }
+            if Self.neteaseRecentDebugLines.count > 64 {
+                Self.neteaseRecentDebugLines = Self.neteaseRecentDebugLines.filter { now - $0.value < 30.0 }
+            }
+            Self.neteaseRecentDebugLines[line] = now
+            let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/VaultBar", isDirectory: true)
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let url = dir.appendingPathComponent("music-sync.log")
+            if let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+               let sz = attrs[.size] as? NSNumber, sz.intValue > 256 * 1024 {
+                try? FileManager.default.removeItem(at: url)
+            }
+            let text = "\(SharedFormatters.logTime()) \(line)\n"
+            if let h = try? FileHandle(forWritingTo: url) {
+                h.seekToEndOfFile()
+                h.write(text.data(using: .utf8) ?? Data())
+                try? h.close()
+            } else {
+                try? text.data(using: .utf8)?.write(to: url)
+            }
+        }
     }
 
     /// 最近一次底部红色进度条实测比例（3 秒内有效，并按流逝时间补偿，播放中进度绝不倒退）
@@ -1073,7 +1158,7 @@ final class MusicPlayerManager: ObservableObject {
 
             guard let songId = (song["id"] as? Int64) ?? (song["id"] as? Int).map(Int64.init) ?? (song["id"] as? Double).map({ Int64($0) }),
                   let detailURL = URL(string: "https://music.163.com/api/song/detail/?id=\(songId)&ids=%5B\(songId)%5D") else {
-                finish(NeteaseOnlineMeta(duration: durSec, picURL: normalizePic(picFromSearch), album: albumName))
+                finish(NeteaseOnlineMeta(duration: durSec, picURL: normalizePic(picFromSearch), album: albumName, songId: 0))
                 return
             }
             var dReq = URLRequest(url: detailURL, timeoutInterval: 6)
@@ -1089,7 +1174,7 @@ final class MusicPlayerManager: ObservableObject {
                     let dd = (first["duration"] as? Double) ?? (first["dt"] as? Double) ?? Double((first["duration"] as? Int) ?? 0)
                     if dd > 0 { finalDur = dd > 10000 ? dd / 1000.0 : dd }
                 }
-                finish(NeteaseOnlineMeta(duration: finalDur, picURL: normalizePic(picFromSearch), album: albumName))
+                finish(NeteaseOnlineMeta(duration: finalDur, picURL: normalizePic(picFromSearch), album: albumName, songId: songId))
             }.resume()
         }.resume()
         return nil
@@ -1339,7 +1424,9 @@ final class MusicPlayerManager: ObservableObject {
 
             if wfOK || stOK {
                 UserDefaults.standard.set(true, forKey: self.neteaseAuthorizedFlagKey)
-                self.neteaseHistoryMTime = 0
+                self.neteaseOCRLock.lock()
+                self.neteaseFileTrackCache.removeAll()
+                self.neteaseOCRLock.unlock()
                 self.refreshNeteaseBackgroundSyncState(allowSystemPrompt: false)
                 self.refreshNowPlaying()
                 DispatchQueue.main.async {
@@ -1357,10 +1444,10 @@ final class MusicPlayerManager: ObservableObject {
                 panel.canChooseDirectories = true
                 panel.allowsMultipleSelection = false
                 panel.showsHiddenFiles = true
-                if fm.fileExists(atPath: wfDir.path) {
-                    panel.directoryURL = wfDir
-                } else if fm.fileExists(atPath: stDir.path) {
+                if fm.fileExists(atPath: stDir.path) {
                     panel.directoryURL = stDir
+                } else if fm.fileExists(atPath: wfDir.path) {
+                    panel.directoryURL = wfDir
                 } else {
                     panel.directoryURL = URL(fileURLWithPath: NSHomeDirectory() + "/Library/Containers/com.netease.163music/Data/Documents")
                 }
@@ -1372,7 +1459,9 @@ final class MusicPlayerManager: ObservableObject {
                     } else if let bm = try? url.bookmarkData(options: [.withSecurityScope], includingResourceValuesForKeys: nil, relativeTo: nil) {
                         UserDefaults.standard.set(bm, forKey: self.neteaseBookmarkKey)
                     }
-                    self.neteaseHistoryMTime = 0
+                    self.neteaseOCRLock.lock()
+                    self.neteaseFileTrackCache.removeAll()
+                    self.neteaseOCRLock.unlock()
 
                     // 验证选中目录是否已真正可读（macOS 15+ 部分容器目录仍需「完全磁盘访问权限」或「其他 App 数据」开关）
                     let canReadSelected = (try? fm.contentsOfDirectory(atPath: url.path)) != nil
@@ -1393,17 +1482,43 @@ final class MusicPlayerManager: ObservableObject {
         }
     }
 
-    /// 启动零功耗 kqueue 目录事件监听：网易云关闭主窗口后在后台切歌写盘的 0.35 秒内自动同步最新曲目
+    /// 启动零功耗 kqueue 目录与文件事件监听：同时覆盖原子替换（rename）与原地覆写（in-place write），关窗后台切歌 0.35 秒内自动同步
     private func startNeteaseStorageWatchers(dirs: [URL]) {
         neteaseWatchQueue.async { [weak self] in
             guard let self = self else { return }
             self.stopNeteaseStorageWatchersLocked()
+            var targets: [URL] = []
+            var seenPaths = Set<String>()
+            let fm = FileManager.default
+            func appendUnique(_ u: URL) {
+                let p = u.standardizedFileURL.path
+                if !seenPaths.contains(p), fm.fileExists(atPath: p) {
+                    seenPaths.insert(p)
+                    targets.append(u)
+                }
+            }
             for dir in dirs {
-                let fd = open(dir.path, O_EVTONLY)
+                appendUnique(dir)
+                appendUnique(dir.appendingPathComponent("history"))
+                appendUnique(dir.appendingPathComponent("sqlite_storage.sqlite3"))
+                appendUnique(dir.appendingPathComponent("sqlite_storage.sqlite3-wal"))
+                let ldbDir = dir.appendingPathComponent("CEFCache/Local Storage/leveldb", isDirectory: true)
+                if fm.fileExists(atPath: ldbDir.path) {
+                    appendUnique(ldbDir)
+                    if let names = try? fm.contentsOfDirectory(atPath: ldbDir.path) {
+                        for n in names where n.hasSuffix(".log") {
+                            appendUnique(ldbDir.appendingPathComponent(n))
+                        }
+                    }
+                }
+            }
+
+            for target in targets {
+                let fd = open(target.path, O_EVTONLY)
                 guard fd >= 0 else { continue }
                 let src = DispatchSource.makeFileSystemObjectSource(
                     fileDescriptor: fd,
-                    eventMask: [.write, .extend, .rename, .attrib],
+                    eventMask: [.write, .extend, .rename, .attrib, .delete],
                     queue: self.neteaseWatchQueue
                 )
                 src.setEventHandler { [weak self] in
@@ -1411,7 +1526,9 @@ final class MusicPlayerManager: ObservableObject {
                     self.neteaseWatchDebounceWork?.cancel()
                     let work = DispatchWorkItem { [weak self] in
                         guard let self = self else { return }
-                        self.neteaseHistoryMTime = 0
+                        self.neteaseOCRLock.lock()
+                        self.neteaseFileTrackCache.removeAll()
+                        self.neteaseOCRLock.unlock()
                         self.refreshNowPlaying()
                     }
                     self.neteaseWatchDebounceWork = work
@@ -1443,32 +1560,52 @@ final class MusicPlayerManager: ObservableObject {
         neteaseWatchFDs.removeAll()
     }
 
-    /// 双源读取网易云本地后台存储：同时检查 webdata/file/history（含 JSON/Plist）与 sqlite_storage.sqlite3（含 -wal），取最新修改的一项
+    /// 双源读取网易云本地后台存储：同时检查 webdata/file/history（含 JSON/Plist）与 sqlite_storage.sqlite3（含 -wal），各自独立缓存，取最新修改的一项
     private func readNeteaseBackgroundStorageIfReadable() -> (NeteaseCapturedTrack, TimeInterval)? {
         let loc = resolveNeteaseStorageLocations(allowSystemPrompt: false)
         defer { loc.securityScopedURL?.stopAccessingSecurityScopedResource() }
 
-        var candidates: [(track: NeteaseCapturedTrack, mtime: TimeInterval)] = []
+        var candidates: [(source: String, track: NeteaseCapturedTrack, mtime: TimeInterval)] = []
 
         // 源 A：directFile 或 webdata/file 下的 history 文件
         if let direct = loc.directFile {
             if direct.lastPathComponent.hasSuffix(".sqlite3") || direct.lastPathComponent.hasSuffix(".db") {
-                if let r = readNeteaseSQLiteTrack(at: direct) { candidates.append(r) }
+                if let r = readNeteaseSQLiteTrack(at: direct) { candidates.append(("direct-db:\(direct.lastPathComponent)", r.0, r.1)) }
             } else if let r = readNeteaseWebdataFile(at: direct) {
-                candidates.append(r)
+                candidates.append(("direct-file:\(direct.lastPathComponent)", r.0, r.1))
             }
         }
         if let wfDir = loc.webdataFileDir {
             if let r = readNeteaseWebdataDir(wfDir) {
-                candidates.append(r)
+                candidates.append((r.source, r.track, r.mtime))
             }
         }
 
-        // 源 B：storage/sqlite_storage.sqlite3（只读模式，支持 WAL 实时写入）
+        // 源 B：storage 目录下任意 SQLite 数据库（含 sqlite_storage.sqlite3 等）与 CEFCache Local Storage LevelDB
         if let stDir = loc.storageDir {
+            logRecentNeteaseStorageFilesIfNeeded(storageDir: stDir)
+            if let r = readNeteaseCEFLevelDBTrack(in: stDir, webdataDir: loc.webdataFileDir) {
+                candidates.append((r.source, r.track, r.mtime))
+            }
             let dbURL = stDir.appendingPathComponent("sqlite_storage.sqlite3")
             if let r = readNeteaseSQLiteTrack(at: dbURL) {
-                candidates.append(r)
+                candidates.append(("sqlite", r.0, r.1))
+            } else if let topNames = try? FileManager.default.contentsOfDirectory(atPath: stDir.path) {
+                for n in topNames where (n.hasSuffix(".sqlite3") || n.hasSuffix(".sqlite") || n.hasSuffix(".db")) {
+                    let u = stDir.appendingPathComponent(n)
+                    if let r = readNeteaseSQLiteTrack(at: u) {
+                        candidates.append(("sqlite/\(n)", r.0, r.1))
+                    }
+                }
+            }
+        }
+
+        // 记录候选来源对比（仅结果变化时输出，方便定位不同版本网易云写入的真实文件）
+        if !candidates.isEmpty {
+            let summary = candidates.map { "\($0.source)=\($0.track.title)@\(Int($0.mtime))" }.joined(separator: " ; ")
+            if summary != neteaseStorageDiagLoggedKey {
+                neteaseStorageDiagLoggedKey = summary
+                neteaseDebug("storage-candidates: \(summary)")
             }
         }
 
@@ -1489,46 +1626,73 @@ final class MusicPlayerManager: ObservableObject {
         return (best.track, best.mtime)
     }
 
-    private func readNeteaseWebdataDir(_ dir: URL) -> (NeteaseCapturedTrack, TimeInterval)? {
+    private func readNeteaseWebdataDir(_ dir: URL) -> (source: String, track: NeteaseCapturedTrack, mtime: TimeInterval)? {
         let fm = FileManager.default
-        // 优先直接读标准 history 文件
+        // 1. 优先直接读标准 history 文件
         let stdHistory = dir.appendingPathComponent("history")
         if let r = readNeteaseWebdataFile(at: stdHistory) {
-            return r
+            return ("webdata/history", r.0, r.1)
         }
-        // 回退扫描目录中含 history 关键字或最近修改的小文件（兼容不同 3.x 子版本命名）
+        // 2. 扫描目录中的常规文件，跳过 queue / playlist 等纯歌单队列文件（避免误取歌单首曲）
         guard let names = try? fm.contentsOfDirectory(atPath: dir.path) else { return nil }
-        var scoredFiles: [(URL, TimeInterval, Bool)] = []
+        var scoredFiles: [(name: String, url: URL, mtime: TimeInterval, size: Int64, priority: Int)] = []
+        let skipNames: Set<String> = [
+            "queue", "playlist", "playlists", "playinglist", "play_list",
+            "download", "fav", "like", "homepage", "homepagebanner",
+            "blacktrackids"
+        ]
         for name in names where !name.hasPrefix(".") {
             let u = dir.appendingPathComponent(name)
             guard let attrs = try? fm.attributesOfItem(atPath: u.path),
                   (attrs[.type] as? FileAttributeType) == .typeRegular,
-                  let sz = attrs[.size] as? NSNumber, sz.int64Value > 20, sz.int64Value < 20 * 1024 * 1024,
+                  let sz = attrs[.size] as? NSNumber, sz.int64Value > 10, sz.int64Value < 20 * 1024 * 1024,
                   let md = attrs[.modificationDate] as? Date else { continue }
-            let isHistoryNamed = name.lowercased().contains("history")
-            scoredFiles.append((u, md.timeIntervalSince1970, isHistoryNamed))
+            let lower = name.lowercased()
+            let prio: Int
+            // 优先排除纯歌单/队列/推荐缓存文件（例如 playingList 是整张歌单，arr[0] 永远是首曲而非当前播放曲）
+            if skipNames.contains(lower) || lower.contains("queue") || lower.contains("playlist") || lower.contains("playinglist") {
+                prio = -1
+            } else if lower.contains("history") || lower.contains("recent") {
+                prio = 2
+            } else if lower.contains("current") || lower.contains("playingtrack") || lower.contains("playstate") || lower.contains("player") || lower == "backlist" || lower == "crash_report" {
+                prio = 1
+            } else {
+                prio = 0
+            }
+            scoredFiles.append((name, u, md.timeIntervalSince1970, sz.int64Value, prio))
         }
-        scoredFiles.sort { a, b in
-            if a.2 != b.2 { return a.2 }
-            return a.1 > b.1
+        let dirListing = scoredFiles.sorted { $0.mtime > $1.mtime }.prefix(8).map { "\($0.name)(\($0.size)B@\(Int($0.mtime)))" }.joined(separator: ",")
+        if !dirListing.isEmpty && dirListing != neteaseWebdataListingKey {
+            neteaseWebdataListingKey = dirListing
+            neteaseDebug("webdata-files: \(dirListing)")
         }
-        for (u, _, _) in scoredFiles.prefix(5) {
-            if let r = readNeteaseWebdataFile(at: u) {
-                return r
+
+        let eligible = scoredFiles.filter { $0.priority >= 0 }.sorted { a, b in
+            if a.priority != b.priority { return a.priority > b.priority }
+            return a.mtime > b.mtime
+        }
+        for item in eligible.prefix(6) {
+            if let r = readNeteaseWebdataFile(at: item.url, webdataDir: dir) {
+                return ("webdata/\(item.name)", r.0, r.1)
             }
         }
         return nil
     }
 
-    private func readNeteaseWebdataFile(at fileURL: URL) -> (NeteaseCapturedTrack, TimeInterval)? {
+    private func readNeteaseWebdataFile(at fileURL: URL, webdataDir: URL? = nil) -> (NeteaseCapturedTrack, TimeInterval)? {
         guard let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
               let modDate = attrs[.modificationDate] as? Date else {
             return nil
         }
         let mtime = modDate.timeIntervalSince1970
-        if abs(mtime - neteaseHistoryMTime) < 0.01, let cached = cachedHistoryTrack {
-            return (cached, mtime)
+        let cacheKey = fileURL.standardizedFileURL.path
+        neteaseOCRLock.lock()
+        if let hit = neteaseFileTrackCache[cacheKey], abs(mtime - hit.mtime) < 0.01 {
+            neteaseOCRLock.unlock()
+            return (hit.track, mtime)
         }
+        neteaseOCRLock.unlock()
+
         guard let data = try? Data(contentsOf: fileURL), !data.isEmpty else { return nil }
 
         // 同时兼容 JSON（Array/Dict）与 Apple Plist（Binary/XML）
@@ -1536,10 +1700,238 @@ final class MusicPlayerManager: ObservableObject {
         if rootObj == nil {
             rootObj = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil)
         }
-        guard let parsed = Self.extractLatestNeteaseTrack(from: rootObj) else { return nil }
-        neteaseHistoryMTime = mtime
-        cachedHistoryTrack = parsed
-        return (parsed, mtime)
+        var parsed = Self.extractLatestNeteaseTrack(from: rootObj)
+
+        // 若文件中只保存了 songId/trackId（如 recentListen / backList / crash_report），用 playingList 索引表反查完整曲目
+        if parsed == nil, let wfDir = webdataDir ?? Optional(fileURL.deletingLastPathComponent()), data.count < 256 * 1024 {
+            let text = String(decoding: data, as: UTF8.self)
+            let schemaKey = "\(fileURL.lastPathComponent)@\(Int(mtime))"
+            if !neteaseSchemaLoggedFiles.contains(schemaKey) {
+                neteaseSchemaLoggedFiles.insert(schemaKey)
+                if let dict = rootObj as? [String: Any] {
+                    let keysStr = Array(dict.keys.sorted().prefix(10)).joined(separator: ",")
+                    neteaseDebug("webdata-schema \(fileURL.lastPathComponent): dict[\(keysStr)]")
+                } else if let arr = rootObj as? [Any] {
+                    let firstKeys: String
+                    if let d = arr.first as? [String: Any] {
+                        firstKeys = Array(d.keys.sorted().prefix(10)).joined(separator: ",")
+                    } else {
+                        firstKeys = String(describing: type(of: arr.first as Any))
+                    }
+                    neteaseDebug("webdata-schema \(fileURL.lastPathComponent): arr(\(arr.count))[\(firstKeys)]")
+                }
+            }
+            if let regex = Self.webdataTrackIdRegex {
+                let ns = text as NSString
+                let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
+                if !matches.isEmpty {
+                    let idxMap = loadNeteasePlayingListIndex(webdataDir: wfDir)
+                    // 优先首项（recentListen 等列表最新在头部），其次末项
+                    for m in [matches.first!, matches.last!] {
+                        if let sid = Int64(ns.substring(with: m.range(at: 1))), let t = idxMap[sid] {
+                            parsed = t
+                            neteaseDebug("webdata-id-hit \(fileURL.lastPathComponent) sid=\(sid) title=\(t.title)")
+                            break
+                        }
+                    }
+                }
+            }
+        }
+
+        guard let finalTrack = parsed else { return nil }
+        neteaseOCRLock.lock()
+        neteaseFileTrackCache[cacheKey] = (mtime, finalTrack)
+        neteaseOCRLock.unlock()
+        return (finalTrack, mtime)
+    }
+
+    /// 轻量记录 storage/ 下最近写入的文件路径（每 15 秒最多扫一次，结果有变化才记一行日志，便于精准识别不同 3.x 子版本的实时状态文件）
+    private func logRecentNeteaseStorageFilesIfNeeded(storageDir: URL) {
+        let now = CFAbsoluteTimeGetCurrent()
+        if now - neteaseStorageRecentScanAt < 15.0 { return }
+        neteaseStorageRecentScanAt = now
+
+        let fm = FileManager.default
+        let basePath = storageDir.standardizedFileURL.path
+        let skipDirKeywords = ["/Cache", "/Code Cache", "/GPUCache", "/Dawn", "/ShaderCache", "/Service Worker", "/IndexedDB", "/blob_storage", "/media", "/audio", "/lyric", "/img", "/pic"]
+        var found: [(rel: String, size: Int64, mtime: TimeInterval)] = []
+
+        if let en = fm.enumerator(
+            at: storageDir,
+            includingPropertiesForKeys: [.isDirectoryKey, .isRegularFileKey, .contentModificationDateKey, .fileSizeKey],
+            options: [.skipsPackageDescendants]
+        ) {
+            var visited = 0
+            for case let u as URL in en {
+                visited += 1
+                if visited > 1200 { break }
+                let p = u.path
+                let rel = p.hasPrefix(basePath + "/") ? String(p.dropFirst(basePath.count + 1)) : u.lastPathComponent
+                let depth = rel.split(separator: "/").count
+                guard let vals = try? u.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey, .contentModificationDateKey, .fileSizeKey]) else { continue }
+                if vals.isDirectory == true {
+                    if depth >= 4 || skipDirKeywords.contains(where: { p.contains($0) }) {
+                        en.skipDescendants()
+                    }
+                    continue
+                }
+                guard vals.isRegularFile == true, let md = vals.contentModificationDate else { continue }
+                let sz = Int64(vals.fileSize ?? 0)
+                if sz > 0 && sz < 50 * 1024 * 1024 {
+                    found.append((rel, sz, md.timeIntervalSince1970))
+                }
+            }
+        }
+        let summary = found.sorted { $0.mtime > $1.mtime }.prefix(10)
+            .map { "\($0.rel)(\($0.size)B@\(Int($0.mtime)))" }
+            .joined(separator: ", ")
+        if !summary.isEmpty && summary != neteaseStorageRecentSummaryKey {
+            neteaseStorageRecentSummaryKey = summary
+            neteaseDebug("storage-recent: \(summary)")
+        }
+    }
+
+    /// 懒加载并按 mtime 缓存 webdata/file/playingList 的 songId -> Track 字典，供 LevelDB / 轻量状态文件只存 trackId 时 0ms 反查完整元数据
+    private func loadNeteasePlayingListIndex(webdataDir: URL?) -> [Int64: NeteaseCapturedTrack] {
+        guard let wfDir = webdataDir else { return [:] }
+        let listURL = wfDir.appendingPathComponent("playingList")
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: listURL.path),
+              let md = attrs[.modificationDate] as? Date else { return [:] }
+        let mtime = md.timeIntervalSince1970
+        neteaseOCRLock.lock()
+        if abs(mtime - neteasePlayingListIndexCache.mtime) < 0.01 && !neteasePlayingListIndexCache.byId.isEmpty {
+            let map = neteasePlayingListIndexCache.byId
+            neteaseOCRLock.unlock()
+            return map
+        }
+        neteaseOCRLock.unlock()
+
+        guard let data = try? Data(contentsOf: listURL),
+              let root = try? JSONSerialization.jsonObject(with: data) else { return [:] }
+        var items: [[String: Any]] = []
+        if let arr = root as? [[String: Any]] {
+            items = arr
+        } else if let dict = root as? [String: Any] {
+            for k in ["list", "tracks", "data", "playingList", "items"] {
+                if let arr = dict[k] as? [[String: Any]] { items = arr; break }
+            }
+        }
+        var byId: [Int64: NeteaseCapturedTrack] = [:]
+        byId.reserveCapacity(items.count)
+        for item in items {
+            let trackObj = (item["track"] as? [String: Any]) ?? (item["song"] as? [String: Any]) ?? item
+            let tid: Int64? = (trackObj["id"] as? Int64)
+                ?? (trackObj["id"] as? Int).map(Int64.init)
+                ?? (trackObj["id"] as? Double).map { Int64($0) }
+                ?? (trackObj["id"] as? String).flatMap { Int64($0) }
+            if let id = tid, id > 0, let parsed = Self.parseSingleNeteaseTrackDict(item) {
+                byId[id] = parsed
+            }
+        }
+        neteaseOCRLock.lock()
+        neteasePlayingListIndexCache = (mtime, byId)
+        neteaseOCRLock.unlock()
+        return byId
+    }
+
+    /// 增量读取网易云 CEF Local Storage LevelDB 最新 .log 尾部（切歌瞬间前端写入 localStorage 会秒级追加到 .log 末尾）
+    private func readNeteaseCEFLevelDBTrack(in storageDir: URL, webdataDir: URL?) -> (source: String, track: NeteaseCapturedTrack, mtime: TimeInterval)? {
+        let ldbDir = storageDir.appendingPathComponent("CEFCache/Local Storage/leveldb", isDirectory: true)
+        let fm = FileManager.default
+        guard let names = try? fm.contentsOfDirectory(atPath: ldbDir.path) else { return nil }
+        var logFiles: [(URL, TimeInterval, Int64)] = []
+        for n in names where n.hasSuffix(".log") {
+            let u = ldbDir.appendingPathComponent(n)
+            if let attrs = try? fm.attributesOfItem(atPath: u.path),
+               let md = attrs[.modificationDate] as? Date,
+               let sz = attrs[.size] as? NSNumber, sz.int64Value > 0 {
+                logFiles.append((u, md.timeIntervalSince1970, sz.int64Value))
+            }
+        }
+        guard let latest = logFiles.max(by: { $0.1 < $1.1 }) else { return nil }
+        let fileURL = latest.0
+        let mtime = latest.1
+        let fileSize = latest.2
+        let cacheKey = "ldb:\(fileURL.lastPathComponent):\(fileSize)"
+
+        neteaseOCRLock.lock()
+        if let hit = neteaseFileTrackCache[cacheKey], abs(mtime - hit.mtime) < 0.01 {
+            neteaseOCRLock.unlock()
+            return ("cef-leveldb", hit.track, mtime)
+        }
+        neteaseOCRLock.unlock()
+
+        // 仅读尾部最多 512KB，零内存压力
+        guard let fh = try? FileHandle(forReadingFrom: fileURL) else { return nil }
+        defer { try? fh.close() }
+        let tailLen: UInt64 = 512 * 1024
+        if UInt64(fileSize) > tailLen {
+            try? fh.seek(toOffset: UInt64(fileSize) - tailLen)
+        }
+        let tailData = (try? fh.readToEnd()) ?? Data()
+        guard !tailData.isEmpty else { return nil }
+
+        // 1. 尝试在尾部按逆序提取嵌套完整 Track JSON 或带 currentTrackId/trackId 的播放状态 JSON
+        let asciiText = String(decoding: tailData, as: UTF8.self)
+        var bestTrack: NeteaseCapturedTrack? = nil
+
+        // 优先查找尾部最后出现的播放曲目 ID（反查 playingList 拿完整准确中文歌名、歌手、高清封面、时长）
+        var lastFoundId: Int64 = 0
+        var lastFoundPos: Int = -1
+        let asciiNS = asciiText as NSString
+        for regex in Self.leveldbTrackIdRegexes {
+            let matches = regex.matches(in: asciiText, range: NSRange(location: 0, length: asciiNS.length))
+            if let last = matches.last, last.range.location > lastFoundPos {
+                let idStr = asciiNS.substring(with: last.range(at: 1))
+                if let parsedId = Int64(idStr), parsedId > 10000 {
+                    lastFoundId = parsedId
+                    lastFoundPos = last.range.location
+                }
+            }
+        }
+        if lastFoundId > 0 {
+            let idxMap = loadNeteasePlayingListIndex(webdataDir: webdataDir)
+            if let t = idxMap[lastFoundId] {
+                bestTrack = t
+                neteaseDebug("cef-leveldb hit trackId=\(lastFoundId) title=\(t.title)")
+            }
+        }
+
+        // 2. 若未通过 trackId 命中 playingList，尝试直接从尾部解析最近一个含 name + artists/ar 的 JSON 片段
+        if bestTrack == nil {
+            if let regex = Self.leveldbJsonTrackRegex {
+                let matches = regex.matches(in: asciiText, range: NSRange(location: 0, length: asciiNS.length))
+                if let last = matches.last {
+                    let songName = asciiNS.substring(with: last.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
+                    let arBlock = asciiNS.substring(with: last.range(at: 2))
+                    var arNames: [String] = []
+                    if let arRe = Self.leveldbArtistNameRegex {
+                        let arNS = arBlock as NSString
+                        for m in arRe.matches(in: arBlock, range: NSRange(location: 0, length: arNS.length)) {
+                            let n = arNS.substring(with: m.range(at: 1))
+                            if !n.isEmpty { arNames.append(n) }
+                        }
+                    }
+                    if !songName.isEmpty {
+                        bestTrack = NeteaseCapturedTrack(
+                            title: songName,
+                            artist: arNames.isEmpty ? "网易云音乐" : arNames.joined(separator: " / "),
+                            album: "",
+                            artURL: "",
+                            duration: 0,
+                            localArtwork: nil
+                        )
+                        neteaseDebug("cef-leveldb json-hit title=\(songName) artist=\(bestTrack!.artist)")
+                    }
+                }
+            }
+        }
+
+        guard let found = bestTrack else { return nil }
+        neteaseOCRLock.lock()
+        neteaseFileTrackCache[cacheKey] = (mtime, found)
+        neteaseOCRLock.unlock()
+        return ("cef-leveldb", found, mtime)
     }
 
     /// 只读查询网易云 sqlite_storage.sqlite3（零子进程、支持 WAL 实时写入、绝不锁网易云写入进程）
@@ -1556,9 +1948,13 @@ final class MusicPlayerManager: ObservableObject {
             latestMTime = max(latestMTime, walDate.timeIntervalSince1970)
         }
 
-        if abs(latestMTime - neteaseHistoryMTime) < 0.01, let cached = cachedHistoryTrack {
-            return (cached, latestMTime)
+        let cacheKey = dbURL.standardizedFileURL.path
+        neteaseOCRLock.lock()
+        if let hit = neteaseFileTrackCache[cacheKey], abs(latestMTime - hit.mtime) < 0.01 {
+            neteaseOCRLock.unlock()
+            return (hit.track, latestMTime)
         }
+        neteaseOCRLock.unlock()
 
         var db: OpaquePointer? = nil
         let flags = SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX
@@ -1569,7 +1965,6 @@ final class MusicPlayerManager: ObservableObject {
         defer { sqlite3_close(handle) }
         sqlite3_busy_timeout(handle, 200)
 
-        // 查找历史播放记录表（常见表名：historyTracks / web_history / history_tracks）
         var tableNames: [String] = []
         var stmt: OpaquePointer? = nil
         if sqlite3_prepare_v2(handle, "SELECT name FROM sqlite_master WHERE type='table'", -1, &stmt, nil) == SQLITE_OK {
@@ -1581,17 +1976,26 @@ final class MusicPlayerManager: ObservableObject {
         }
         sqlite3_finalize(stmt)
 
-        let prioritizedTables = tableNames.filter {
+        // 优先查找真正记录播放历史的表（跳过 playingList 等纯播放列表）
+        let historyTables = tableNames.filter {
             let l = $0.lowercased()
-            return l.contains("history") || l.contains("playing") || l.contains("recent")
+            return (l.contains("history") || l.contains("recent")) && !l.contains("search")
         }.sorted { a, b in
-            let ah = a.lowercased().contains("history")
-            let bh = b.lowercased().contains("history")
+            let ah = a.lowercased().contains("track") || a.lowercased().contains("song")
+            let bh = b.lowercased().contains("track") || b.lowercased().contains("song")
             return ah && !bh
         }
 
-        for table in prioritizedTables {
-            // 安全校验表名仅含字母数字下划线
+        let timeColNames: Set<String> = [
+            "time", "playtime", "play_time", "updatetime", "update_time",
+            "lastplaytime", "last_play_time", "timestamp", "mtime", "addtime", "add_time",
+            "created_at", "updated_at", "ts"
+        ]
+
+        var bestTrack: NeteaseCapturedTrack? = nil
+        var bestTimestamp: Double = -1
+
+        for table in historyTables {
             guard table.range(of: #"^[A-Za-z0-9_]+$"#, options: .regularExpression) != nil else { continue }
             var cols: [String] = []
             var cStmt: OpaquePointer? = nil
@@ -1605,35 +2009,101 @@ final class MusicPlayerManager: ObservableObject {
             sqlite3_finalize(cStmt)
             guard !cols.isEmpty else { continue }
 
-            let orderCol = cols.first(where: {
-                let l = $0.lowercased()
-                return l == "time" || l == "playtime" || l == "updatetime" || l == "timestamp" || l == "lastplaytime"
-            }) ?? "rowid"
-
-            let sql = "SELECT * FROM \(table) ORDER BY \(orderCol) DESC LIMIT 3"
+            let orderCol = cols.first(where: { timeColNames.contains($0.lowercased()) })
+            let sql = "SELECT * FROM \(table) ORDER BY \(orderCol ?? "rowid") DESC LIMIT 25"
             var qStmt: OpaquePointer? = nil
             if sqlite3_prepare_v2(handle, sql, -1, &qStmt, nil) == SQLITE_OK {
                 let colCount = sqlite3_column_count(qStmt)
+                var rowIdx = 0
                 while sqlite3_step(qStmt) == SQLITE_ROW {
+                    var rowTime: Double = -1
+                    var rowTrack: NeteaseCapturedTrack? = nil
                     for i in 0..<colCount {
+                        let colName = sqlite3_column_name(qStmt, i).map { String(cString: $0).lowercased() } ?? ""
+                        if timeColNames.contains(colName) {
+                            let v = sqlite3_column_double(qStmt, i)
+                            if v > rowTime { rowTime = v }
+                        }
                         if let textPtr = sqlite3_column_text(qStmt, i) {
                             let s = String(cString: textPtr).trimmingCharacters(in: .whitespacesAndNewlines)
                             if (s.hasPrefix("{") || s.hasPrefix("[")),
                                let d = s.data(using: .utf8),
+                               let obj = try? JSONSerialization.jsonObject(with: d) {
+                                if let dict = obj as? [String: Any] {
+                                    let innerT = Self.extractTimestamp(from: dict)
+                                    if innerT > rowTime { rowTime = innerT }
+                                }
+                                if let t = Self.extractLatestNeteaseTrack(from: obj) {
+                                    rowTrack = t
+                                }
+                            }
+                        }
+                    }
+                    if let t = rowTrack {
+                        if rowTime > bestTimestamp || (bestTrack == nil && rowIdx == 0) {
+                            bestTimestamp = max(bestTimestamp, rowTime)
+                            bestTrack = t
+                        }
+                    }
+                    rowIdx += 1
+                }
+            }
+            sqlite3_finalize(qStmt)
+            if bestTrack != nil {
+                neteaseDebug("sqlite-hit table=\(table) order=\(orderCol ?? "rowid") title=\(bestTrack!.title) ts=\(Int64(bestTimestamp)) tables=\(tableNames.prefix(12).joined(separator: ","))")
+                break
+            }
+        }
+
+        // 若未命中历史表，检查是否存在 KV 键值表存有当前曲目或播放历史
+        if bestTrack == nil {
+            let kvTables = tableNames.filter {
+                let l = $0.lowercased()
+                return l.contains("kv") || l.contains("config") || l.contains("storage") || l.contains("setting") || l.contains("state")
+            }
+            for table in kvTables {
+                guard table.range(of: #"^[A-Za-z0-9_]+$"#, options: .regularExpression) != nil else { continue }
+                var cols: [String] = []
+                var cStmt: OpaquePointer? = nil
+                if sqlite3_prepare_v2(handle, "PRAGMA table_info(\(table))", -1, &cStmt, nil) == SQLITE_OK {
+                    while sqlite3_step(cStmt) == SQLITE_ROW {
+                        if let cName = sqlite3_column_text(cStmt, 1) { cols.append(String(cString: cName)) }
+                    }
+                }
+                sqlite3_finalize(cStmt)
+                guard let kCol = cols.first(where: { $0.lowercased() == "key" || $0.lowercased() == "k" || $0.lowercased() == "name" }),
+                      let vCol = cols.first(where: { $0.lowercased() == "value" || $0.lowercased() == "v" || $0.lowercased() == "data" || $0.lowercased() == "json" }) else { continue }
+                let sql = "SELECT \(kCol), \(vCol) FROM \(table) WHERE lower(\(kCol)) LIKE '%history%' OR lower(\(kCol)) LIKE '%current%' OR lower(\(kCol)) LIKE '%playing%' LIMIT 10"
+                var qStmt: OpaquePointer? = nil
+                if sqlite3_prepare_v2(handle, sql, -1, &qStmt, nil) == SQLITE_OK {
+                    while sqlite3_step(qStmt) == SQLITE_ROW {
+                        if let vPtr = sqlite3_column_text(qStmt, 1) {
+                            let s = String(cString: vPtr).trimmingCharacters(in: .whitespacesAndNewlines)
+                            if (s.hasPrefix("{") || s.hasPrefix("[")),
+                               let d = s.data(using: .utf8),
                                let obj = try? JSONSerialization.jsonObject(with: d),
-                               let track = Self.extractLatestNeteaseTrack(from: obj) {
-                                sqlite3_finalize(qStmt)
-                                neteaseHistoryMTime = latestMTime
-                                cachedHistoryTrack = track
-                                return (track, latestMTime)
+                               let t = Self.extractLatestNeteaseTrack(from: obj) {
+                                let kStr = sqlite3_column_text(qStmt, 0).map { String(cString: $0) } ?? ""
+                                bestTrack = t
+                                neteaseDebug("sqlite-kv table=\(table) key=\(kStr) title=\(t.title)")
+                                break
                             }
                         }
                     }
                 }
+                sqlite3_finalize(qStmt)
+                if bestTrack != nil { break }
             }
-            sqlite3_finalize(qStmt)
         }
-        return nil
+
+        guard let found = bestTrack else {
+            neteaseDebug("sqlite-miss tables=\(tableNames.prefix(15).joined(separator: ","))")
+            return nil
+        }
+        neteaseOCRLock.lock()
+        neteaseFileTrackCache[cacheKey] = (latestMTime, found)
+        neteaseOCRLock.unlock()
+        return (found, latestMTime)
     }
 
     /// 通用网易云 JSON / Plist 曲目提取器（兼容 history 数组、字典嵌套、单曲 track 对象及 ar/al/dt 与 artists/album/duration 两套字段）
@@ -1730,8 +2200,12 @@ final class MusicPlayerManager: ObservableObject {
     /// - sourceRect 留空整窗低开销抓取 + 内存零拷贝 CGImage.cropping，100% 免疫 macOS 26/27 sourceRect 坐标系偏移/失败
     @available(macOS 14.0, *)
     private func queryNeteaseBottomBarViaScreenCaptureKit(pid: pid_t) -> NeteaseCapturedTrack? {
-        guard CGPreflightScreenCaptureAccess() else { return nil }
+        guard CGPreflightScreenCaptureAccess() else {
+            neteaseDebug("ocr-skip: no screen recording permission")
+            return nil
+        }
         guard let liveWin = findOnScreenNeteaseMainWindow(pid: pid) else {
+            neteaseDebug("ocr-skip: main window not on screen")
             // 主窗口已关闭或最小化，直接返回 nil 交由后台历史数据/缓存接管
             neteaseOCRLock.lock()
             cachedNeteaseSCWindow = nil
@@ -1784,7 +2258,10 @@ final class MusicPlayerManager: ObservableObject {
             _ = findSem.wait(timeout: .now() + 3.5)
         }
 
-        guard let targetSCWin = scWindowToUse else { return prevTrack }
+        guard let targetSCWin = scWindowToUse else {
+            neteaseDebug("ocr-fail: SCWindow not found id=\(liveWin.windowID)")
+            return prevTrack
+        }
 
         // 2. 整窗抓取（sourceRect 留空 .zero，绝不踩 macOS desktopIndependentWindow sourceRect 坑）
         let filter = SCContentFilter(desktopIndependentWindow: targetSCWin)
@@ -1809,6 +2286,7 @@ final class MusicPlayerManager: ObservableObject {
         }
         let waitRes = capSem.wait(timeout: .now() + 3.5)
         if waitRes == .timedOut || captureFailed {
+            neteaseDebug("ocr-fail: capture timedOut=\(waitRes == .timedOut) failed=\(captureFailed)")
             neteaseOCRLock.lock()
             cachedNeteaseSCWindow = nil
             cachedNeteaseWindowID = 0
@@ -1878,9 +2356,12 @@ final class MusicPlayerManager: ObservableObject {
         let handler = VNImageRequestHandler(cgImage: textCG, options: [:])
         try? handler.perform([req])
         guard let obs = req.results, !obs.isEmpty else {
+            neteaseDebug("ocr-fail: no text recognized")
             return prevTrack
         }
 
+        let rawLines = obs.compactMap { $0.topCandidates(1).first?.string }.joined(separator: " | ")
+        neteaseDebug("ocr-raw: \(rawLines)")
         guard let parsed = Self.parseNeteaseBottomBarObservations(obs) else {
             // 例如在歌曲沉浸歌词页底部栏没有歌名时，保留上次有效曲目不覆写为空
             return prevTrack
@@ -1917,8 +2398,8 @@ final class MusicPlayerManager: ObservableObject {
             let height: CGFloat
         }
 
-        let timeRegex = try? NSRegularExpression(pattern: #"(\d{1,2}):(\d{2})\s*/\s*(\d{1,2}):(\d{2})"#)
-        let statBadgeRegex = try? NSRegularExpression(pattern: #"^[\(\（\[【]?\d+(?:\.\d+)?\s*[wWkK万千]?[\+\+·・\|\]】\)\）]*$"#)
+        let timeRegex = Self.bottomBarTimeRegex
+        let statBadgeRegex = Self.statBadgeRegex
 
         var boxes: [TextBox] = []
         var parsedDuration: Double = 0
@@ -2014,7 +2495,7 @@ final class MusicPlayerManager: ObservableObject {
         ]
         if noiseSet.contains(upper) || noiseSet.contains(trimmed) { return true }
         // 仅含标点符号或极短纯统计数字（如 10w+ / 999+ / 1.2w / 99）
-        if let regex = try? NSRegularExpression(pattern: #"^[\(\（\[【]?\d+(?:\.\d+)?\s*[wWkK万千]?[\+·・\|\]】\)\）]*$"#),
+        if let regex = Self.statBadgeRegex,
            regex.firstMatch(in: trimmed, range: NSRange(location: 0, length: (trimmed as NSString).length)) != nil {
             return true
         }
@@ -2024,8 +2505,7 @@ final class MusicPlayerManager: ObservableObject {
 
     private static func stripTrailingNeteaseBadges(_ raw: String) -> String {
         var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        let pattern = #"(?i)[\s\|·•]+(SVIP|VIP|VP|SQ|Hi-?Res|HR|MV|试听|无损|极高|标准|独享|超清母带|黑胶|沉浸声|全景声)$"#
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return s }
+        guard let regex = Self.trailingBadgesRegex else { return s }
         for _ in 0..<3 {
             let ns = s as NSString
             let next = regex.stringByReplacingMatches(in: s, range: NSRange(location: 0, length: ns.length), withTemplate: "")
@@ -2235,6 +2715,31 @@ final class MusicPlayerManager: ObservableObject {
     }
 
     // MARK: - 同步 LRC 歌词加载与解析（LRCLIB 开源曲库）
+    /// 网易云官方同步歌词（优先于 LRCLIB 覆盖）
+    private func loadNeteaseLyrics(songId: Int64, expectedTrackKey: String) {
+        guard let url = URL(string: "https://music.163.com/api/song/lyric?id=\(songId)&lv=1&kv=1&tv=-1") else { return }
+        var req = URLRequest(url: url, timeoutInterval: 6)
+        req.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+        req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15", forHTTPHeaderField: "User-Agent")
+        URLSession.shared.dataTask(with: req) { [weak self] data, _, _ in
+            guard let self = self, let data = data,
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+            let lrcText = ((obj["lrc"] as? [String: Any])?["lyric"] as? String) ?? ""
+            let parsed = Self.parseLRC(lrcText)
+            let plain = parsed.isEmpty ? lrcText.replacingOccurrences(of: #"\[[^\]]*\]"#, with: "", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines) : ""
+            DispatchQueue.main.async {
+                guard self.lastTrackKey == expectedTrackKey else { return }
+                if !parsed.isEmpty {
+                    self.lyrics = parsed
+                    self.isLoadingLyrics = false
+                } else if self.lyrics.isEmpty && !plain.isEmpty {
+                    self.plainLyrics = plain
+                    self.isLoadingLyrics = false
+                }
+            }
+        }.resume()
+    }
+
     private func loadSyncedLyrics(title: String, artist: String, album: String, duration: Double, expectedTrackKey: String) {
         let realArtist = (artist == "网易云音乐" || artist == "QQ 音乐") ? "" : artist
         let cacheKey = "\(title)|\(realArtist)" as NSString
@@ -2284,6 +2789,8 @@ final class MusicPlayerManager: ObservableObject {
             DispatchQueue.main.async {
                 guard self.lastTrackKey == expectedTrackKey else { return }
                 self.isLoadingLyrics = false
+                // 网易云已拿到官方歌词时不再被 LRCLIB 覆盖
+                if self.source == .netease && !self.lyrics.isEmpty { return }
                 if !parsedLines.isEmpty {
                     self.lyrics = parsedLines
                     self.lyricsCache.setObject(parsedLines as NSArray, forKey: cacheKey)
@@ -2296,8 +2803,7 @@ final class MusicPlayerManager: ObservableObject {
 
     static func parseLRC(_ raw: String) -> [LyricLine] {
         var result: [LyricLine] = []
-        let pattern = #"\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]"#
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        guard let regex = Self.lrcTimestampRegex else { return [] }
 
         for line in raw.components(separatedBy: .newlines) {
             let nsLine = line as NSString

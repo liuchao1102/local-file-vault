@@ -153,20 +153,24 @@ final class AudioBluetoothManager: ObservableObject {
         lastVolumeWriteAt = CFAbsoluteTimeGetCurrent()
         systemMuted = nextMute
         workQueue.async {
-            let devID = Self.getDefaultOutputDeviceID()
-            if devID != 0 {
-                var muteVal: UInt32 = nextMute ? 1 : 0
-                var addr = AudioObjectPropertyAddress(
-                    mSelector: kAudioDevicePropertyMute,
-                    mScope: kAudioDevicePropertyScopeOutput,
-                    mElement: kAudioObjectPropertyElementMain
-                )
-                if AudioObjectSetPropertyData(devID, &addr, 0, nil, UInt32(MemoryLayout<UInt32>.size), &muteVal) == noErr {
-                    return
-                }
-            }
-            ShellRunner.run("/usr/bin/osascript", args: ["-e", "set volume output muted \(nextMute ? "true" : "false")"], timeout: 1.5)
+            Self.writeSystemMute(nextMute)
         }
+    }
+
+    static func writeSystemMute(_ muted: Bool) {
+        let devID = getDefaultOutputDeviceID()
+        if devID != 0 {
+            var muteVal: UInt32 = muted ? 1 : 0
+            var addr = AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyMute,
+                mScope: kAudioDevicePropertyScopeOutput,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            if AudioObjectSetPropertyData(devID, &addr, 0, nil, UInt32(MemoryLayout<UInt32>.size), &muteVal) == noErr {
+                return
+            }
+        }
+        AppleScriptRunner.run("set volume output muted \(muted ? "true" : "false")", fallbackToCLI: true)
     }
 
     func setScreenBrightness(_ value: Double) {
@@ -224,7 +228,7 @@ final class AudioBluetoothManager: ObservableObject {
             }
         }
         // 兜底（如 HDMI/虚拟音频设备不支持 CoreAudio 标量读取时）
-        let out = ShellRunner.run("/usr/bin/osascript", args: ["-e", "get {output volume, output muted} of (get volume settings)"], timeout: 1.5)
+        let out = AppleScriptRunner.run("get {output volume, output muted} of (get volume settings)", fallbackToCLI: true)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let parts = out.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
         if parts.count >= 2, let v = Double(parts[0]) {
@@ -264,7 +268,7 @@ final class AudioBluetoothManager: ObservableObject {
             if wrote { return }
         }
         let pct = Int(round(v * 100))
-        ShellRunner.run("/usr/bin/osascript", args: ["-e", "set volume output volume \(pct)"], timeout: 1.5)
+        AppleScriptRunner.run("set volume output volume \(pct)", fallbackToCLI: true)
     }
 
     private static func onlineDisplayIDs() -> [CGDirectDisplayID] {

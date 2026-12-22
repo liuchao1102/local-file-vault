@@ -73,7 +73,8 @@ final class VaultWindowController: NSObject, NSWindowDelegate, WKUIDelegate, WKN
 
     /// 独立弹出 Vault 单文件预览/编辑页（不打开 3D Vault 主界面；复用窗口 0ms 切换文件，关闭即释放 WebContent 与本地服务）
     func openStandalonePreview(itemId: String, title: String) {
-        DispatchQueue.main.async {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
             NSApp.setActivationPolicy(.regular)
             self.installMainMenuIfNeeded()
 

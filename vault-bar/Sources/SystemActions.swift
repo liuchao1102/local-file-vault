@@ -9,6 +9,106 @@ import CoreWLAN
 import IOBluetooth
 import Darwin
 
+/// 线程安全共享日期格式化器（避免在 SwiftUI 渲染/定时器热路径重复分配高开销的 DateFormatter）
+enum SharedFormatters {
+    private static let lock = NSLock()
+    private static let fileTimestampFmt: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyyMMdd_HHmmss"
+        return f
+    }()
+    private static let dayKeyFmt: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+    private static let logTimeFmt: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "HH:mm:ss.SSS"
+        return f
+    }()
+    private static var hmCache: [String: DateFormatter] = [:]
+
+    static func fileTimestamp(_ date: Date = Date()) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return fileTimestampFmt.string(from: date)
+    }
+
+    static func dayKey(_ date: Date = Date()) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return dayKeyFmt.string(from: date)
+    }
+
+    static func logTime(_ date: Date = Date()) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return logTimeFmt.string(from: date)
+    }
+
+    static func hm(_ date: Date = Date(), tzIdentifier: String? = nil) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        let key = tzIdentifier ?? "__local__"
+        let fmt: DateFormatter
+        if let cached = hmCache[key] {
+            fmt = cached
+        } else {
+            let f = DateFormatter()
+            f.locale = Locale(identifier: "en_US_POSIX")
+            f.dateFormat = "HH:mm"
+            if let tzId = tzIdentifier, let tz = TimeZone(identifier: tzId) {
+                f.timeZone = tz
+            }
+            hmCache[key] = f
+            fmt = f
+        }
+        return fmt.string(from: date)
+    }
+}
+
+/// 原生进程内 AppleScript 执行器（零 fork/exec 子进程开销；仅在极少数脚本失败时按需回退 osascript）
+enum AppleScriptRunner {
+    private static let lock = NSLock()
+
+    @discardableResult
+    static func run(_ source: String, fallbackToCLI: Bool = false) -> String {
+        lock.lock()
+        var errInfo: NSDictionary?
+        let descriptor = NSAppleScript(source: source)?.executeAndReturnError(&errInfo)
+        lock.unlock()
+
+        if errInfo == nil {
+            if let s = descriptor?.stringValue {
+                return s
+            }
+            if let desc = descriptor {
+                // 处理列表返回值（如 {output volume, output muted}）
+                let count = desc.numberOfItems
+                if count > 0 {
+                    var items: [String] = []
+                    for i in 1...count {
+                        if let item = desc.atIndex(i) {
+                            items.append(item.stringValue ?? "\(item.int32Value)")
+                        }
+                    }
+                    return items.joined(separator: ", ")
+                }
+            }
+            return ""
+        }
+
+        if fallbackToCLI {
+            return ShellRunner.run("/usr/bin/osascript", args: ["-e", source], timeout: 2.0)
+        }
+        return ""
+    }
+}
+
 enum ShellRunner {
     @discardableResult
     static func run(_ executable: String, args: [String] = [], timeout: TimeInterval = 5.0) -> String {
@@ -483,10 +583,9 @@ final class SystemActions: ObservableObject {
         DispatchQueue.global(qos: .utility).async {
             let showAll = self.readFinderBoolPref("AppleShowAllFiles", defaultValue: false)
             let createDesk = self.readFinderBoolPref("CreateDesktop", defaultValue: true)
-            let dark = ShellRunner.run("/usr/bin/defaults", args: ["read", "-g", "AppleInterfaceStyle"])
-                .trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "dark"
-            let muted = ShellRunner.run("/usr/bin/osascript", args: ["-e", "output muted of (get volume settings)"])
-                .trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "true"
+            let style = (UserDefaults.standard.persistentDomain(forName: UserDefaults.globalDomain)?["AppleInterfaceStyle"] as? String) ?? ""
+            let dark = style.lowercased() == "dark"
+            let muted = AudioBluetoothManager.readSystemVolume().1
             let lan = self.readLocalIP()
             let proxy = self.readProxySummary()
             let autostart = FileManager.default.fileExists(atPath: self.launchAgentURL.path)
@@ -622,9 +721,7 @@ final class SystemActions: ObservableObject {
         let nextDark = !isDarkAppearance
         isDarkAppearance = nextDark
         DispatchQueue.global(qos: .userInitiated).async {
-            ShellRunner.run("/usr/bin/osascript", args: [
-                "-e", "tell application \"System Events\" to tell appearance preferences to set dark mode to \(nextDark ? "true" : "false")"
-            ])
+            AppleScriptRunner.run("tell application \"System Events\" to tell appearance preferences to set dark mode to \(nextDark ? "true" : "false")", fallbackToCLI: true)
             self.showToast(nextDark ? "已切换为深色外观" : "已切换为浅色外观")
         }
     }
@@ -633,7 +730,7 @@ final class SystemActions: ObservableObject {
         let nextMuted = !isMuted
         isMuted = nextMuted
         DispatchQueue.global(qos: .userInitiated).async {
-            ShellRunner.run("/usr/bin/osascript", args: ["-e", "set volume output muted \(nextMuted ? "true" : "false")"])
+            AudioBluetoothManager.writeSystemMute(nextMuted)
             self.showToast(nextMuted ? "系统已静音" : "已取消静音")
         }
     }
@@ -1138,9 +1235,7 @@ final class SystemActions: ObservableObject {
 
     // MARK: - 番茄钟 / 计时器 / 喝水提醒（统一 1s 低功耗主时钟）
     private static func todayKey() -> String {
-        let fmt = DateFormatter()
-        fmt.dateFormat = "yyyy-MM-dd"
-        return fmt.string(from: Date())
+        SharedFormatters.dayKey()
     }
 
     private func loadDailyWellnessState() {
@@ -2004,9 +2099,7 @@ final class SystemActions: ObservableObject {
                 }
                 DispatchQueue.global(qos: .userInitiated).async {
                     defer { DispatchQueue.main.async { self.isCapturingScreen = false } }
-                    let fmt = DateFormatter()
-                    fmt.dateFormat = "yyyyMMdd_HHmmss"
-                    let name = "截图_\(fmt.string(from: Date())).png"
+                    let name = "截图_\(SharedFormatters.fileTimestamp()).png"
                     let tmpURL = URL(fileURLWithPath: "/tmp/\(name)")
                     let rep = NSBitmapImageRep(cgImage: cgImg)
                     guard let pngData = rep.representation(using: .png, properties: [:]) else { return }

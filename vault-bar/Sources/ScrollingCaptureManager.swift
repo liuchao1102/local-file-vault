@@ -732,10 +732,8 @@ final class ScrollingCaptureManager: NSObject, AVCaptureFileOutputRecordingDeleg
         }
         session.commitConfiguration()
 
-        let df = DateFormatter()
-        df.dateFormat = "yyyyMMdd_HHmmss"
         let tmpURL = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-            .appendingPathComponent("VaultBar_录屏_\(df.string(from: Date())).mp4")
+            .appendingPathComponent("VaultBar_录屏_\(SharedFormatters.fileTimestamp()).mp4")
         try? FileManager.default.removeItem(at: tmpURL)
 
         videoSession = session
@@ -1171,11 +1169,9 @@ final class ScrollingCaptureManager: NSObject, AVCaptureFileOutputRecordingDeleg
                 case .copy:
                     actionsRef?.showToast("长截图已复制到剪贴板（共 \(frames) 屏，可 ⌘V 粘贴）")
                 case .saveAs:
-                    let fmt = DateFormatter()
-                    fmt.dateFormat = "yyyyMMdd_HHmmss"
                     let sp = NSSavePanel()
                     sp.title = "保存滚动长截图"
-                    sp.nameFieldStringValue = "长截图_\(fmt.string(from: Date())).png"
+                    sp.nameFieldStringValue = "长截图_\(SharedFormatters.fileTimestamp()).png"
                     sp.canCreateDirectories = true
                     sp.directoryURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop")
                     NSApp.activate(ignoringOtherApps: true)
@@ -1185,9 +1181,7 @@ final class ScrollingCaptureManager: NSObject, AVCaptureFileOutputRecordingDeleg
                     }
                 case .vault:
                     if let vault = vaultRef {
-                        let fmt = DateFormatter()
-                        fmt.dateFormat = "yyyyMMdd_HHmmss"
-                        let tmpURL = URL(fileURLWithPath: "/tmp/长截图_\(fmt.string(from: Date())).png")
+                        let tmpURL = URL(fileURLWithPath: "/tmp/长截图_\(SharedFormatters.fileTimestamp()).png")
                         try? pngData.write(to: tmpURL)
                         vault.importFiles([tmpURL]) { msg in
                             try? FileManager.default.removeItem(at: tmpURL)

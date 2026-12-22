@@ -1,5 +1,6 @@
 import Foundation
 import AppKit
+import CryptoKit
 
 struct VaultQuickItem: Identifiable, Hashable {
     let id: String
@@ -37,16 +38,6 @@ final class VaultBridge: ObservableObject {
             "\(home)/.gemini/antigravity/scratch/local-file-vault/vault-store",
             "\(home)/Library/Application Support/Vault 文件库/vault-store"
         ]
-    }
-
-    private var candidateImportScripts: [String] {
-        var list: [String] = []
-        if let res = Bundle.main.resourcePath {
-            list.append("\(res)/server/vault-import.js")
-        }
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        list.append("\(home)/.gemini/antigravity/scratch/local-file-vault/vault-import.js")
-        return list
     }
 
     func refresh() {
@@ -337,7 +328,11 @@ final class VaultBridge: ObservableObject {
                             case .imported: imported += 1; dirCount += 1
                             case .duplicate: duplicated += 1; dirCount += 1
                             case .failed:
-                                if self.importFileOffline(childURL) { imported += 1; dirCount += 1 } else { failed += 1 }
+                                switch self.importFileOffline(childURL) {
+                                case .imported: imported += 1; dirCount += 1
+                                case .duplicate: duplicated += 1; dirCount += 1
+                                case .failed: failed += 1
+                                }
                             }
                         }
                     }
@@ -347,12 +342,12 @@ final class VaultBridge: ObservableObject {
                     continue
                 }
 
-                // 3. 普通单文件：未打开 Vault 主窗时直接离线原子写入（用完即退 0 内存），打开主窗时走在线 HTTP
+                // 3. 普通单文件：未打开 Vault 主窗时直接纯 Swift 离线原子写入（零 Node 子进程，用完即退 0 内存），打开主窗时走在线 HTTP
                 if !needsServer {
-                    if self.importFileOffline(rawURL) {
-                        imported += 1
-                    } else {
-                        failed += 1
+                    switch self.importFileOffline(rawURL) {
+                    case .imported: imported += 1
+                    case .duplicate: duplicated += 1
+                    case .failed: failed += 1
                     }
                     continue
                 }
@@ -364,10 +359,10 @@ final class VaultBridge: ObservableObject {
                 case .duplicate:
                     duplicated += 1
                 case .failed:
-                    if self.importFileOffline(rawURL) {
-                        imported += 1
-                    } else {
-                        failed += 1
+                    switch self.importFileOffline(rawURL) {
+                    case .imported: imported += 1
+                    case .duplicate: duplicated += 1
+                    case .failed: failed += 1
                     }
                 }
             }
@@ -456,21 +451,226 @@ final class VaultBridge: ObservableObject {
         return outcome
     }
 
-    private func importFileOffline(_ fileURL: URL) -> Bool {
-        for script in candidateImportScripts where FileManager.default.fileExists(atPath: script) {
-            var nodeCandidates: [String] = []
-            if let res = Bundle.main.resourcePath {
-                nodeCandidates.append("\(res)/runtime/node")
-            }
-            nodeCandidates.append(contentsOf: [
-                "/opt/homebrew/bin/node",
-                "/usr/local/bin/node"
-            ])
-            if let node = nodeCandidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) {
-                let out = ShellRunner.run(node, args: [script, fileURL.path], timeout: 15)
-                if !out.isEmpty { return true }
+    private static let editableExts: Set<String> = [
+        "txt", "md", "markdown", "csv", "tsv", "json", "jsonc",
+        "js", "jsx", "mjs", "cjs", "ts", "tsx", "py", "sql",
+        "html", "htm", "css", "scss", "sass", "less", "xml", "svg",
+        "yaml", "yml", "toml", "ini", "conf", "cfg", "env",
+        "sh", "bash", "zsh", "fish", "java", "c", "cpp", "h", "hpp",
+        "go", "rs", "rb", "php", "swift", "kt", "vue", "svelte",
+        "log", "rst", "properties", "graphql", "proto", "dockerfile", "makefile"
+    ]
+
+    private static let smartTagRules: [(tag: String, regex: NSRegularExpression)] = {
+        let defs: [(String, String)] = [
+            ("部署", #"部署|deploy|release|上线|发布"#),
+            ("运维", #"运维|ops|devops|监控|告警|nginx|docker|k8s|server|服务器|日志"#),
+            ("凭据", #"凭据|密码|secret|token|key|cert|证书|账号|credential|\.env"#),
+            ("测试计划", #"测试计划|复测计划|验收计划|排期计划|测试方案|test[\s_-]*plan"#),
+            ("测试点", #"测试点|测试大纲|测试清单|验收清单|检查点|复测清单|待测项|test[\s_-]*point|checklist"#),
+            ("测试用例", #"测试用例|复测用例|用例集|用例表|待复测项|test[\s_-]*case"#),
+            ("测试报告", #"测试报告|验收报告|复测报告|回归报告|巡检报告|验证报告|评估报告|测试总结|质量报告|压测报告|缺陷报告|test[\s_-]*report"#),
+            ("测试", #"测试|test|qa|压测|用例|bug|回归|验收"#),
+            ("备份", #"备份|backup|bak|归档|archive|快照|snapshot"#),
+            ("合同", #"合同|协议|contract|agreement|签署|法务"#),
+            ("发票", #"发票|invoice|报销|收据|receipt|账单|bill"#),
+            ("会议", #"会议|纪要|meeting|minutes|周会|例会|复盘"#),
+            ("预算", #"预算|budget|报价|quote|费用|成本|财务|finance"#),
+            ("需求", #"需求|prd|spec|规格|功能清单|requirement"#),
+            ("设计", #"设计|design|ui|ux|原型|figma|视觉|规范|logo"#),
+            ("方案", #"方案|提案|proposal|架构|arch|规划|plan|路线图|roadmap"#),
+            ("报告", #"报告|report|周报|月报|年报|总结|summary|分析|analysis"#),
+            ("简历", #"简历|resume|cv|面试|interview|候选人|招聘"#),
+            ("培训", #"培训|教程|guide|manual|手册|指南|onboarding|入职|教学"#),
+            ("数据", #"数据|data|统计|报表|指标|dataset|export|导出"#),
+            ("接口", #"接口|api|swagger|openapi|sdk|webhook"#),
+            ("脚本", #"脚本|script|工具|tool|cli|自动化|auto"#),
+            ("配置", #"配置|config|settings|setup|偏好"#),
+            ("客户", #"客户|client|customer|crm|销售|sales|商务"#),
+            ("项目", #"项目|project|里程碑|milestone|排期|schedule"#),
+            ("素材", #"素材|asset|资源|banner|封面|图标|icon|海报"#),
+            ("产品", #"产品|product|版本|changelog|迭代|sprint"#),
+            ("安全", #"安全|security|审计|audit|漏洞|权限|风控"#),
+            ("模板", #"模板|template|范本|样例|sample|demo"#),
+            ("笔记", #"笔记|note|备忘|memo|想法|idea|草稿|draft"#),
+            ("清单", #"清单|list|checklist|目录|索引|盘点|台账"#),
+            ("科研", #"论文|paper|文献|研究|research|实验|专利"#)
+        ]
+        return defs.compactMap { tag, pat in
+            guard let re = try? NSRegularExpression(pattern: pat, options: [.caseInsensitive]) else { return nil }
+            return (tag, re)
+        }
+    }()
+
+    private static let compactDateTagRegex = try? NSRegularExpression(pattern: #"(?:^|[_\-\s])(20\d{2})(0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])?(?=[_\-\s.]|$)"#)
+    private static let sepDateTagRegex = try? NSRegularExpression(pattern: #"(?:^|[_\-\s])(20\d{2})[-_.](0[1-9]|1[0-2])(?:[-_.](?:0[1-9]|[12]\d|3[01]))?(?=[_\-\s.]|$)"#)
+    private static let offlineImportLock = NSLock()
+
+    private static func inferSmartTags(filename: String) -> [String] {
+        var tags: [String] = []
+        var seen = Set<String>()
+        let ns = filename as NSString
+        let range = NSRange(location: 0, length: ns.length)
+        for rule in smartTagRules {
+            if rule.regex.firstMatch(in: filename, range: range) != nil, seen.insert(rule.tag).inserted {
+                tags.append(rule.tag)
             }
         }
-        return false
+        if let re = compactDateTagRegex, let m = re.firstMatch(in: filename, range: range) {
+            let y = ns.substring(with: m.range(at: 1))
+            let mon = Int(ns.substring(with: m.range(at: 2))) ?? 1
+            let t = "\(y)年\(mon)月"
+            if seen.insert(t).inserted { tags.append(t) }
+        } else if let re = sepDateTagRegex, let m = re.firstMatch(in: filename, range: range) {
+            let y = ns.substring(with: m.range(at: 1))
+            let mon = Int(ns.substring(with: m.range(at: 2))) ?? 1
+            let t = "\(y)年\(mon)月"
+            if seen.insert(t).inserted { tags.append(t) }
+        }
+        return tags
+    }
+
+    private static func sha256Hex(of fileURL: URL) -> String? {
+        guard let fh = try? FileHandle(forReadingFrom: fileURL) else { return nil }
+        defer { try? fh.close() }
+        var hasher = SHA256()
+        while autoreleasepool(invoking: {
+            let chunk = (try? fh.read(upToCount: 64 * 1024)) ?? Data()
+            if chunk.isEmpty { return false }
+            hasher.update(data: chunk)
+            return true
+        }) {}
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func randomHexID() -> String {
+        var bytes = [UInt8](repeating: 0, count: 8)
+        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        return bytes.map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func resolveActiveStoreDir() -> URL {
+        let fm = FileManager.default
+        for dir in candidateStoreDirs {
+            if fm.fileExists(atPath: "\(dir)/index.json") || fm.fileExists(atPath: dir) {
+                return URL(fileURLWithPath: dir, isDirectory: true)
+            }
+        }
+        return URL(fileURLWithPath: candidateStoreDirs[0], isDirectory: true)
+    }
+
+    /// 纯原生 Swift 离线原子入库（零 Node 子进程，100% 兼容 vault-store/index.json 格式、判重、智能标签与文本版本备份）
+    private func importFileOffline(_ fileURL: URL) -> UploadOutcome {
+        Self.offlineImportLock.lock()
+        defer { Self.offlineImportLock.unlock() }
+
+        let fm = FileManager.default
+        guard let attrs = try? fm.attributesOfItem(atPath: fileURL.path),
+              let sizeNum = attrs[.size] as? NSNumber else {
+            return .failed
+        }
+        let fileSize = sizeNum.int64Value
+        let maxUploadBytes: Int64 = 2 * 1024 * 1024 * 1024
+        guard fileSize <= maxUploadBytes else { return .failed }
+
+        let cleanName = fileURL.lastPathComponent
+            .unicodeScalars.filter { $0.value >= 0x20 && $0.value != 0x7F }
+            .map(String.init).joined()
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanName.isEmpty else { return .failed }
+
+        let storeDir = resolveActiveStoreDir()
+        let filesDir = storeDir.appendingPathComponent("files", isDirectory: true)
+        let indexURL = storeDir.appendingPathComponent("index.json")
+        do {
+            try fm.createDirectory(at: filesDir, withIntermediateDirectories: true)
+        } catch {
+            return .failed
+        }
+
+        var items: [[String: Any]] = []
+        if let data = try? Data(contentsOf: indexURL),
+           let parsed = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
+            items = parsed
+        }
+
+        // 按「文件名 + 大小」判重
+        let isDup = items.contains { it in
+            let trashed = (it["trashed"] as? Bool) ?? false
+            let n = (it["name"] as? String) ?? ""
+            let s = (it["size"] as? NSNumber)?.int64Value ?? -1
+            return !trashed && n == cleanName && s == fileSize
+        }
+        if isDup { return .duplicate }
+
+        let id = Self.randomHexID()
+        let itemDir = filesDir.appendingPathComponent(id, isDirectory: true)
+        let destURL = itemDir.appendingPathComponent(cleanName)
+        do {
+            try fm.createDirectory(at: itemDir, withIntermediateDirectories: true)
+            try fm.copyItem(at: fileURL, to: destURL)
+        } catch {
+            try? fm.removeItem(at: itemDir)
+            return .failed
+        }
+
+        let lowerBase = cleanName.lowercased()
+        let ext: String
+        if lowerBase == "dockerfile" || lowerBase == "makefile" {
+            ext = lowerBase
+        } else {
+            ext = fileURL.pathExtension.lowercased()
+        }
+        let digest = Self.sha256Hex(of: destURL) ?? ""
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000.0)
+        let tags = Self.inferSmartTags(filename: cleanName)
+
+        // 可编辑文本 ≤4MB 自动留存 v0001 初始版本
+        if Self.editableExts.contains(ext) && fileSize <= 4 * 1024 * 1024 {
+            let vDir = itemDir.appendingPathComponent(".versions", isDirectory: true)
+            try? fm.createDirectory(at: vDir, withIntermediateDirectories: true)
+            try? fm.copyItem(at: destURL, to: vDir.appendingPathComponent("v0001"))
+        }
+
+        let entry: [String: Any] = [
+            "id": id,
+            "name": cleanName,
+            "ext": ext,
+            "size": fileSize,
+            "hash": digest,
+            "createdAt": nowMs,
+            "updatedAt": nowMs,
+            "starred": false,
+            "trashed": false,
+            "trashedAt": NSNull(),
+            "from": "upload",
+            "srcPath": "",
+            "note": "",
+            "tags": tags,
+            "suiteKey": "",
+            "links": [],
+            "versions": 1,
+            "history": [["v": 1, "size": fileSize, "hash": digest, "at": nowMs]],
+            "syncedAt": NSNull(),
+            "syncedTo": ""
+        ]
+        items.insert(entry, at: 0)
+
+        guard let outData = try? JSONSerialization.data(withJSONObject: items, options: [.prettyPrinted, .sortedKeys]) else {
+            return .failed
+        }
+        let tmpURL = storeDir.appendingPathComponent("index.json.tmp.\(ProcessInfo.processInfo.processIdentifier).\(nowMs)")
+        do {
+            try outData.write(to: tmpURL, options: .atomic)
+            if fm.fileExists(atPath: indexURL.path) {
+                _ = try fm.replaceItemAt(indexURL, withItemAt: tmpURL)
+            } else {
+                try fm.moveItem(at: tmpURL, to: indexURL)
+            }
+            return .imported
+        } catch {
+            try? fm.removeItem(at: tmpURL)
+            return .failed
+        }
     }
 }
