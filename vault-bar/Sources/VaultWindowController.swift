@@ -52,6 +52,19 @@ final class VaultWindowController: NSObject, NSWindowDelegate, WKUIDelegate, WKN
     private let baseURLString = "http://127.0.0.1:7788"
     private let launchURLString = "http://127.0.0.1:7788/?app=1"
 
+    private override init() {
+        super.init()
+        NotificationCenter.default.addObserver(
+            forName: VaultSecurityManager.didLockNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.window?.close()
+            self?.previewWindow?.close()
+            self?.shutdownServerCompletely()
+        }
+    }
+
     func openVaultWindow() {
         VaultSecurityManager.shared.authenticateIfNeeded(reason: "验证身份以打开 Vault 文件库") { [weak self] ok in
             guard ok, let self = self else { return }

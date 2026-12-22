@@ -249,29 +249,80 @@ extension PopoverView {
                 }
             }
 
-            // 3. 局域网高速互传（同网段用户发现 + 昵称 + 隐身 + 拖拽/选择发文件 ≤2GB + 手机扫码快传）
+            // 3. 局域网高速互传（按需启停，默认关闭零端口占用与零冷启动本地网络弹窗）
             sectionCard(title: "局域网互传 · 用户直传 & 手机扫码", icon: "dot.radiowaves.left.and.right", trailing: {
-                HStack(spacing: 5) {
-                    Circle()
-                        .fill(lanShare.isRunning ? Color(red: 0.22, green: 0.85, blue: 0.56) : Color.orange)
-                        .frame(width: 6, height: 6)
-                    Text(lanShare.isRunning ? ":\(String(lanShare.listenPort))" : "启动中")
-                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                        .foregroundColor(.secondary)
+                HStack(spacing: 6) {
+                    if lanShare.isEnabled {
+                        Circle()
+                            .fill(lanShare.isRunning ? Color(red: 0.22, green: 0.85, blue: 0.56) : Color.orange)
+                            .frame(width: 6, height: 6)
+                        Text(lanShare.isRunning ? ":\(String(lanShare.listenPort))" : "启动中")
+                            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                            .foregroundColor(.secondary)
+
+                        Button {
+                            lanShare.refreshPeers()
+                            actions.showToast("正在扫描同局域网 Vault Bar 用户…")
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundColor(.secondary)
+                        }
+                        .buttonStyle(TactilePressStyle())
+                        .help("重新扫描局域网在线设备")
+                    }
 
                     Button {
-                        lanShare.refreshPeers()
-                        actions.showToast("正在扫描同局域网 Vault Bar 用户…")
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            lanShare.setServiceEnabled(!lanShare.isEnabled)
+                        }
                     } label: {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundColor(.secondary)
+                        Text(lanShare.isEnabled ? "关闭" : "开启")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundColor(lanShare.isEnabled ? .secondary : primaryCtaFg)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(
+                                Group {
+                                    if lanShare.isEnabled {
+                                        Capsule().fill(isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.06))
+                                    } else {
+                                        Capsule().fill(primaryCtaFill)
+                                    }
+                                }
+                            )
                     }
                     .buttonStyle(TactilePressStyle())
-                    .help("重新扫描局域网在线设备")
                 }
             }) {
                 VStack(spacing: 8.5) {
+                if !lanShare.isEnabled {
+                    VStack(spacing: 8) {
+                        Text("局域网互传默认关闭，零后台端口监听与零本地网络权限打扰")
+                            .font(.system(size: 10.5))
+                            .foregroundColor(.secondary)
+                            .multilineTextAlignment(.center)
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                lanShare.setServiceEnabled(true)
+                            }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "dot.radiowaves.left.and.right")
+                                    .font(.system(size: 10, weight: .semibold))
+                                Text("一键开启局域网直传与手机扫码")
+                                    .font(.system(size: 11, weight: .semibold))
+                            }
+                            .foregroundColor(primaryCtaFg)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 6)
+                            .background(Capsule().fill(primaryCtaFill))
+                        }
+                        .buttonStyle(TactilePressStyle())
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                } else {
                     // 顶部 2 项切换：局域网用户互传 / 手机扫码快传
                     HStack(spacing: 4) {
                         ForEach([
@@ -788,6 +839,7 @@ extension PopoverView {
                             }
                         }
                     }
+                }
 
                     Rectangle().fill(hairline).frame(height: 0.5)
 

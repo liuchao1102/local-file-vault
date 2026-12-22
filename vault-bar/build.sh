@@ -6,7 +6,9 @@ REPO_DIR="$(cd "$ROOT_DIR/.." && pwd)"
 APP_DIR="$REPO_DIR/Vault Bar.app"
 DIST_DIR="$REPO_DIR/dist"
 BUILD_TMP="/tmp/vault-bar-unified-build"
-CACHE_DIR="/tmp/vault-bar-incremental-cache"
+TARGET_ARCH="${TARGET_ARCH:-}"
+ARCH_SUFFIX="${TARGET_ARCH:-native}"
+CACHE_DIR="/tmp/vault-bar-incremental-cache-${ARCH_SUFFIX}"
 
 CLEAN_BUILD=0
 for arg in "$@"; do
@@ -120,7 +122,12 @@ FRAMEWORKS=(
   -lsqlite3
 )
 
-BUILD_SIG="$(swiftc --version | head -n 1)|${SOURCES[*]}|${FRAMEWORKS[*]}"
+TARGET_FLAGS=()
+if [ -n "$TARGET_ARCH" ]; then
+  TARGET_FLAGS=(-target "${TARGET_ARCH}-apple-macos13.0")
+fi
+
+BUILD_SIG="$(swiftc --version | head -n 1)|${TARGET_ARCH}|${SOURCES[*]}|${FRAMEWORKS[*]}"
 if [ ! -f "$CACHE_DIR/build.sig" ] || [ "$(cat "$CACHE_DIR/build.sig")" != "$BUILD_SIG" ]; then
   rm -rf "$CACHE_DIR/obj" "$CACHE_DIR/deps" "$CACHE_DIR/master.swiftdeps" "$CACHE_DIR/output-file-map.json"
   mkdir -p "$CACHE_DIR/obj" "$CACHE_DIR/deps"
@@ -144,8 +151,9 @@ OFM="$CACHE_DIR/output-file-map.json"
   printf '\n}\n'
 } > "$OFM"
 
-echo "3/6 Compiling unified native Swift (incremental, ${#SOURCES[@]} files)..."
+echo "3/6 Compiling unified native Swift (incremental, ${#SOURCES[@]} files, arch=${ARCH_SUFFIX})..."
 swiftc -O -incremental -module-name VaultBar \
+  ${TARGET_FLAGS[@]+"${TARGET_FLAGS[@]}"} \
   -output-file-map "$OFM" \
   -j "$(sysctl -n hw.ncpu)" \
   -swift-version 5 \

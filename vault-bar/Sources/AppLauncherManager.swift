@@ -125,7 +125,7 @@ final class AppLauncherManager: ObservableObject {
             return "影音"
         }
 
-        let commonKeys = ["wechat", "微信", "dingtalk", "钉钉", "feishu", "飞书", "lark", "qq", "telegram", "whatsapp", "slack", "discord", "zoom", "腾讯会议", "teams", "chrome", "safari", "arc", "edge", "firefox", "brave", "opera", "浏览器", "豆包", "doubao", "workbuddy", "罗根", "clash", "shadowrocket", "surge", "v2ray", "mihomo", "flclash", "mail", "邮件", "messages", "信息", "facetime", "chatgpt", "claude", "kimi", "deepseek"]
+        let commonKeys = ["wechat", "微信", "dingtalk", "钉钉", "feishu", "飞书", "lark", "qq", "telegram", "whatsapp", "slack", "discord", "zoom", "腾讯会议", "teams", "chrome", "safari", "arc", "edge", "firefox", "brave", "opera", "浏览器", "豆包", "doubao", "clash", "shadowrocket", "surge", "v2ray", "mihomo", "flclash", "mail", "邮件", "messages", "信息", "facetime", "chatgpt", "claude", "kimi", "deepseek"]
         if commonKeys.contains(where: { hay.contains($0) }) || plistCat.contains("social-networking") || plistCat.contains("lifestyle") {
             return "常用"
         }

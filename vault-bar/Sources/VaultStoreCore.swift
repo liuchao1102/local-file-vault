@@ -223,6 +223,9 @@ final class VaultStoreEngine {
     private(set) var foldersPath: String
     let vaultBarAppsMetaPath: String
 
+    /// 供进程内安全锁模块注入实时锁态回调（默认未锁定，保持独立测试驱动零耦合）
+    var isVaultLockedCheck: (() -> Bool)? = nil
+
     /// QA 专家模式开关（默认关闭；通用用户采用中性「音频/图片/视频」与按格式归类，不暴露内部 QA 术语）
     static var isQAExpertModeEnabled: Bool {
         UserDefaults.standard.bool(forKey: "VBPrefQAExpertMode")
@@ -373,6 +376,56 @@ final class VaultStoreEngine {
         }
         var st = stat()
         return stat(destURL.path, &st) == 0 ? Int64(st.st_size) : 0
+    }
+
+    /// 从 .zip 完整备份一键恢复 Vault 文件库（先校验 index.json 合法性并自动留存恢复前快照，绝不损坏现有数据）
+    func restoreFromBackupZip(from zipURL: URL) throws -> Int {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: zipURL.path) else {
+            throw VaultHTTPError(status: 404, message: "备份文件不存在")
+        }
+        let tmpDir = (NSTemporaryDirectory() as NSString).appendingPathComponent("vault_restore_\(getpid())_\(Self.nowMs())")
+        defer { try? fm.removeItem(atPath: tmpDir) }
+        try fm.createDirectory(atPath: tmpDir, withIntermediateDirectories: true)
+
+        let unz = Self.runProcess("/usr/bin/unzip", args: ["-oq", zipURL.path, "-d", tmpDir], timeout: 120.0)
+        guard unz.status == 0 else {
+            throw VaultHTTPError(status: 400, message: "无法解压该备份压缩包")
+        }
+
+        let extractedIndex = (tmpDir as NSString).appendingPathComponent("index.json")
+        guard fm.fileExists(atPath: extractedIndex),
+              let idxData = try? Data(contentsOf: URL(fileURLWithPath: extractedIndex)),
+              let parsed = try? JSONSerialization.jsonObject(with: idxData) as? [[String: Any]] else {
+            throw VaultHTTPError(status: 400, message: "不是有效的 Vault 备份包（缺少合法的 index.json）")
+        }
+
+        try storeQueue.sync {
+            flushIndexSyncLocked()
+            let targetDir = self.storeDir
+            let backupBeforeRestore = "\(targetDir)_pre_restore_\(Self.nowMs())"
+            try? fm.createDirectory(atPath: backupBeforeRestore, withIntermediateDirectories: true)
+
+            for entry in ["index.json", "folders.json", "files"] {
+                let dst = (targetDir as NSString).appendingPathComponent(entry)
+                let bak = (backupBeforeRestore as NSString).appendingPathComponent(entry)
+                if fm.fileExists(atPath: dst) {
+                    try? fm.moveItem(atPath: dst, toPath: bak)
+                }
+                let src = (tmpDir as NSString).appendingPathComponent(entry)
+                if fm.fileExists(atPath: src) {
+                    try fm.copyItem(atPath: src, toPath: dst)
+                }
+            }
+            if fm.fileExists(atPath: self.thumbsDir) {
+                try? fm.removeItem(atPath: self.thumbsDir)
+            }
+            ensureStoreDirs()
+            loadIndexLocked()
+            loaded = true
+            syncRevision += 1
+        }
+        return parsed.count
     }
 
     /// 定位静态 Web 资源目录（开发期优先仓库目录，正式包回退 Bundle Resources/web 或 Resources/server）

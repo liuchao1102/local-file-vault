@@ -28,6 +28,8 @@ final class VaultSecurityManager: ObservableObject {
         }
     }
 
+    static let didLockNotification = Notification.Name("VaultSecurityDidLockNotification")
+
     @Published private(set) var isUnlocked: Bool = true
     private var idleLockTimer: Timer?
 
@@ -38,6 +40,10 @@ final class VaultSecurityManager: ObservableObject {
             ? 0
             : UserDefaults.standard.integer(forKey: autoLockMinKey)
         self.isUnlocked = !enabled
+        VaultStoreEngine.shared.isVaultLockedCheck = { [weak self] in
+            guard let self = self else { return false }
+            return self.isLockEnabled && !self.isUnlocked
+        }
     }
 
     var biometryDisplayName: String {
@@ -111,6 +117,7 @@ final class VaultSecurityManager: ObservableObject {
         cancelIdleTimer()
         DispatchQueue.main.async {
             self.isUnlocked = false
+            NotificationCenter.default.post(name: Self.didLockNotification, object: nil)
         }
     }
 

@@ -1,5 +1,6 @@
 import Foundation
 import AppKit
+import CryptoKit
 
 struct AppUpdateInfo: Equatable {
     let version: String        // e.g. "2.1.0"
@@ -8,6 +9,7 @@ struct AppUpdateInfo: Equatable {
     let assetName: String
     let downloadURL: String
     let sizeBytes: Int64
+    let expectedSHA256: String?
     let releaseNotes: String
     let publishedAt: String
 }
@@ -75,10 +77,10 @@ final class AppUpdaterManager: NSObject, ObservableObject, URLSessionDownloadDel
                 return
             }
 
-            // 查找 macOS DMG 安装包
+            // 查找 macOS DMG 安装包（兼容 VaultBar-x.y.z-macOS.dmg 与 vault-bar-*.dmg）
             guard let dmgAsset = assets.first(where: {
                 let name = ($0["name"] as? String ?? "").lowercased()
-                return name.hasSuffix(".dmg") && name.contains("vault-bar")
+                return name.hasSuffix(".dmg") && (name.contains("vaultbar") || name.contains("vault-bar"))
             }),
                   let dlURL = dmgAsset["browser_download_url"] as? String,
                   let assetName = dmgAsset["name"] as? String else {
@@ -93,6 +95,7 @@ final class AppUpdaterManager: NSObject, ObservableObject, URLSessionDownloadDel
             let sizeBytes = (dmgAsset["size"] as? NSNumber)?.int64Value ?? 0
             let notes = (obj["body"] as? String) ?? ""
             let publishedAt = (obj["published_at"] as? String) ?? ""
+            let expectedSHA256 = Self.extractSHA256(from: notes)
 
             // 严格按语义化版本号判断：只有远程版本高于本机当前版本时才提示更新，避免同版本号误报
             let isNewerVersion = Self.compareVersions(remoteVer, isGreaterThan: self.currentVersion)
@@ -105,6 +108,7 @@ final class AppUpdaterManager: NSObject, ObservableObject, URLSessionDownloadDel
                     assetName: assetName,
                     downloadURL: dlURL,
                     sizeBytes: sizeBytes,
+                    expectedSHA256: expectedSHA256,
                     releaseNotes: notes,
                     publishedAt: publishedAt
                 )
@@ -189,6 +193,7 @@ final class AppUpdaterManager: NSObject, ObservableObject, URLSessionDownloadDel
         }
 
         let targetAssetId = availableUpdate?.assetId ?? 0
+        let expectedSHA = availableUpdate?.expectedSHA256
         DispatchQueue.main.async {
             self.isDownloading = false
             self.isInstalling = true
@@ -196,8 +201,42 @@ final class AppUpdaterManager: NSObject, ObservableObject, URLSessionDownloadDel
         }
 
         DispatchQueue.global(qos: .userInitiated).async {
+            if let exp = expectedSHA, !exp.isEmpty {
+                let actual = Self.computeSHA256(of: dmgDest)
+                if actual?.lowercased() != exp.lowercased() {
+                    try? FileManager.default.removeItem(at: dmgDest)
+                    DispatchQueue.main.async {
+                        self.isInstalling = false
+                        self.statusText = ""
+                        self.onToast?("更新包 SHA-256 校验未通过，已中止安装")
+                    }
+                    return
+                }
+            }
             self.applyDMGUpdate(dmgURL: dmgDest, assetId: targetAssetId)
         }
+    }
+
+    private static let sha256Regex = try? NSRegularExpression(pattern: #"(?i)sha-?256[:\s`"]+([0-9a-f]{64})"#)
+
+    private static func extractSHA256(from text: String) -> String? {
+        guard let re = sha256Regex else { return nil }
+        let ns = text as NSString
+        guard let m = re.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) else { return nil }
+        return ns.substring(with: m.range(at: 1)).lowercased()
+    }
+
+    private static func computeSHA256(of url: URL) -> String? {
+        guard let fh = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? fh.close() }
+        var hasher = SHA256()
+        while autoreleasepool(invoking: {
+            let chunk = fh.readData(ofLength: 65536)
+            if chunk.isEmpty { return false }
+            hasher.update(data: chunk)
+            return true
+        }) {}
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
     private func applyDMGUpdate(dmgURL: URL, assetId: Int) {

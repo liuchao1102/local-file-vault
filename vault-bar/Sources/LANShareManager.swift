@@ -60,6 +60,7 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
     static let maxFileSizeBytes: Int64 = 2 * 1024 * 1024 * 1024 // 2 GB
     static let discoveryUDPPort: UInt16 = 47789
 
+    @Published var isEnabled: Bool = false
     @Published var isRunning: Bool = false
     @Published var listenPort: Int = 7789
     @Published var localIP: String = "未连接"
@@ -159,8 +160,26 @@ final class LANShareManager: NSObject, ObservableObject, URLSessionTaskDelegate 
             self.isDiscoverable = UserDefaults.standard.bool(forKey: "VaultBarLANDiscoverable")
         }
         self.autoAcceptIncoming = UserDefaults.standard.bool(forKey: "VaultBarLANAutoAccept")
+        // 全新安装默认关闭局域网监听（零冷启动本地网络权限弹窗、零空闲端口占用）；老用户若曾显式开启则沿用
+        if UserDefaults.standard.object(forKey: "VaultBarLANEnabled") != nil {
+            self.isEnabled = UserDefaults.standard.bool(forKey: "VaultBarLANEnabled")
+        } else {
+            self.isEnabled = false
+        }
         self.localIP = Self.detectLocalIP()
         super.init()
+    }
+
+    func setServiceEnabled(_ enabled: Bool) {
+        isEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: "VaultBarLANEnabled")
+        if enabled {
+            start()
+            onToast?("已开启局域网互传服务")
+        } else {
+            stop()
+            onToast?("已关闭局域网互传，端口与广播已释放")
+        }
     }
 
     // MARK: - 生命周期与配置变更

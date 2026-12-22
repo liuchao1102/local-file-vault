@@ -2002,6 +2002,19 @@
       var nextFolders = results[0].folders || [];
       var nextStatus = results[1];
 
+      // 按后端 qaExpertMode 动态同步前端通用文案 / QA 专家文案
+      var qaOn = Boolean(nextStatus && nextStatus.qaExpertMode);
+      var orgFoot = document.getElementById('organize-modal-footer-info');
+      if (orgFoot) {
+        orgFoot.textContent = qaOn ? '主目录仅保留：测试音频 · 测试图片 · 测试视频' : '主目录仅保留：音频 · 图片 · 视频';
+      }
+      var fldLbl = document.getElementById('folder-name-label');
+      if (fldLbl) {
+        fldLbl.textContent = qaOn
+          ? '文件夹名称（支持用 / 一次创建多级，如 测试音频/MP3/男声）'
+          : '文件夹名称（支持用 / 一次创建多级，如 资料/照片/2026）';
+      }
+
       // 首次初始化同步事件游标，避免加载历史事件重复弹窗；后续轮询实时播报电脑端改动/重命名
       var latestSeq = Number(nextStatus.syncEventSeq || 0);
       var newSyncEvents = [];

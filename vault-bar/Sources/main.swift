@@ -128,7 +128,10 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate {
             self?.actions.showToast("已收到「\(sender)」发来的文字并写入剪贴板")
             self?.notch.showTransientHUD(icon: "doc.on.clipboard.fill", title: "收到文字", detail: sender, tintHex: "#38BDF8", duration: 2.2)
         }
-        lanShare.start()
+        // 按需启动局域网互传：全新安装默认关闭，避免冷启动触发 macOS「查找本地网络设备」权限弹窗
+        if lanShare.isEnabled {
+            lanShare.start()
+        }
 
         updater.onToast = { [weak self] msg in
             self?.actions.showToast(msg)

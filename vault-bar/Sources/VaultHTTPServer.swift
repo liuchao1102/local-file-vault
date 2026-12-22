@@ -238,6 +238,7 @@ final class VaultHTTPResponse {
         case 415: return "Unsupported Media Type"
         case 416: return "Range Not Satisfiable"
         case 422: return "Unprocessable Entity"
+        case 423: return "Locked"
         default: return code >= 500 ? "Internal Server Error" : "OK"
         }
     }
@@ -592,6 +593,35 @@ final class VaultHTTPServer {
 
         let leftover = Data(raw[hRange.upperBound...])
         let req = VaultHTTPRequest(method: method, rawTarget: rawTarget, headers: headers, initialBodyData: leftover, clientFD: clientFD)
+
+        // 安全防线：拦截 DNS Rebinding（非法 Host）与第三方网页跨站 CSRF（非法 Origin / cross-site）
+        if let hostHeader = req.header("host")?.lowercased(), !hostHeader.isEmpty {
+            let allowedHosts: Set<String> = [
+                "127.0.0.1", "127.0.0.1:\(port)",
+                "localhost", "localhost:\(port)",
+                "[::1]", "[::1]:\(port)"
+            ]
+            if !allowedHosts.contains(hostHeader) {
+                res.sendError(status: 403, message: "禁止非本机 Host 访问本地 Vault 服务")
+                shutdown(clientFD, SHUT_WR)
+                return
+            }
+        }
+        if req.pathname.hasPrefix("/api/") {
+            if let origin = req.header("origin")?.lowercased(), !origin.isEmpty, origin != "null" {
+                let okOrigin = origin == "http://127.0.0.1:\(port)" || origin == "http://localhost:\(port)"
+                if !okOrigin {
+                    res.sendError(status: 403, message: "禁止跨站访问本地 Vault 接口")
+                    shutdown(clientFD, SHUT_WR)
+                    return
+                }
+            }
+            if let fetchSite = req.header("sec-fetch-site")?.lowercased(), fetchSite == "cross-site" {
+                res.sendError(status: 403, message: "禁止跨站请求访问本地 Vault 接口")
+                shutdown(clientFD, SHUT_WR)
+                return
+            }
+        }
 
         do {
             try VaultAPIRouter.shared.handle(req: req, res: res)

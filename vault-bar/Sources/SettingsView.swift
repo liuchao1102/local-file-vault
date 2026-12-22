@@ -686,9 +686,14 @@ struct VaultBarSettingsView: View {
                 }
 
                 rowDivider
-                appleRow(icon: "archivebox.fill", tint: mint, title: "一键整库备份（.zip）", subtitle: "打包导出全部文件、文件夹结构与版本索引（不含可重建缩略图缓存）") {
-                    applePrimaryButton(nav.isExportingBackup ? "打包中…" : "导出备份…") {
-                        exportFullVaultBackup()
+                appleRow(icon: "archivebox.fill", tint: mint, title: "整库备份与恢复（.zip）", subtitle: "导出全部文件与目录索引，或从历史 .zip 备份包一键还原（自动保留恢复前快照）") {
+                    HStack(spacing: 6) {
+                        appleSecondaryButton("从备份恢复…") {
+                            restoreFullVaultBackup()
+                        }
+                        applePrimaryButton(nav.isExportingBackup ? "打包中…" : "导出备份…") {
+                            exportFullVaultBackup()
+                        }
                     }
                 }
 
@@ -770,6 +775,36 @@ struct VaultBarSettingsView: View {
                 DispatchQueue.main.async {
                     nav.isExportingBackup = false
                     actions.showToast("导出备份失败：\(error.localizedDescription)")
+                }
+            }
+        }
+    }
+
+    private func restoreFullVaultBackup() {
+        let panel = NSOpenPanel()
+        panel.title = "选择要恢复的 Vault 备份压缩包（.zip）"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.zip]
+        guard panel.runModal() == .OK, let srcURL = panel.url else { return }
+
+        let alert = NSAlert()
+        alert.messageText = "确认从备份恢复整个 Vault 文件库？"
+        alert.informativeText = "备份包：\(srcURL.lastPathComponent)\n\n当前文件库会自动先备份到同级 `_pre_restore_` 目录，绝不丢失现有数据。"
+        alert.addButton(withTitle: "确认恢复")
+        alert.addButton(withTitle: "取消")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                let count = try VaultStoreEngine.shared.restoreFromBackupZip(from: srcURL)
+                DispatchQueue.main.async {
+                    actions.showToast("已成功恢复 Vault 备份（共 \(count) 项资产）")
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    actions.showToast("恢复备份失败：\(error.localizedDescription)")
                 }
             }
         }

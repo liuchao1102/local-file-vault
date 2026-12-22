@@ -132,9 +132,22 @@ final class AITokenUsageManager: ObservableObject {
     private var pollingEnabled: Bool = false
     private let workQueue = DispatchQueue(label: "com.vault.bar.aitoken", qos: .utility)
 
+    private static func detectDefaultProvider() -> AIProviderPreset {
+        let fm = FileManager.default
+        let home = fm.homeDirectoryForCurrentUser.path
+        if fm.fileExists(atPath: "\(home)/.claude") { return .claudeLocal }
+        if fm.fileExists(atPath: "\(home)/.codex") { return .codexLocal }
+        if fm.fileExists(atPath: "\(home)/.gemini/antigravity") { return .antigravityLocal }
+        return .deepseekAPI
+    }
+
     init() {
-        let savedProv = UserDefaults.standard.string(forKey: "VaultBarAIProviderV2") ?? AIProviderPreset.antigravityLocal.rawValue
-        self.provider = AIProviderPreset(rawValue: savedProv) ?? .antigravityLocal
+        if let savedProv = UserDefaults.standard.string(forKey: "VaultBarAIProviderV2"),
+           let preset = AIProviderPreset(rawValue: savedProv) {
+            self.provider = preset
+        } else {
+            self.provider = Self.detectDefaultProvider()
+        }
         self.apiKey = UserDefaults.standard.string(forKey: "VaultBarAIApiKey") ?? ""
         self.customEndpoint = UserDefaults.standard.string(forKey: "VaultBarAICustomEndpoint") ?? ""
         self.customJsonPath = UserDefaults.standard.string(forKey: "VaultBarAICustomJsonPath") ?? "data.remaining"

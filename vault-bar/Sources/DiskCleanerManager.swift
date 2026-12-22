@@ -190,13 +190,10 @@ final class DiskCleanerManager: ObservableObject {
                 (
                     "vault_thumbs",
                     "Vault 预览缩略图缓存",
-                    "vault-store/thumbs（可随时自动重建）",
+                    "vault-store/.thumbs（可随时自动重建）",
                     "sparkles.rectangle.stack.fill",
                     "#60A5FA",
-                    [
-                        "\(home)/.gemini/antigravity/scratch/local-file-vault/vault-store/thumbs",
-                        "\(home)/Library/Application Support/Vault 文件库/vault-store/thumbs"
-                    ],
+                    [VaultStoreEngine.shared.thumbsDir],
                     true
                 )
             ]

@@ -32,6 +32,16 @@ final class VaultAPIRouter {
 
         VaultStoreEngine.shared.ensureLoaded()
 
+        // 保险库锁态强制保护：已锁定状态下，除健康探测外所有 /api/* 均返回 423 Locked，杜绝绕过界面直接读取或修改文件
+        if VaultStoreEngine.shared.isVaultLockedCheck?() == true && pathname != "/api/status" {
+            res.sendJSON(status: 423, payload: [
+                "ok": false,
+                "locked": true,
+                "error": "Vault 保险库已锁定，请先在 Vault Bar 中通过身份验证解锁"
+            ])
+            return
+        }
+
         switch (method, pathname) {
         case ("GET", "/api/status"):              handleStatus(res: res)
         case ("GET", "/api/library"):             handleLibrary(res: res)

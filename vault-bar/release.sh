@@ -18,14 +18,27 @@ DIST_DIR="$REPO_DIR/dist"
 ENTITLEMENTS="$ROOT_DIR/VaultBar.entitlements"
 
 SKIP_BUILD=0
+UNIVERSAL=0
 for arg in "$@"; do
   case "$arg" in
     --skip-build) SKIP_BUILD=1 ;;
+    --universal)  UNIVERSAL=1 ;;
   esac
 done
 
 if [ "$SKIP_BUILD" -eq 1 ] && [ -d "$APP_DIR" ]; then
   echo "==> [1/5] Reusing existing Vault Bar.app (--skip-build)..."
+elif [ "$UNIVERSAL" -eq 1 ]; then
+  echo "==> [1/5] Building Universal Binary (arm64 + x86_64) Vault Bar.app..."
+  TMP_BIN_DIR="/tmp/vault-bar-universal-$$"
+  rm -rf "$TMP_BIN_DIR" && mkdir -p "$TMP_BIN_DIR"
+  TARGET_ARCH=arm64 bash "$ROOT_DIR/build.sh" --clean
+  cp "$APP_DIR/Contents/MacOS/VaultBar" "$TMP_BIN_DIR/VaultBar-arm64"
+  TARGET_ARCH=x86_64 bash "$ROOT_DIR/build.sh" --clean
+  cp "$APP_DIR/Contents/MacOS/VaultBar" "$TMP_BIN_DIR/VaultBar-x86_64"
+  lipo -create "$TMP_BIN_DIR/VaultBar-arm64" "$TMP_BIN_DIR/VaultBar-x86_64" -output "$APP_DIR/Contents/MacOS/VaultBar"
+  rm -rf "$TMP_BIN_DIR"
+  file "$APP_DIR/Contents/MacOS/VaultBar"
 else
   echo "==> [1/5] Clean-building pure native Swift Vault Bar.app (zero Node.js runtime)..."
   bash "$ROOT_DIR/build.sh" --clean

@@ -1091,7 +1091,7 @@
       <div class="modal-form-body">
         <div id="folder-parent-pill" class="folder-parent-pill">位置：根目录</div>
         <div class="form-group">
-          <label for="folder-name-input">文件夹名称（支持用 / 一次创建多级，如 测试音频/MP3/男声）</label>
+          <label id="folder-name-label" for="folder-name-input">文件夹名称（支持用 / 一次创建多级，如 资料/照片/2026）</label>
           <input id="folder-name-input" type="text" class="text-input" placeholder="输入名称，将自动生成专属图标与文件夹样式…" autocomplete="off" />
         </div>
         <div class="form-group">
@@ -1130,28 +1130,28 @@
     </div>
   </div>
 
-  <!-- 测试文档映射关联与批次设置弹窗 -->
+  <!-- 文件关联与批次设置弹窗 -->
   <div id="link-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div class="modal-window modal-desktop">
       <div class="modal-header">
         <div>
-          <h3 class="modal-title">测试文档链路映射 &amp; 批次关联</h3>
-          <p id="link-modal-subtitle" class="modal-subtitle">设置同一批次标识或双向关联任意测试计划 / 测试点 / 测试用例 / 测试报告，实现一键互跳。</p>
+          <h3 id="link-modal-title" class="modal-title">文件关联 &amp; 项目批次</h3>
+          <p id="link-modal-subtitle" class="modal-subtitle">设置同一项目/批次标识，或手动双向关联任意相关文件，实现一键互跳。</p>
         </div>
         <button id="btn-close-link-modal" class="icon-btn" type="button" title="关闭">✕</button>
       </div>
 
       <div class="link-suite-box">
         <div class="link-suite-row">
-          <label for="link-suite-input" class="link-suite-label">所属批次 / 需求标识</label>
-          <input id="link-suite-input" type="text" class="text-input" placeholder="如：PC客户端升级二期 或 IndexTTS2.5（同批次文件自动互联）" />
+          <label for="link-suite-input" class="link-suite-label">所属批次 / 项目标识</label>
+          <input id="link-suite-input" type="text" class="text-input" placeholder="如：2026Q4方案 或 项目A（同批次文件自动互联）" />
           <button id="btn-save-link-suite" class="btn btn-primary btn-sm" type="button">保存批次</button>
         </div>
         <div id="link-suite-suggestions" class="link-suite-suggestions"></div>
       </div>
 
       <div class="desktop-toolbar">
-        <input id="link-search-input" type="text" class="text-input" placeholder="搜索文件名、阶段（测试计划/测试点/测试用例/测试报告）以手动关联…" />
+        <input id="link-search-input" type="text" class="text-input" placeholder="搜索文件名或标签以手动建立双向关联…" />
       </div>
 
       <div id="link-candidates-list" class="desktop-list"></div>
@@ -1177,29 +1177,29 @@
       </div>
       <div class="modal-form-body">
         <div id="organize-mode-list" class="organize-mode-list">
-          <button class="organize-mode-card active" type="button" data-organize-mode="format-attr">
+          <button class="organize-mode-card active" type="button" data-organize-mode="format">
             <div class="organize-mode-head">
-              <span class="organize-mode-name">格式 + 男声/女声（性别/场景）多级分类</span>
+              <span class="organize-mode-name">按文件格式自动建子夹</span>
               <span class="organize-mode-tag">推荐</span>
             </div>
-            <div class="organize-mode-desc">音频 → MP3/WAV/M4A/FLAC 下细分「男声 / 女声 / 批测音色 / 边界样本」；图片 → JPG/PNG 下细分「男性 / 女性」；视频 → MP4 下细分「男性 / 女性」。</div>
+            <div class="organize-mode-desc">直接按扩展名创建 MP3、WAV、M4A、FLAC、JPG、PNG、MP4 等格式子文件夹，简洁通用。</div>
           </button>
-          <button class="organize-mode-card" type="button" data-organize-mode="format">
+          <button id="organize-mode-format-attr" class="organize-mode-card" type="button" data-organize-mode="format-attr">
             <div class="organize-mode-head">
-              <span class="organize-mode-name">仅按文件格式建子夹</span>
+              <span class="organize-mode-name">格式 + 属性多级分类</span>
             </div>
-            <div class="organize-mode-desc">直接按扩展名创建 MP3、WAV、M4A、FLAC、JPG、PNG、MP4 等格式子文件夹。</div>
+            <div id="organize-mode-format-attr-desc" class="organize-mode-desc">在格式子目录内进一步按媒体特征自动细分子文件夹（可在偏好设置开启 QA 专家模式启用音色/人像细类）。</div>
           </button>
-          <button class="organize-mode-card" type="button" data-organize-mode="gender">
+          <button id="organize-mode-gender" class="organize-mode-card" type="button" data-organize-mode="gender">
             <div class="organize-mode-head">
-              <span class="organize-mode-name">仅按男声/女声（男性/女性）建子夹</span>
+              <span class="organize-mode-name">按属性特征建子夹</span>
             </div>
-            <div class="organize-mode-desc">直接按声线与人物性别创建「男声 / 女声」或「男性 / 女性」子文件夹。</div>
+            <div class="organize-mode-desc">直接按声音或人像特征自动归类到对应子文件夹。</div>
           </button>
         </div>
       </div>
       <div class="modal-footer">
-        <span class="modal-footer-info">主目录仅保留：测试音频 · 测试图片 · 测试视频</span>
+        <span id="organize-modal-footer-info" class="modal-footer-info">主目录仅保留：音频 · 图片 · 视频</span>
         <div class="modal-footer-actions">
           <button id="btn-cancel-organize-modal" class="btn btn-secondary" type="button">取消</button>
           <button id="btn-confirm-organize-modal" class="btn btn-primary" type="button">立即分类</button>
