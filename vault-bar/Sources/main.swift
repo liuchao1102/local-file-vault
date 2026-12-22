@@ -218,11 +218,20 @@ final class VaultBarAppDelegate: NSObject, NSApplicationDelegate {
             }
             .store(in: &cancellables)
 
-        // 首次安装启动时自动弹出原生权限引导界面，一次性开启全部所需权限
+        // 首次安装启动时弹出轻量 2 步场景化欢迎引导（零权限弹窗轰炸，系统权限延后到实际点击对应功能时按需申请）
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) { [weak self] in
-            PermissionManager.shared.showOnboardingWindowIfNeeded { [weak self] in
-                self?.openPopover()
-            }
+            guard let self = self else { return }
+            WelcomeOnboardingController.shared.showIfNeeded(
+                notch: self.notch,
+                onOpenPermissions: { [weak self] in
+                    PermissionManager.shared.presentOnboardingWindow {
+                        self?.openPopover()
+                    }
+                },
+                onFinished: { [weak self] in
+                    self?.openPopover()
+                }
+            )
         }
     }
 

@@ -22,25 +22,7 @@ fi
 rm -rf "$BUILD_TMP" "$APP_DIR"
 mkdir -p "$BUILD_TMP/AppIcon.iconset" "$CACHE_DIR/obj" "$CACHE_DIR/deps" "$DIST_DIR" \
   "$APP_DIR/Contents/MacOS" \
-  "$APP_DIR/Contents/Resources/runtime" \
-  "$APP_DIR/Contents/Resources/server"
-
-# 优先复用已有内置独立 Node 二进制（供内置 Vault Web Server 使用），其次回退系统 Node
-NODE_SRC=""
-for cand in \
-  "$REPO_DIR/Vault 文件库.app/Contents/Resources/runtime/node" \
-  "$(command -v node 2>/dev/null || true)" \
-  "/opt/homebrew/bin/node" \
-  "/usr/local/bin/node"; do
-  if [ -n "$cand" ] && [ -x "$cand" ]; then
-    NODE_SRC="$(readlink -f "$cand" 2>/dev/null || printf '%s/%s' "$(cd "$(dirname "$cand")" && pwd -P)" "$(basename "$cand")")"
-    break
-  fi
-done
-if [ -z "$NODE_SRC" ]; then
-  echo "ERROR: node runtime not found" >&2
-  exit 1
-fi
+  "$APP_DIR/Contents/Resources/web"
 
 # 1-2/6: 纯原生渲染 1024x1024 图标并用系统 iconutil 打包 .icns（带增量缓存，零 Node 构建依赖）
 CACHED_ICNS="$CACHE_DIR/AppIcon.icns"
@@ -87,6 +69,12 @@ SOURCES=(
   "$ROOT_DIR/Sources/AppLauncherManager.swift"
   "$ROOT_DIR/Sources/VaultWindowController.swift"
   "$ROOT_DIR/Sources/VaultBridge.swift"
+  "$ROOT_DIR/Sources/VaultSecurityManager.swift"
+  "$ROOT_DIR/Sources/VaultHTTPServer.swift"
+  "$ROOT_DIR/Sources/VaultStoreCore.swift"
+  "$ROOT_DIR/Sources/VaultMediaAndOffice.swift"
+  "$ROOT_DIR/Sources/VaultAPIRouter.swift"
+  "$ROOT_DIR/Sources/WelcomeOnboardingView.swift"
   "$ROOT_DIR/Sources/AITokenUsageManager.swift"
   "$ROOT_DIR/Sources/AppPreferencesManager.swift"
   "$ROOT_DIR/Sources/LiquidGlassViews.swift"
@@ -99,6 +87,9 @@ SOURCES=(
   "$ROOT_DIR/Sources/DesktopWidgetManager.swift"
   "$ROOT_DIR/Sources/DesktopWidgetViews.swift"
   "$ROOT_DIR/Sources/PopoverView.swift"
+  "$ROOT_DIR/Sources/PopoverModals.swift"
+  "$ROOT_DIR/Sources/PopoverTabsPrimary.swift"
+  "$ROOT_DIR/Sources/PopoverTabsSystem.swift"
   "$ROOT_DIR/Sources/SettingsView.swift"
   "$ROOT_DIR/Sources/main.swift"
 )
@@ -118,6 +109,7 @@ FRAMEWORKS=(
   -framework CoreMedia
   -framework Network
   -framework CryptoKit
+  -framework LocalAuthentication
   -framework IOKit
   -framework ApplicationServices
   -framework CoreLocation
@@ -161,12 +153,10 @@ swiftc -O -incremental -module-name VaultBar \
   "${FRAMEWORKS[@]}" \
   -o "$APP_DIR/Contents/MacOS/VaultBar"
 
-echo "4/6 Bundling self-contained Node.js runtime & full Vault server assets..."
-cp "$NODE_SRC" "$APP_DIR/Contents/Resources/runtime/node"
-chmod +x "$APP_DIR/Contents/Resources/runtime/node"
-for f in server.js index.html styles.css app.js vault-import.js package.json README.md; do
+echo "4/6 Bundling static 3D Vault Web UI assets (zero Node.js runtime, pure native Swift HTTP server)..."
+for f in index.html styles.css app.js; do
   if [ -f "$REPO_DIR/$f" ]; then
-    cp "$REPO_DIR/$f" "$APP_DIR/Contents/Resources/server/$f"
+    cp "$REPO_DIR/$f" "$APP_DIR/Contents/Resources/web/$f"
   fi
 done
 

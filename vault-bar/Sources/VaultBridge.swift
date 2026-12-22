@@ -34,10 +34,15 @@ final class VaultBridge: ObservableObject {
 
     private var candidateStoreDirs: [String] {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        return [
-            "\(home)/.gemini/antigravity/scratch/local-file-vault/vault-store",
-            "\(home)/Library/Application Support/Vault 文件库/vault-store"
-        ]
+        let active = VaultStoreEngine.shared.storeDir
+        var list = [active]
+        for p in [
+            "\(home)/Library/Application Support/Vault 文件库/vault-store",
+            "\(home)/.gemini/antigravity/scratch/local-file-vault/vault-store"
+        ] where !list.contains(p) {
+            list.append(p)
+        }
+        return list
     }
 
     func refresh() {
@@ -229,7 +234,7 @@ final class VaultBridge: ObservableObject {
             _ = bootSem.wait(timeout: .now() + 8)
 
             guard let url = URL(string: "\(self.baseURL)/api/import-apps"),
-                  let payload = try? JSONSerialization.data(withJSONObject: ["paths": [appPath]]) else {
+                  let payload = try? JSONSerialization.data(withJSONObject: ["appPaths": [appPath]]) else {
                 if !wasWindowOpen { VaultWindowController.shared.shutdownOwnedServerIfWindowClosed() }
                 DispatchQueue.main.async { completion("添加到 Vault 失败") }
                 return
@@ -396,7 +401,7 @@ final class VaultBridge: ObservableObject {
 
     private func importAppSync(appPath: String) -> Bool {
         guard let url = URL(string: "\(baseURL)/api/import-apps"),
-              let payload = try? JSONSerialization.data(withJSONObject: ["paths": [appPath]]) else { return false }
+              let payload = try? JSONSerialization.data(withJSONObject: ["appPaths": [appPath]]) else { return false }
         var req = URLRequest(url: url, timeoutInterval: 15)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")

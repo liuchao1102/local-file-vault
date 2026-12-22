@@ -1055,6 +1055,7 @@ final class DynamicNotchManager: ObservableObject {
 
     private func tickFullscreenAndMenuDodge() {
         guard presentationMode == .notch else { return }
+        let autoHideFS = AppPreferencesManager.shared.autoHideNotchInFullScreen
         for scr in NSScreen.screens {
             let key = screenKey(for: scr)
             guard let p = panelsByScreen[key] else { continue }
@@ -1064,7 +1065,8 @@ final class DynamicNotchManager: ObservableObject {
             let menuBarVisibleSpace = scr.frame.maxY - scr.visibleFrame.maxY
             // 未开启「显示器具有单独的空间」时，副屏本来就没有系统菜单栏（menuBarVisibleSpace 恒为 0），不可误判为全屏
             let screenShouldHaveMenuBar = (scr == NSScreen.screens.first) || NSScreen.screensHaveSeparateSpaces
-            let inFullscreen = screenShouldHaveMenuBar && (menuBarVisibleSpace < 2.0) && (screenNotchWidth(scr) == 0)
+            // 全屏自动隐藏同时覆盖刘海屏与非刘海屏（看全屏视频/PPT/游戏时绝不遮挡画面）
+            let inFullscreen = autoHideFS && screenShouldHaveMenuBar && (menuBarVisibleSpace < 2.0)
             let wasHidden = hiddenFullscreenScreens.contains(key)
             if inFullscreen != wasHidden {
                 if inFullscreen {

@@ -40,7 +40,6 @@ final class VaultWindowController: NSObject, NSWindowDelegate, WKUIDelegate, WKN
     private var previewWebView: WKWebView?
     private var previewBackdropView: NSVisualEffectView?
     private var previewToolbar: NSToolbar?
-    private var serverProcess: Process?
     private var serverOwnedByApp = false
     private var mainMenuInstalled = false
     var onWindowClosed: (() -> Void)?
@@ -54,58 +53,64 @@ final class VaultWindowController: NSObject, NSWindowDelegate, WKUIDelegate, WKN
     private let launchURLString = "http://127.0.0.1:7788/?app=1"
 
     func openVaultWindow() {
-        DispatchQueue.main.async {
-            // 临时切换为常规窗口模式以完整支持 Cmd+C/V/W/全屏 与原生菜单栏；关闭主窗口后自动回归纯顶栏极低内存模式
-            NSApp.setActivationPolicy(.regular)
-            self.installMainMenuIfNeeded()
+        VaultSecurityManager.shared.authenticateIfNeeded(reason: "验证身份以打开 Vault 文件库") { [weak self] ok in
+            guard ok, let self = self else { return }
+            DispatchQueue.main.async {
+                // 临时切换为常规窗口模式以完整支持 Cmd+C/V/W/全屏 与原生菜单栏；关闭主窗口后自动回归纯顶栏极低内存模式
+                NSApp.setActivationPolicy(.regular)
+                self.installMainMenuIfNeeded()
 
-            if let win = self.window {
-                win.makeKeyAndOrderFront(nil)
-                win.positionTrafficLights()
-                NSApp.activate(ignoringOtherApps: true)
-                return
+                if let win = self.window {
+                    win.makeKeyAndOrderFront(nil)
+                    win.positionTrafficLights()
+                    NSApp.activate(ignoringOtherApps: true)
+                    return
+                }
+
+                self.createAndShowWindow()
+                self.bootServerAndLoad()
             }
-
-            self.createAndShowWindow()
-            self.bootServerAndLoad()
         }
     }
 
     /// 独立弹出 Vault 单文件预览/编辑页（不打开 3D Vault 主界面；复用窗口 0ms 切换文件，关闭即释放 WebContent 与本地服务）
     func openStandalonePreview(itemId: String, title: String) {
-        DispatchQueue.main.async { [weak self] in
-            guard let self = self else { return }
-            NSApp.setActivationPolicy(.regular)
-            self.installMainMenuIfNeeded()
+        VaultSecurityManager.shared.authenticateIfNeeded(reason: "验证身份以预览「\(title)」") { [weak self] ok in
+            guard ok, let self = self else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self else { return }
+                NSApp.setActivationPolicy(.regular)
+                self.installMainMenuIfNeeded()
 
-            let encodedId = itemId.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? itemId
-            let targetURLStr = "\(self.baseURLString)/?app=1&standalonePreview=\(encodedId)"
+                let encodedId = itemId.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? itemId
+                let targetURLStr = "\(self.baseURLString)/?app=1&standalonePreview=\(encodedId)"
 
-            if let pWin = self.previewWindow, let pWv = self.previewWebView {
-                pWin.makeKeyAndOrderFront(nil)
-                pWin.positionTrafficLights()
-                NSApp.activate(ignoringOtherApps: true)
-                let escaped = itemId
-                    .replacingOccurrences(of: "\\", with: "\\\\")
-                    .replacingOccurrences(of: "'", with: "\\'")
-                pWv.evaluateJavaScript("if (typeof window.vaultOpenStandalonePreview === 'function') { window.vaultOpenStandalonePreview('\(escaped)'); true; } else { false; }") { ok, err in
-                    if err != nil || (ok as? Bool) != true, let url = URL(string: targetURLStr) {
-                        DispatchQueue.main.async {
-                            pWv.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
+                if let pWin = self.previewWindow, let pWv = self.previewWebView {
+                    pWin.makeKeyAndOrderFront(nil)
+                    pWin.positionTrafficLights()
+                    NSApp.activate(ignoringOtherApps: true)
+                    let escaped = itemId
+                        .replacingOccurrences(of: "\\", with: "\\\\")
+                        .replacingOccurrences(of: "'", with: "\\'")
+                    pWv.evaluateJavaScript("if (typeof window.vaultOpenStandalonePreview === 'function') { window.vaultOpenStandalonePreview('\(escaped)'); true; } else { false; }") { ok, err in
+                        if err != nil || (ok as? Bool) != true, let url = URL(string: targetURLStr) {
+                            DispatchQueue.main.async {
+                                pWv.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
+                            }
                         }
                     }
+                    return
                 }
-                return
-            }
 
-            self.createAndShowStandalonePreviewWindow()
-            self.ensureServerRunning { [weak self] ok in
-                DispatchQueue.main.async {
-                    guard let self = self, let pWv = self.previewWebView else { return }
-                    if ok, let url = URL(string: targetURLStr) {
-                        pWv.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
-                    } else {
-                        pWv.loadHTMLString("<html><body style='background:#0b0d12;color:#f5f5f7;font-family:-apple-system;display:flex;align-items:center;justify-content:center;height:100vh'>无法启动本地 Vault 预览服务，请检查端口 7788。</body></html>", baseURL: nil)
+                self.createAndShowStandalonePreviewWindow()
+                self.ensureServerRunning { [weak self] ok in
+                    DispatchQueue.main.async {
+                        guard let self = self, let pWv = self.previewWebView else { return }
+                        if ok, let url = URL(string: targetURLStr) {
+                            pWv.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
+                        } else {
+                            pWv.loadHTMLString("<html><body style='background:#0b0d12;color:#f5f5f7;font-family:-apple-system;display:flex;align-items:center;justify-content:center;height:100vh'>无法启动本地 Vault 预览服务，请检查端口 7788。</body></html>", baseURL: nil)
+                        }
                     }
                 }
             }
@@ -191,12 +196,20 @@ final class VaultWindowController: NSObject, NSWindowDelegate, WKUIDelegate, WKN
     }
 
     func ensureServerRunning(completion: @escaping (Bool) -> Void) {
-        checkServerAlive { [weak self] alive in
-            if alive {
+        if VaultHTTPServer.shared.isRunning {
+            completion(true)
+            return
+        }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            if VaultHTTPServer.shared.start() {
+                DispatchQueue.main.async { self?.serverOwnedByApp = true }
                 completion(true)
                 return
             }
-            self?.startServerBackground(completion: completion)
+            // 若端口 7788 已被外部手动启动的服务占用，检测其健康后复用
+            self?.checkServerAlive { alive in
+                completion(alive)
+            }
         }
     }
 
@@ -211,38 +224,14 @@ final class VaultWindowController: NSObject, NSWindowDelegate, WKUIDelegate, WKN
         }
     }
 
-    /// 彻底关闭本地 :7788 Node 服务（包含本实例启动的进程及任何残留的 Vault Bar 孤儿 node 进程）
+    /// 彻底关闭进程内原生 Swift :7788 服务（自动原子落盘索引并释放监听句柄）
     private func shutdownServerCompletely() {
-        let ownedProc = serverProcess
         let owned = serverOwnedByApp
-        serverProcess = nil
         serverOwnedByApp = false
 
         DispatchQueue.global(qos: .utility).async {
-            if owned, let proc = ownedProc, proc.isRunning {
-                let pid = proc.processIdentifier
-                proc.terminate()
-                let deadline = Date().addingTimeInterval(0.45)
-                while proc.isRunning && Date() < deadline {
-                    Thread.sleep(forTimeInterval: 0.04)
-                }
-                if proc.isRunning {
-                    kill(pid, SIGKILL)
-                }
-            }
-
-            // 兜底检查 7788 监听进程：仅当确认属于 Vault Bar / local-file-vault 的 node 服务时才清理，绝不误杀其他进程
-            let lsofOut = ShellRunner.run("/usr/sbin/lsof", args: ["-nP", "-iTCP:7788", "-sTCP:LISTEN", "-t"], timeout: 1.5)
-            let pids = lsofOut.split(whereSeparator: \.isNewline).compactMap { Int32($0.trimmingCharacters(in: .whitespaces)) }
-            for pid in pids where pid > 1 {
-                let cmd = ShellRunner.run("/bin/ps", args: ["-p", "\(pid)", "-o", "command="], timeout: 1.5)
-                if cmd.contains("Vault Bar.app") || (cmd.contains("local-file-vault") && cmd.contains("server.js")) || cmd.contains("Resources/server/server.js") {
-                    kill(pid, SIGTERM)
-                    usleep(180_000)
-                    if kill(pid, 0) == 0 {
-                        kill(pid, SIGKILL)
-                    }
-                }
+            if owned || VaultHTTPServer.shared.isRunning {
+                VaultHTTPServer.shared.stop()
             }
             malloc_zone_pressure_relief(nil, 0)
         }
@@ -300,6 +289,7 @@ final class VaultWindowController: NSObject, NSWindowDelegate, WKUIDelegate, WKN
         // 仅当主窗口与独立预览窗都已关闭时，才关停 :7788 服务并切回纯顶栏极低内存模式
         if window == nil && previewWindow == nil {
             shutdownServerCompletely()
+            VaultSecurityManager.shared.handleVaultWindowsAllClosed()
             onWindowClosed?()
 
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
@@ -617,7 +607,7 @@ final class VaultWindowController: NSObject, NSWindowDelegate, WKUIDelegate, WKN
         completionHandler(alert.runModal() == .alertFirstButtonReturn)
     }
 
-    // MARK: - Bundled Server Management
+    // MARK: - In-Process Native Swift Server Management
     private func loadBootPlaceholder(in wv: WKWebView) {
         let html = """
         <!DOCTYPE html><html><head><meta charset="utf-8"><style>
@@ -627,45 +617,6 @@ final class VaultWindowController: NSObject, NSWindowDelegate, WKUIDelegate, WKN
         </style></head><body><div class="ring"></div></body></html>
         """
         wv.loadHTMLString(html, baseURL: nil)
-    }
-
-    private func resolveServerScript() -> (path: String, isBundled: Bool)? {
-        let fm = FileManager.default
-        let bundleParent = URL(fileURLWithPath: Bundle.main.bundlePath).deletingLastPathComponent().path
-        let grandParent = URL(fileURLWithPath: bundleParent).deletingLastPathComponent().path
-        var external: [String] = []
-        if let envDir = ProcessInfo.processInfo.environment["VAULT_PROJECT_DIR"], !envDir.isEmpty {
-            external.append((envDir as NSString).appendingPathComponent("server.js"))
-        }
-        external.append((bundleParent as NSString).appendingPathComponent("server.js"))
-        external.append((grandParent as NSString).appendingPathComponent("server.js"))
-        for p in external where fm.fileExists(atPath: p) {
-            return (p, false)
-        }
-        if let resPath = Bundle.main.resourcePath {
-            let bundled = (resPath as NSString).appendingPathComponent("server/server.js")
-            if fm.fileExists(atPath: bundled) { return (bundled, true) }
-        }
-        return nil
-    }
-
-    private func resolveNodeBinary() -> String? {
-        let fm = FileManager.default
-        var candidates: [String] = []
-        if let resPath = Bundle.main.resourcePath {
-            candidates.append((resPath as NSString).appendingPathComponent("runtime/node"))
-        }
-        let home = NSHomeDirectory()
-        candidates.append(contentsOf: [
-            home + "/.local/bin/node",
-            "/opt/homebrew/bin/node",
-            "/usr/local/bin/node",
-            "/usr/bin/node"
-        ])
-        for p in candidates where fm.isExecutableFile(atPath: p) {
-            return p
-        }
-        return nil
     }
 
     private func checkServerAlive(completion: @escaping (Bool) -> Void) {
@@ -689,60 +640,6 @@ final class VaultWindowController: NSObject, NSWindowDelegate, WKUIDelegate, WKN
                     wv.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
                 } else {
                     wv.loadHTMLString("<html><body style='background:#0b0d12;color:#f5f5f7;font-family:-apple-system;display:flex;align-items:center;justify-content:center;height:100vh'>启动本地 Vault 服务失败，请检查端口 7788。</body></html>", baseURL: nil)
-                }
-            }
-        }
-    }
-
-    private func startServerBackground(completion: @escaping (Bool) -> Void) {
-        guard let resolved = resolveServerScript(), let nodePath = resolveNodeBinary() else {
-            completion(false)
-            return
-        }
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: nodePath)
-        proc.arguments = ["--max-old-space-size=128", "--optimize-for-size", "--no-compilation-cache", resolved.path]
-        proc.currentDirectoryURL = URL(fileURLWithPath: resolved.path).deletingLastPathComponent()
-
-        var env = ProcessInfo.processInfo.environment
-        let existingPath = env["PATH"] ?? "/usr/bin:/bin"
-        env["PATH"] = "\(NSHomeDirectory())/.local/bin:/opt/homebrew/bin:/usr/local/bin:\(existingPath)"
-        if resolved.isBundled && (env["VAULT_STORE_DIR"] == nil || env["VAULT_STORE_DIR"]!.isEmpty) {
-            let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            let storeURL = (appSupport ?? URL(fileURLWithPath: NSHomeDirectory() + "/Library/Application Support"))
-                .appendingPathComponent("Vault 文件库", isDirectory: true)
-                .appendingPathComponent("vault-store", isDirectory: true)
-            try? FileManager.default.createDirectory(at: storeURL, withIntermediateDirectories: true)
-            env["VAULT_STORE_DIR"] = storeURL.path
-        }
-        proc.environment = env
-
-        let logURL = URL(fileURLWithPath: "/tmp/vault-bar-server.log")
-        FileManager.default.createFile(atPath: logURL.path, contents: nil, attributes: nil)
-        if let handle = try? FileHandle(forWritingTo: logURL) {
-            handle.seekToEndOfFile()
-            proc.standardOutput = handle
-            proc.standardError = handle
-        }
-
-        do {
-            try proc.run()
-            self.serverProcess = proc
-            self.serverOwnedByApp = true
-            pollReady(attemptsLeft: 50, completion: completion)
-        } catch {
-            completion(false)
-        }
-    }
-
-    private func pollReady(attemptsLeft: Int, completion: @escaping (Bool) -> Void) {
-        guard attemptsLeft > 0 else { completion(false); return }
-        checkServerAlive { [weak self] alive in
-            if alive {
-                completion(true)
-            } else {
-                DispatchQueue.global().asyncAfter(deadline: .now() + 0.15) {
-                    self?.pollReady(attemptsLeft: attemptsLeft - 1, completion: completion)
                 }
             }
         }

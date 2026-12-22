@@ -336,12 +336,22 @@ final class AppPreferencesManager: ObservableObject {
         didSet { UserDefaults.standard.set(notchBtStyle.rawValue, forKey: "VBPrefNotchBtStyle") }
     }
 
-    // 6. 快捷视觉细节选项
+    // 6. 快捷视觉细节与公开发布模式选项
     @Published var showNotchMusicTitle: Bool {
         didSet { UserDefaults.standard.set(showNotchMusicTitle, forKey: "VBPrefShowNotchMusicTitle") }
     }
     @Published var widgetHoverControlsOnly: Bool {
         didSet { UserDefaults.standard.set(widgetHoverControlsOnly, forKey: "VBPrefWidgetHoverControlsOnly") }
+    }
+    @Published var autoHideNotchInFullScreen: Bool {
+        didSet { UserDefaults.standard.set(autoHideNotchInFullScreen, forKey: "VBPrefAutoHideNotchFS") }
+    }
+    /// QA 专家模式（默认关闭：面向通用 Mac 用户显示简洁「音频/图片/视频」分类；开启后启用 4 阶段测试链路与测试样本自动归类）
+    @Published var qaExpertMode: Bool {
+        didSet { UserDefaults.standard.set(qaExpertMode, forKey: "VBPrefQAExpertMode") }
+    }
+    @Published var hasCompletedWelcomeOnboarding: Bool {
+        didSet { UserDefaults.standard.set(hasCompletedWelcomeOnboarding, forKey: "VBPrefWelcomeOnboardingV3") }
     }
 
     private static func loadBool(_ key: String, defaultValue: Bool) -> Bool {
@@ -385,6 +395,27 @@ final class AppPreferencesManager: ObservableObject {
 
         self.showNotchMusicTitle = Self.loadBool("VBPrefShowNotchMusicTitle", defaultValue: true)
         self.widgetHoverControlsOnly = Self.loadBool("VBPrefWidgetHoverControlsOnly", defaultValue: true)
+        self.autoHideNotchInFullScreen = Self.loadBool("VBPrefAutoHideNotchFS", defaultValue: true)
+        self.qaExpertMode = Self.loadBool("VBPrefQAExpertMode", defaultValue: false)
+        // 老用户平滑升级不打扰；全新安装默认弹出 2 步场景化欢迎引导
+        let hasExistingSetup = UserDefaults.standard.object(forKey: "VBPrefUIThemeV3") != nil
+            || UserDefaults.standard.bool(forKey: "VaultBarOnboardingCompleted_v2")
+        self.hasCompletedWelcomeOnboarding = Self.loadBool("VBPrefWelcomeOnboardingV3", defaultValue: hasExistingSetup)
+    }
+
+    /// 首次启动「极简开箱」默认预设（清爽不压迫，只露出最核心入口）
+    func applyMinimalStarterPreset() {
+        showOverviewMusic = true
+        showOverviewTelemetry = true
+        showOverviewScreenTools = true
+        showOverviewControlCenter = true
+        showOverviewWellness = false
+        showTabApps = false
+        showTabCleaner = false
+        showTabClipboard = true
+        showTabVault = true
+        showTabProcesses = false
+        showTabTools = false
     }
 
     func applyCompactPreset() {
@@ -439,6 +470,8 @@ final class AppPreferencesManager: ObservableObject {
         notchBtStyle = .dotKnobArc
         showNotchMusicTitle = true
         widgetHoverControlsOnly = true
+        autoHideNotchInFullScreen = true
+        qaExpertMode = false
         applyFullPreset()
     }
 }

@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import Darwin
+import UniformTypeIdentifiers
 
 enum SettingsSection: String, CaseIterable, Identifiable {
     case general    = "general"
@@ -65,6 +66,8 @@ enum SettingsSection: String, CaseIterable, Identifiable {
 final class SettingsNavState: ObservableObject {
     @Published var selectedSection: SettingsSection = .general
     @Published var hoveredSection: SettingsSection? = nil
+    @Published var currentStorePathDisplay: String = VaultStoreEngine.shared.formatLocalDisplayPath(VaultStoreEngine.shared.storeDir)
+    @Published var isExportingBackup: Bool = false
 }
 
 /// 原生 macOS 侧边栏毛玻璃材质（与系统设置左侧边栏 100% 同源）
@@ -183,6 +186,7 @@ struct VaultBarSettingsView: View {
     @ObservedObject var updater: AppUpdaterManager
     @ObservedObject var uiState: PopoverUIState
     @ObservedObject var shortcuts: GlobalShortcutManager = .shared
+    @ObservedObject var vaultSec: VaultSecurityManager = .shared
     var onStatusModeChanged: (StatusDisplayMode) -> Void
     var onOpenPermissions: () -> Void
 
@@ -629,6 +633,143 @@ struct VaultBarSettingsView: View {
                             updater.checkForUpdates(silent: false)
                         }
                     }
+                }
+            }
+
+            appleGroup(header: "Vault 保险库安全、存储与备份") {
+                appleRow(
+                    icon: "lock.shield.fill",
+                    tint: Color(red: 0.34, green: 0.44, blue: 0.96),
+                    title: "保险库隐私锁（\(vaultSec.biometryDisplayName)）",
+                    subtitle: vaultSec.isLockEnabled ? "已开启 · 打开 3D Vault 或单文件预览需验证身份" : "开启后需通过 \(vaultSec.biometryDisplayName) 验证才能访问文件库"
+                ) {
+                    appleCapsuleToggle(isOn: Binding(
+                        get: { vaultSec.isLockEnabled },
+                        set: { wantOn in
+                            vaultSec.setLockEnabledWithVerification(wantOn) { ok in
+                                if ok {
+                                    actions.showToast(wantOn ? "已开启 Vault 保险库隐私锁" : "已关闭 Vault 保险库隐私锁")
+                                }
+                            }
+                        }
+                    ))
+                }
+
+                if vaultSec.isLockEnabled {
+                    rowDivider
+                    appleRow(icon: "timer", tint: amber, title: "自动重新锁定", subtitle: "关闭 Vault 窗口后何时要求再次验证身份") {
+                        Picker("", selection: $vaultSec.autoLockMinutes) {
+                            Text("关窗即锁").tag(0)
+                            Text("5 分钟").tag(5)
+                            Text("15 分钟").tag(15)
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .frame(width: 210)
+                    }
+                }
+
+                rowDivider
+                appleRow(icon: "externaldrive.fill", tint: appleBlue, title: "Vault 存储目录", subtitle: nav.currentStorePathDisplay) {
+                    HStack(spacing: 6) {
+                        appleSecondaryButton("更改目录…") {
+                            chooseCustomVaultStoreDir()
+                        }
+                        if UserDefaults.standard.string(forKey: VaultStoreEngine.customStoreDirDefaultsKey) != nil {
+                            appleSecondaryButton("恢复默认") {
+                                VaultStoreEngine.shared.resetStoreDirectoryToDefault()
+                                nav.currentStorePathDisplay = VaultStoreEngine.shared.formatLocalDisplayPath(VaultStoreEngine.shared.storeDir)
+                                actions.showToast("已恢复默认 Vault 存储目录")
+                            }
+                        }
+                    }
+                }
+
+                rowDivider
+                appleRow(icon: "archivebox.fill", tint: mint, title: "一键整库备份（.zip）", subtitle: "打包导出全部文件、文件夹结构与版本索引（不含可重建缩略图缓存）") {
+                    applePrimaryButton(nav.isExportingBackup ? "打包中…" : "导出备份…") {
+                        exportFullVaultBackup()
+                    }
+                }
+
+                rowDivider
+                appleToggleRow(
+                    icon: "checklist",
+                    tint: Color(red: 0.68, green: 0.34, blue: 0.94),
+                    title: "QA 测试专家模式",
+                    subtitle: "默认关闭（通用文件按格式简洁分类）；开启后启用 4 阶段测试文档链路与测试样本自动归类",
+                    isOn: $prefs.qaExpertMode
+                )
+
+                rowDivider
+                appleRow(icon: "hand.wave.fill", tint: appleBlue, title: "新手场景引导", subtitle: "重新按使用场景一键挑选精简功能模块") {
+                    appleSecondaryButton("重新运行引导") {
+                        WelcomeOnboardingController.shared.present(
+                            notch: notch,
+                            onOpenPermissions: onOpenPermissions,
+                            onFinished: {}
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private func chooseCustomVaultStoreDir() {
+        let panel = NSOpenPanel()
+        panel.title = "选择 Vault 文件库存储目录（支持 iCloud Drive 或外置硬盘）"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+
+        let alert = NSAlert()
+        alert.messageText = "迁移现有 Vault 文件到新目录？"
+        alert.informativeText = "新目录：\(url.path)\n\n选择「迁移现有文件」将安全复制当前文件库到新目录（保留原目录不删除）；选择「直接切换」则直接读取新目录。"
+        alert.addButton(withTitle: "迁移现有文件")
+        alert.addButton(withTitle: "直接切换")
+        alert.addButton(withTitle: "取消")
+        let resp = alert.runModal()
+        guard resp != .alertThirdButtonReturn else { return }
+        let migrate = (resp == .alertFirstButtonReturn)
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                try VaultStoreEngine.shared.switchStoreDirectory(to: url.path, migrateExisting: migrate)
+                DispatchQueue.main.async {
+                    nav.currentStorePathDisplay = VaultStoreEngine.shared.formatLocalDisplayPath(VaultStoreEngine.shared.storeDir)
+                    actions.showToast(migrate ? "已迁移并切换 Vault 存储目录" : "已切换 Vault 存储目录")
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    actions.showToast("切换存储目录失败：\(error.localizedDescription)")
+                }
+            }
+        }
+    }
+
+    private func exportFullVaultBackup() {
+        guard !nav.isExportingBackup else { return }
+        let panel = NSSavePanel()
+        panel.title = "导出完整 Vault 文件库备份"
+        panel.nameFieldStringValue = "Vault_Backup_\(VaultStoreEngine.formatDateCompact()).zip"
+        panel.allowedContentTypes = [.zip]
+        guard panel.runModal() == .OK, let destURL = panel.url else { return }
+
+        nav.isExportingBackup = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                let bytes = try VaultStoreEngine.shared.exportFullBackupZip(to: destURL)
+                DispatchQueue.main.async {
+                    nav.isExportingBackup = false
+                    actions.showToast("已导出完整备份（\(SystemMonitor.formatBytes(bytes))）")
+                    NSWorkspace.shared.activateFileViewerSelecting([destURL])
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    nav.isExportingBackup = false
+                    actions.showToast("导出备份失败：\(error.localizedDescription)")
                 }
             }
         }
@@ -1252,6 +1393,8 @@ struct VaultBarSettingsView: View {
                 appleToggleRow(icon: "music.note", tint: .pink, title: "播放音乐时在封面后显示歌名", subtitle: "锁定灵动岛长度不变，歌名清晰展示", isOn: $prefs.showNotchMusicTitle)
                 rowDivider
                 appleToggleRow(icon: "cursorarrow.motionlines", tint: amber, title: "悬停自动展开", subtitle: "关闭后仅单击展开，避免路过误触", isOn: $notch.hoverToExpand)
+                rowDivider
+                appleToggleRow(icon: "rectangle.inset.filled.and.person.filled", tint: appleBlue, title: "全屏应用自动隐藏", subtitle: "全屏观看视频、演示 PPT 或游戏时自动隐身，绝不遮挡画面（覆盖刘海屏与外接屏）", isOn: $prefs.autoHideNotchInFullScreen)
                 rowDivider
                 appleRow(icon: "arrow.counterclockwise", tint: .secondary, title: "快捷复位", subtitle: "恢复默认 196×34 尺寸或顶部居中位置") {
                     HStack(spacing: 8) {
