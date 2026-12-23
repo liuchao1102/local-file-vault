@@ -4,22 +4,25 @@ import SwiftUI
 import Darwin
 
 enum DesktopWidgetSize: String, CaseIterable, Codable, Identifiable {
-    case small = "small"
-    case large = "large"
+    case small  = "small"
+    case medium = "medium"
+    case large  = "large"
 
     var id: String { rawValue }
 
     var shortTitle: String {
         switch self {
-        case .small: return "小"
-        case .large: return "大"
+        case .small:  return "小"
+        case .medium: return "中"
+        case .large:  return "大"
         }
     }
 
     var title: String {
         switch self {
-        case .small: return "小尺寸 1×1"
-        case .large: return "大尺寸"
+        case .small:  return "小尺寸 1×1"
+        case .medium: return "中尺寸"
+        case .large:  return "大尺寸"
         }
     }
 }
@@ -133,16 +136,36 @@ enum DesktopWidgetKind: String, CaseIterable, Identifiable, Codable {
         self != .clipboard
     }
 
+    /// 仅音乐播放器支持「小 / 中 / 大」三档尺寸，其余小组件维持「小 / 大」两档
+    var supportedSizes: [DesktopWidgetSize] {
+        self == .music ? [.small, .medium, .large] : [.small, .large]
+    }
+
+    var defaultWidgetSize: DesktopWidgetSize {
+        self == .music ? .medium : .large
+    }
+
+    func normalizedSize(_ size: DesktopWidgetSize) -> DesktopWidgetSize {
+        if supportedSizes.contains(size) { return size }
+        return size == .medium ? .large : .small
+    }
+
     var defaultSize: NSSize {
-        size(for: .large)
+        size(for: defaultWidgetSize)
     }
 
     func size(for widgetSize: DesktopWidgetSize) -> NSSize {
-        switch widgetSize {
+        let resolved = normalizedSize(widgetSize)
+        switch resolved {
         case .small:
-            // Apple WidgetKit 官方 1:2 Bento 网格规范：2×小(180) + 16pt 间距 = 大(376)，左右边缘严丝合缝对齐
+            // Apple WidgetKit 官方 1:2 Bento 网格规范：2×小(180) + 16pt 间距 = 376，左右边缘严丝合缝对齐
             return NSSize(width: 180, height: 180)
+        case .medium:
+            return NSSize(width: 376, height: 180)
         case .large:
+            if self == .music {
+                return NSSize(width: 476, height: 332)
+            }
             return NSSize(width: 376, height: 180)
         }
     }
@@ -161,14 +184,14 @@ struct DesktopWidgetConfig: Codable, Equatable {
         case kind, x, y, pinnedOnTop, locked, opacity, widgetSize
     }
 
-    init(kind: DesktopWidgetKind, x: Double, y: Double, pinnedOnTop: Bool = false, locked: Bool = false, opacity: Double = 0.96, widgetSize: DesktopWidgetSize = .large) {
+    init(kind: DesktopWidgetKind, x: Double, y: Double, pinnedOnTop: Bool = false, locked: Bool = false, opacity: Double = 0.96, widgetSize: DesktopWidgetSize? = nil) {
         self.kind = kind
         self.x = x
         self.y = y
         self.pinnedOnTop = pinnedOnTop
         self.locked = locked
         self.opacity = opacity
-        self.widgetSize = widgetSize
+        self.widgetSize = kind.normalizedSize(widgetSize ?? kind.defaultWidgetSize)
     }
 
     init(from decoder: Decoder) throws {
@@ -179,7 +202,8 @@ struct DesktopWidgetConfig: Codable, Equatable {
         self.pinnedOnTop = try c.decodeIfPresent(Bool.self, forKey: .pinnedOnTop) ?? false
         self.locked = try c.decodeIfPresent(Bool.self, forKey: .locked) ?? false
         self.opacity = try c.decodeIfPresent(Double.self, forKey: .opacity) ?? 0.96
-        self.widgetSize = try c.decodeIfPresent(DesktopWidgetSize.self, forKey: .widgetSize) ?? .large
+        let decodedSize = try c.decodeIfPresent(DesktopWidgetSize.self, forKey: .widgetSize) ?? self.kind.defaultWidgetSize
+        self.widgetSize = self.kind.normalizedSize(decodedSize)
     }
 }
 
@@ -324,6 +348,11 @@ final class DesktopWidgetPanel: NSPanel {
             let downScreen = NSEvent.mouseLocation
             let downInWindow = event.locationInWindow
             let inSlider = isInSliderZone?(downInWindow, frame.size) ?? false
+            if inSlider {
+                // 滑块与波形进度条热区直接原生透传给 SwiftUI（杜绝 0.20s 拦截吞掉单击或误触发窗口拖动）
+                super.sendEvent(event)
+                return
+            }
 
             let holdDeadline = Date(timeIntervalSinceNow: 0.20)
             var startedPanelDrag = false
@@ -661,7 +690,9 @@ final class DesktopWidgetManager: ObservableObject {
         guard sHost.supportsStacking && tHost.supportsStacking else { return false }
         guard activeKinds.contains(sHost), activeKinds.contains(tHost) else { return false }
         guard panels[tHost] != nil else { return false }
-        return widgetSize(for: sHost) == widgetSize(for: tHost)
+        let sSz = effectiveSize(for: sHost, widgetSize: widgetSize(for: sHost))
+        let tSz = effectiveSize(for: tHost, widgetSize: widgetSize(for: tHost))
+        return abs(sSz.width - tSz.width) < 1 && abs(sSz.height - tSz.height) < 1
     }
 
     func stackableTargets(for source: DesktopWidgetKind) -> [DesktopWidgetKind] {
@@ -767,7 +798,7 @@ final class DesktopWidgetManager: ObservableObject {
             newHostCfg.pinnedOnTop = oldCfg.pinnedOnTop
             newHostCfg.locked = oldCfg.locked
             newHostCfg.opacity = oldCfg.opacity
-            newHostCfg.widgetSize = oldCfg.widgetSize
+            newHostCfg.widgetSize = newHost.normalizedSize(oldCfg.widgetSize)
             configs[newHost] = newHostCfg
             if members.count >= 2 {
                 stacks[newHost] = members
@@ -859,11 +890,13 @@ final class DesktopWidgetManager: ObservableObject {
     }
 
     func widgetSize(for kind: DesktopWidgetKind) -> DesktopWidgetSize {
-        configs[kind]?.widgetSize ?? .large
+        let raw = configs[kind]?.widgetSize ?? kind.defaultWidgetSize
+        return kind.normalizedSize(raw)
     }
 
     func effectiveSize(for kind: DesktopWidgetKind, widgetSize: DesktopWidgetSize) -> NSSize {
-        if kind == .clipboard && widgetSize == .large {
+        let resolved = kind.normalizedSize(widgetSize)
+        if kind == .clipboard && resolved == .large {
             let h: CGFloat
             switch clipboardHistoryLimit {
             case ...3:   h = 180
@@ -874,7 +907,7 @@ final class DesktopWidgetManager: ObservableObject {
             }
             return NSSize(width: 376, height: h)
         }
-        return kind.size(for: widgetSize)
+        return kind.size(for: resolved)
     }
 
     func setClipboardHistoryLimit(_ limit: Int) {
@@ -899,15 +932,37 @@ final class DesktopWidgetManager: ObservableObject {
     }
 
     func setWidgetSize(_ newSize: DesktopWidgetSize, for kind: DesktopWidgetKind) {
-        let host = hostKind(for: kind)
-        let members = stackMembers(for: host)
+        let requested = kind.normalizedSize(newSize)
+        var host = hostKind(for: kind)
+        var members = stackMembers(for: host)
+
+        // 音乐播放器大尺寸（476×332）为独立大卡片尺寸，若正处于叠放组中则先移出为独立组件再切换为大尺寸
+        if members.count >= 2 && kind == .music && requested == .large {
+            if let idx = members.firstIndex(of: .music) {
+                stackActiveIndex[host] = idx
+                unstackCurrent(from: host)
+                host = hostKind(for: .music)
+                members = stackMembers(for: host)
+            }
+        }
+
         for m in members {
             var c = config(for: m)
-            c.widgetSize = newSize
+            if members.count >= 2 {
+                // 叠放组内成员保持物理尺寸一致（180×180 或 376×180）
+                if requested == .small {
+                    c.widgetSize = .small
+                } else {
+                    c.widgetSize = (m == .music) ? .medium : .large
+                }
+            } else {
+                c.widgetSize = m.normalizedSize(requested)
+            }
             configs[m] = c
         }
         let vis = visibleKind(for: host)
-        let targetSz = effectiveSize(for: vis, widgetSize: newSize)
+        let visSize = widgetSize(for: vis)
+        let targetSz = effectiveSize(for: vis, widgetSize: visSize)
         if let p = panels[host] {
             let oldFrame = p.frame
             let newOrigin = clampedOrigin(
@@ -917,7 +972,7 @@ final class DesktopWidgetManager: ObservableObject {
             var hCfg = config(for: host)
             hCfg.x = Double(round(newOrigin.x))
             hCfg.y = Double(round(newOrigin.y))
-            hCfg.widgetSize = newSize
+            hCfg.widgetSize = widgetSize(for: host)
             configs[host] = hCfg
             if let hc = p.contentViewController as? NSHostingController<AnyView> {
                 hc.preferredContentSize = targetSz
@@ -929,8 +984,12 @@ final class DesktopWidgetManager: ObservableObject {
     }
 
     func toggleWidgetSize(_ kind: DesktopWidgetKind) {
-        let next: DesktopWidgetSize = (widgetSize(for: kind) == .small) ? .large : .small
-        setWidgetSize(next, for: kind)
+        let vis = visibleKind(for: kind)
+        let supported = vis.supportedSizes
+        let cur = widgetSize(for: vis)
+        let idx = supported.firstIndex(of: cur) ?? 0
+        let next = supported[(idx + 1) % supported.count]
+        setWidgetSize(next, for: vis)
     }
 
     func addWidget(_ kind: DesktopWidgetKind) {
@@ -939,7 +998,7 @@ final class DesktopWidgetManager: ObservableObject {
             return
         }
         // 自动寻找与当前全部已放置小组件零重叠的空位（若上次记忆位置不重叠则优先复用，若会遮挡则自动排入下一个空槽）
-        let wSize = configs[kind]?.widgetSize ?? .large
+        let wSize = kind.normalizedSize(configs[kind]?.widgetSize ?? kind.defaultWidgetSize)
         let sz = effectiveSize(for: kind, widgetSize: wSize)
         let origin: NSPoint
         if let saved = configs[kind] {
@@ -986,7 +1045,7 @@ final class DesktopWidgetManager: ObservableObject {
                 nc.pinnedOnTop = oldCfg.pinnedOnTop
                 nc.locked = oldCfg.locked
                 nc.opacity = oldCfg.opacity
-                nc.widgetSize = oldCfg.widgetSize
+                nc.widgetSize = newHost.normalizedSize(oldCfg.widgetSize)
                 configs[newHost] = nc
                 if members.count >= 2 {
                     stacks[newHost] = members
@@ -1180,24 +1239,17 @@ final class DesktopWidgetManager: ObservableObject {
         let activeHosts = DesktopWidgetKind.allCases.filter { panels[$0] != nil }
         guard !activeHosts.isEmpty else { return }
 
-        // 按尺寸分组（大尺寸 2×1 优先靠右独立成列，小尺寸 1×1 紧邻左侧独立成列；同尺寸内按面积降序与固定顺序保证幂等稳定）
-        let largeHosts = activeHosts
-            .filter { widgetSize(for: $0) == .large }
-            .sorted { a, b in
-                let sa = panelSize(for: a), sb = panelSize(for: b)
-                if abs(sa.width - sb.width) > 0.5 { return sa.width > sb.width }
-                if abs(sa.height - sb.height) > 0.5 { return sa.height > sb.height }
-                return false
-            }
-        let smallHosts = activeHosts
-            .filter { widgetSize(for: $0) == .small }
-            .sorted { a, b in
-                let sa = panelSize(for: a), sb = panelSize(for: b)
-                if abs(sa.width - sb.width) > 0.5 { return sa.width > sb.width }
-                if abs(sa.height - sb.height) > 0.5 { return sa.height > sb.height }
-                return false
-            }
-        let sizeGroups: [[DesktopWidgetKind]] = [largeHosts, smallHosts].filter { !$0.isEmpty }
+        // 按物理宽度分列（特大音乐卡片 > 标准 2×1 > 小尺寸 1×1），保证同列边缘严丝合缝
+        let sortByArea: (DesktopWidgetKind, DesktopWidgetKind) -> Bool = { a, b in
+            let sa = self.panelSize(for: a), sb = self.panelSize(for: b)
+            if abs(sa.width - sb.width) > 0.5 { return sa.width > sb.width }
+            if abs(sa.height - sb.height) > 0.5 { return sa.height > sb.height }
+            return false
+        }
+        let wideHosts = activeHosts.filter { panelSize(for: $0).width > 400 }.sorted(by: sortByArea)
+        let standardHosts = activeHosts.filter { let w = panelSize(for: $0).width; return w > 200 && w <= 400 }.sorted(by: sortByArea)
+        let smallHosts = activeHosts.filter { panelSize(for: $0).width <= 200 }.sorted(by: sortByArea)
+        let sizeGroups: [[DesktopWidgetKind]] = [wideHosts, standardHosts, smallHosts].filter { !$0.isEmpty }
 
         let edgePad: CGFloat = 20
         let bottomPad: CGFloat = 18
@@ -1350,7 +1402,14 @@ final class DesktopWidgetManager: ObservableObject {
             case .quickSwitches:
                 return locInWin.y <= 58
             case .music:
-                return locInWin.y >= 38 && locInWin.y <= 92
+                let mSize = self.widgetSize(for: .music)
+                if mSize == .large {
+                    // 大尺寸右侧：底部音量滑杆（y≈110..154）与中部声波进度条（y≈192..246）直接透传原生点击与拖拽
+                    return locInWin.x >= 210 && ((locInWin.y >= 110 && locInWin.y <= 154) || (locInWin.y >= 192 && locInWin.y <= 246))
+                } else if mSize == .small {
+                    return locInWin.y >= 38 && locInWin.y <= 68
+                }
+                return (locInWin.y >= 50 && locInWin.y <= 92) || (locInWin.x >= 270 && locInWin.y >= 10 && locInWin.y <= 46)
             default:
                 return false
             }
@@ -1436,6 +1495,12 @@ final class DesktopWidgetManager: ObservableObject {
                 let valid = group.filter { self.activeKinds.contains($0) && $0.supportsStacking }
                 if valid.count >= 2, let host = valid.first {
                     stackMap[host] = valid
+                    // 兼容升级：若旧版叠放组内含音乐播放器且其尺寸为 .large，与同组 376×180 对齐为 .medium
+                    if valid.contains(.music), var mCfg = self.configs[.music], mCfg.widgetSize == .large {
+                        let siblingIsSmall = valid.contains { $0 != .music && (self.configs[$0]?.widgetSize == .small) }
+                        mCfg.widgetSize = siblingIsSmall ? .small : .medium
+                        self.configs[.music] = mCfg
+                    }
                 }
             }
             self.stacks = stackMap

@@ -37,8 +37,12 @@ struct DesktopWidgetCardView: View {
     private var displayKind: DesktopWidgetKind { isPreviewMode ? kind : widgetManager.visibleKind(for: kind) }
     private var isStacked: Bool { stackMembers.count >= 2 }
     private var stackDir: Int { isPreviewMode ? 1 : (widgetManager.stackTransitionDirection[kind] ?? 1) }
-    private var effectiveWidgetSize: DesktopWidgetSize { previewSizeOverride ?? widgetManager.widgetSize(for: displayKind) }
+    private var effectiveWidgetSize: DesktopWidgetSize {
+        let raw = previewSizeOverride ?? widgetManager.widgetSize(for: displayKind)
+        return displayKind.normalizedSize(raw)
+    }
     private var isSmall: Bool { effectiveWidgetSize == .small }
+    private var isMusicLarge: Bool { displayKind == .music && effectiveWidgetSize == .large }
     private var isOptic: Bool { prefs.widgetStyle == .opticPebble }
     private var primaryCtaFg: Color {
         switch prefs.widgetStyle {
@@ -113,7 +117,7 @@ struct DesktopWidgetCardView: View {
     private var usesOpticFlutedBackdrop: Bool {
         guard isOptic else { return false }
         if displayKind == .aiToken && isSmall { return true }
-        if displayKind == .music && (!isSmall || !music.hasActiveTrack) { return true }
+        if displayKind == .music && !isMusicLarge && (!isSmall || !music.hasActiveTrack) { return true }
         return false
     }
 
@@ -224,13 +228,17 @@ struct DesktopWidgetCardView: View {
                 .zIndex(40)
             }
 
-            // 右上角极简微控制胶囊（支持一键切换小/大尺寸、置顶与移除）
+            // 右上角极简微控制胶囊（支持一键切换小/中/大尺寸、置顶与移除）
             if !isPreviewMode {
+                let supportedSizes = displayKind.supportedSizes
+                let curSizeIdx = supportedSizes.firstIndex(of: effectiveWidgetSize) ?? 0
+                let nextSize = supportedSizes[(curSizeIdx + 1) % supportedSizes.count]
+                let isAtLargestSize = (effectiveWidgetSize == supportedSizes.last)
                 HStack(spacing: 4) {
                     Button {
                         widgetManager.toggleWidgetSize(kind)
                     } label: {
-                        Image(systemName: isSmall ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left")
+                        Image(systemName: isAtLargestSize ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
                             .font(.system(size: 7.4, weight: .bold))
                             .foregroundColor(.primary.opacity(0.80))
                             .frame(width: 17, height: 17)
@@ -238,7 +246,7 @@ struct DesktopWidgetCardView: View {
                             .overlay(Circle().stroke(isDark ? Color.white.opacity(0.22) : Color.black.opacity(0.10), lineWidth: 0.55))
                     }
                     .buttonStyle(.plain)
-                    .help(isSmall ? "切换为大尺寸小组件" : "切换为小尺寸 (1×1) 方卡")
+                    .help("切换为\(nextSize.title)")
 
                     Button {
                         widgetManager.togglePinned(kind)
@@ -376,8 +384,23 @@ struct DesktopWidgetCardView: View {
                 }
                 Divider()
             }
-            Button(isSmall ? "切换为大尺寸" : "切换为小尺寸 (1×1 方卡)") {
-                widgetManager.toggleWidgetSize(kind)
+            if displayKind.supportedSizes.count > 2 {
+                Menu("切换尺寸（当前：\(effectiveWidgetSize.title)）") {
+                    ForEach(displayKind.supportedSizes) { ws in
+                        Button {
+                            widgetManager.setWidgetSize(ws, for: displayKind)
+                        } label: {
+                            HStack {
+                                Text(ws.title)
+                                if effectiveWidgetSize == ws { Image(systemName: "checkmark") }
+                            }
+                        }
+                    }
+                }
+            } else {
+                Button(isSmall ? "切换为大尺寸" : "切换为小尺寸 (1×1 方卡)") {
+                    widgetManager.toggleWidgetSize(kind)
+                }
             }
             if isStacked {
                 Button("切换下一个叠放组件（共 \(stackMembers.count) 个）") {
@@ -459,39 +482,70 @@ struct DesktopWidgetCardView: View {
                         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
                         if music.hasActiveTrack {
                             ZStack {
-                                if let art = music.artworkImage {
-                                    Image(nsImage: art)
-                                        .resizable()
-                                        .aspectRatio(contentMode: .fill)
-                                        .frame(width: sz.width, height: sz.height)
-                                        .blur(radius: isSmall ? 2.5 : 14)
-                                        .opacity((isSmall ? 0.64 : 0.38) * op)
-                                } else {
+                                if isMusicLarge {
+                                    // 大尺寸音乐播放器：深邃通透暗调液态玻璃 + 专辑主色暖晕渐变（还原沉浸式黑曜玻璃质感）
+                                    Color(red: 0.045, green: 0.036, blue: 0.038).opacity(0.62 * op)
+                                    if let art = music.artworkImage {
+                                        Image(nsImage: art)
+                                            .resizable()
+                                            .aspectRatio(contentMode: .fill)
+                                            .frame(width: sz.width * 1.15, height: sz.height * 1.15)
+                                            .blur(radius: 44)
+                                            .opacity(0.50 * op)
+                                    }
+                                    RadialGradient(
+                                        colors: [music.artworkAccent.opacity(0.42 * op), music.artworkAccent.opacity(0.14 * op), Color.clear],
+                                        center: UnitPoint(x: 0.44, y: 0.26),
+                                        startRadius: 12,
+                                        endRadius: sz.width * 0.68
+                                    )
                                     LinearGradient(
-                                        colors: [music.artworkAccent.opacity(0.52 * op), Color.black.opacity(0.32 * op)],
-                                        startPoint: .topLeading,
-                                        endPoint: .bottomTrailing
+                                        colors: [Color.black.opacity(0.18), Color.black.opacity(0.38), Color.black.opacity(0.70)],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    )
+                                } else {
+                                    if let art = music.artworkImage {
+                                        Image(nsImage: art)
+                                            .resizable()
+                                            .aspectRatio(contentMode: .fill)
+                                            .frame(width: sz.width, height: sz.height)
+                                            .blur(radius: isSmall ? 2.5 : 14)
+                                            .opacity((isSmall ? 0.64 : 0.38) * op)
+                                    } else {
+                                        LinearGradient(
+                                            colors: [music.artworkAccent.opacity(0.52 * op), Color.black.opacity(0.32 * op)],
+                                            startPoint: .topLeading,
+                                            endPoint: .bottomTrailing
+                                        )
+                                    }
+                                    // 柔和可读性渐变遮罩（兼顾封面层次、透明边缘折光与纯白文字清晰度）
+                                    LinearGradient(
+                                        colors: isSmall
+                                            ? [Color.black.opacity(0.26), Color.black.opacity(0.12), Color.black.opacity(0.56)]
+                                            : [Color.black.opacity(0.20), Color.black.opacity(0.34)],
+                                        startPoint: .top,
+                                        endPoint: .bottom
                                     )
                                 }
-                                // 柔和可读性渐变遮罩（兼顾封面层次、透明边缘折光与纯白文字清晰度）
-                                LinearGradient(
-                                    colors: isSmall
-                                        ? [Color.black.opacity(0.26), Color.black.opacity(0.12), Color.black.opacity(0.56)]
-                                        : [Color.black.opacity(0.20), Color.black.opacity(0.34)],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                )
                             }
                             .frame(width: sz.width, height: sz.height)
                             .clipShape(shape)
                         } else {
                             let aura = displayKind.accentColor
-                            RadialGradient(
-                                colors: [aura.opacity(0.22 * op), .clear],
-                                center: UnitPoint(x: 0.25, y: 0.35),
-                                startRadius: 8,
-                                endRadius: sz.width * 0.70
-                            )
+                            ZStack {
+                                if isMusicLarge {
+                                    Color(red: 0.045, green: 0.048, blue: 0.064).opacity(0.58 * op)
+                                }
+                                RadialGradient(
+                                    colors: [aura.opacity((isMusicLarge ? 0.30 : 0.22) * op), .clear],
+                                    center: UnitPoint(x: 0.32, y: 0.30),
+                                    startRadius: 8,
+                                    endRadius: sz.width * 0.72
+                                )
+                            }
+                            .frame(width: sz.width, height: sz.height)
+                            .clipShape(shape)
                         }
                     }
                 }
@@ -596,7 +650,11 @@ struct DesktopWidgetCardView: View {
         switch displayKind {
         case .music:
             ScopedWidgetObserver2(obj1: music, obj2: audioBT) {
-                if isSmall { musicSmallWidget } else { musicWidget }
+                switch effectiveWidgetSize {
+                case .small:  musicSmallWidget
+                case .medium: musicWidget
+                case .large:  musicLargeWidget
+                }
             }
         case .telemetry:
             ScopedWidgetObserver1(obj: monitor) {
@@ -1040,6 +1098,643 @@ struct DesktopWidgetCardView: View {
         }
         .padding(.horizontal, isObsidianCrystal ? 12 : 13)
         .padding(.vertical, isObsidianCrystal ? 11 : 11)
+    }
+
+    // MARK: - 1B. 音乐播放器大尺寸沉浸卡（476×332：左大圆角封面 + 右信息/声波进度/五键播控/音量条 + 底部 Up next 玻璃队列胶囊）
+    private struct MusicLargeSlot: Identifiable {
+        let id: String
+        let track: MusicQueueTrack?
+        let isCurrent: Bool
+        let tintIndex: Int
+    }
+
+    private func buildMusicLargeSlots() -> [MusicLargeSlot] {
+        let paletteCount = 8
+        let raw = Array(music.queueTracks.prefix(8))
+        if raw.count >= 8 {
+            return raw.enumerated().map { idx, item in
+                MusicLargeSlot(id: item.id, track: item, isCurrent: item.isCurrent, tintIndex: idx % paletteCount)
+            }
+        }
+        // 将当前播放曲目锚定在第 4 槽（索引 3，视觉黄金重心），左右排布真实队列/最近曲目，余位以柔和氛围玻璃槽平衡对称
+        var slots: [MusicLargeSlot?] = Array(repeating: nil, count: 8)
+        let currentItem = raw.first(where: { $0.isCurrent }) ?? (music.hasActiveTrack ? MusicQueueTrack(
+            id: "\(music.source.rawValue)|\(music.title)|\(music.artist)",
+            title: music.title,
+            artist: music.artist,
+            album: music.album,
+            durationSec: music.durationSec,
+            artworkURL: "",
+            isCurrent: true,
+            playlistIndex: 0,
+            sourceRaw: music.source.rawValue
+        ) : nil)
+
+        if let cur = currentItem {
+            slots[3] = MusicLargeSlot(id: cur.id, track: cur, isCurrent: true, tintIndex: 3)
+            let curIdx = raw.firstIndex(where: { $0.isCurrent }) ?? 0
+            let before = curIdx > 0 ? Array(raw[0..<curIdx].suffix(3)) : []
+            let after = curIdx + 1 < raw.count ? Array(raw[(curIdx + 1)..<raw.count].prefix(4)) : []
+
+            for (offset, item) in before.reversed().enumerated() {
+                let pos = 2 - offset
+                if pos >= 0 {
+                    slots[pos] = MusicLargeSlot(id: item.id, track: item, isCurrent: false, tintIndex: pos)
+                }
+            }
+            for (offset, item) in after.enumerated() {
+                let pos = 4 + offset
+                if pos < 8 {
+                    slots[pos] = MusicLargeSlot(id: item.id, track: item, isCurrent: false, tintIndex: pos)
+                }
+            }
+        }
+
+        return (0..<8).map { i in
+            slots[i] ?? MusicLargeSlot(id: "placeholder-\(i)", track: nil, isCurrent: false, tintIndex: i)
+        }
+    }
+
+    private func placeholderSlotGradient(index: Int, accent: Color) -> LinearGradient {
+        let presets: [(Color, Color)] = [
+            (Color(red: 0.14, green: 0.17, blue: 0.22), Color(red: 0.08, green: 0.10, blue: 0.14)),
+            (Color(red: 0.17, green: 0.23, blue: 0.34), Color(red: 0.09, green: 0.13, blue: 0.21)),
+            (Color(red: 0.12, green: 0.20, blue: 0.28), Color(red: 0.18, green: 0.13, blue: 0.16)),
+            (accent.opacity(0.85), Color(red: 0.14, green: 0.08, blue: 0.10)),
+            (Color(red: 0.10, green: 0.18, blue: 0.25), Color(red: 0.24, green: 0.12, blue: 0.14)),
+            (Color(red: 0.22, green: 0.16, blue: 0.14), Color(red: 0.09, green: 0.11, blue: 0.15)),
+            (Color(red: 0.18, green: 0.16, blue: 0.24), Color(red: 0.09, green: 0.10, blue: 0.14)),
+            (Color(red: 0.26, green: 0.15, blue: 0.10), Color(red: 0.10, green: 0.09, blue: 0.12))
+        ]
+        let p = presets[index % presets.count]
+        return LinearGradient(colors: [p.0, p.1], startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+
+    private var musicLargeWidget: some View {
+        let darkSurface = isDark || isObsidianCrystal
+        let accent = music.hasActiveTrack ? music.artworkAccent : Color(red: 0.92, green: 0.36, blue: 0.22)
+        let inkPrimary: Color = darkSurface ? .white : Color(red: 0.08, green: 0.09, blue: 0.12)
+        let inkSecondary: Color = darkSurface ? Color.white.opacity(0.58) : Color(red: 0.24, green: 0.27, blue: 0.33).opacity(0.78)
+        let remainingSec = max(0, music.durationSec - music.elapsedSec)
+        let showLyrics = !isPreviewMode && widgetManager.musicWidgetShowLyrics
+        let subtitleContext: String = {
+            if !music.hasActiveTrack { return "Vault Bar" }
+            if !music.album.isEmpty { return music.album }
+            return music.source.rawValue
+        }()
+        let slots = buildMusicLargeSlots()
+        let realTrackCount = max(music.queueTotalCount, music.queueTracks.count)
+        let totalMins = max(1, Int(round((music.queueTotalDurationSec > 0 ? music.queueTotalDurationSec : Double(max(1, realTrackCount)) * max(180, music.durationSec)) / 60.0)))
+        let trayFill: Color = darkSurface ? Color.white.opacity(0.055) : Color.black.opacity(0.045)
+        let trayInnerDark: Color = darkSurface ? Color.black.opacity(0.26) : Color.white.opacity(0.32)
+        let trayBorder: Color = darkSurface ? Color.white.opacity(0.18) : Color.black.opacity(0.11)
+
+        return ZStack {
+            // 非 liquidGlass 风格下也叠加柔和专辑暖晕，保持与主设计一致的沉浸层次
+            if !isObsidianCrystal && music.hasActiveTrack {
+                RadialGradient(
+                    colors: [accent.opacity(darkSurface ? 0.30 : 0.16), Color.clear],
+                    center: UnitPoint(x: 0.42, y: 0.26),
+                    startRadius: 10,
+                    endRadius: 310
+                )
+                .allowsHitTesting(false)
+            }
+
+            VStack(spacing: 16) {
+                // 上半区：左 184×184 大圆角专辑封面 + 右侧完整信息/声波进度/五键播控/音量条
+                HStack(alignment: .center, spacing: 18) {
+                    // 左侧大圆角专辑封面
+                    Button {
+                        guard !isPreviewMode else { return }
+                        music.openPlayerApp()
+                    } label: {
+                        ZStack {
+                            if music.hasActiveTrack, let art = music.artworkImage {
+                                Image(nsImage: art)
+                                    .resizable()
+                                    .interpolation(.high)
+                                    .aspectRatio(contentMode: .fill)
+                            } else {
+                                ZStack {
+                                    LinearGradient(
+                                        colors: [accent.opacity(0.88), Color(red: 0.10, green: 0.08, blue: 0.11)],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    )
+                                    Image(systemName: "music.note")
+                                        .font(.system(size: 46, weight: .semibold))
+                                        .foregroundColor(.white.opacity(0.86))
+                                }
+                            }
+                        }
+                        .frame(width: 184, height: 184)
+                        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                .stroke(
+                                    LinearGradient(
+                                        colors: [Color.white.opacity(darkSurface ? 0.24 : 0.42), Color.white.opacity(0.06)],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    ),
+                                    lineWidth: 0.85
+                                )
+                        )
+                        .shadow(color: (music.hasActiveTrack ? accent : Color.black).opacity(darkSurface ? 0.34 : 0.18), radius: 14, y: 6)
+                    }
+                    .buttonStyle(.plain)
+                    .help(music.hasActiveTrack ? "点击打开 \(music.source.rawValue)" : "打开音乐播放器")
+
+                    // 右侧主控列
+                    VStack(alignment: .leading, spacing: 0) {
+                        // Row 1: Now playing · 专辑/来源 + 收藏心形 + 歌词/更多按钮
+                        HStack(spacing: 6) {
+                            Text(music.hasActiveTrack ? "Now playing · \(subtitleContext)" : "Ready to play · \(subtitleContext)")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundColor(inkSecondary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                            Spacer(minLength: 4)
+                            HStack(spacing: 11) {
+                                Button {
+                                    guard !isPreviewMode else { return }
+                                    music.toggleFavoriteTrack()
+                                } label: {
+                                    Image(systemName: music.isCurrentTrackFavorited ? "heart.fill" : "heart")
+                                        .font(.system(size: 12.5, weight: .medium))
+                                        .foregroundColor(music.isCurrentTrackFavorited ? Color(red: 1.0, green: 0.36, blue: 0.46) : inkPrimary.opacity(0.76))
+                                        .frame(width: 18, height: 18)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .help(music.isCurrentTrackFavorited ? "取消收藏当前曲目" : "收藏当前曲目")
+
+                                Button {
+                                    guard !isPreviewMode else { return }
+                                    withAnimation(.spring(response: 0.26, dampingFraction: 0.84)) {
+                                        widgetManager.musicWidgetShowLyrics.toggle()
+                                    }
+                                } label: {
+                                    Text("词")
+                                        .font(.system(size: 9.5, weight: .bold))
+                                        .foregroundColor(showLyrics ? (darkSurface ? Color(red: 0.08, green: 0.09, blue: 0.12) : .white) : inkPrimary.opacity(0.86))
+                                        .frame(width: 20, height: 20)
+                                        .background(Circle().fill(showLyrics ? inkPrimary : (darkSurface ? Color.white.opacity(0.11) : Color.black.opacity(0.06))))
+                                        .overlay(Circle().stroke(Color.white.opacity(darkSurface ? 0.24 : 0.14), lineWidth: 0.65))
+                                }
+                                .buttonStyle(.plain)
+                                .help(showLyrics ? "返回声波进度条" : "查看实时同步歌词")
+                            }
+                        }
+                        .frame(height: 17)
+
+                        Spacer(minLength: 4)
+
+                        // Row 2: 歌名 & 歌手
+                        VStack(alignment: .leading, spacing: 1.5) {
+                            Text(music.hasActiveTrack ? music.title : "此刻静谧 · 点选即播")
+                                .font(.system(size: 20, weight: .bold))
+                                .tracking(-0.4)
+                                .foregroundColor(inkPrimary)
+                                .lineLimit(1)
+                            Text(music.hasActiveTrack ? (music.artist.isEmpty ? music.source.rawValue : music.artist) : "Apple Music · 网易云 · Spotify")
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundColor(inkSecondary)
+                                .lineLimit(1)
+                        }
+
+                        Spacer(minLength: 8)
+
+                        // Row 3: 44 柱有机声波进度条 + 时间戳（或同步歌词）
+                        if showLyrics && music.hasActiveTrack {
+                            ScrollView(.vertical, showsIndicators: false) {
+                                if !music.lyrics.isEmpty {
+                                    VStack(alignment: .leading, spacing: 2.5) {
+                                        let startIdx = max(0, music.currentLyricIndex - 1)
+                                        let endIdx = min(music.lyrics.count, startIdx + 3)
+                                        ForEach(startIdx..<endIdx, id: \.self) { idx in
+                                            let isCur = idx == music.currentLyricIndex
+                                            Text(music.lyrics[idx].text)
+                                                .font(.system(size: isCur ? 11.2 : 9.6, weight: isCur ? .bold : .regular))
+                                                .foregroundColor(isCur ? inkPrimary : inkSecondary.opacity(0.72))
+                                                .lineLimit(1)
+                                                .frame(maxWidth: .infinity, alignment: .leading)
+                                        }
+                                    }
+                                } else if !music.plainLyrics.isEmpty {
+                                    Text(music.plainLyrics)
+                                        .font(.system(size: 9.8))
+                                        .foregroundColor(inkSecondary)
+                                        .lineLimit(3)
+                                } else {
+                                    Text("当前曲目暂无同步歌词")
+                                        .font(.system(size: 10.2))
+                                        .foregroundColor(inkSecondary)
+                                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                                }
+                            }
+                            .frame(height: 37)
+                        } else {
+                            VStack(spacing: 3) {
+                                let titleSeed = Double(abs(music.title.unicodeScalars.reduce(17) { ($0 &* 31) &+ Int($1.value) }) % 997) * 0.037
+                                let waveRatio = music.durationSec > 1 ? min(1.0, max(0.0, music.elapsedSec / music.durationSec)) : 0.0
+                                let wavePlaying = music.isPlaying
+                                let waveHasTrack = music.hasActiveTrack
+                                TimelineView(.animation(minimumInterval: 1.0 / 10.0, paused: !wavePlaying)) { ctx in
+                                    let t = ctx.date.timeIntervalSinceReferenceDate
+                                    let ratio = waveRatio
+                                    let playing = wavePlaying
+                                    GeometryReader { geo in
+                                        let w = geo.size.width
+                                        Canvas { context, size in
+                                            let barCount = 44
+                                            let barW: CGFloat = 2.0
+                                            let step = (size.width - barW) / CGFloat(barCount - 1)
+                                            let midY = size.height * 0.5
+                                            let playedColor = inkPrimary.opacity(0.92)
+                                            let idleColor = inkPrimary.opacity(darkSurface ? 0.28 : 0.22)
+
+                                            for i in 0..<barCount {
+                                                let norm = Double(i) / Double(barCount - 1)
+                                                let isPlayed = waveHasTrack && (norm <= ratio)
+                                                let edgeFade = sin(min(1.0, max(0.08, norm)) * .pi)
+                                                let harmonic = abs(sin(Double(i) * 0.58 + titleSeed) * 0.62 + cos(Double(i) * 1.37 + titleSeed * 1.9) * 0.38)
+                                                let baseAmp = 0.20 + (0.68 * harmonic) * (0.48 + 0.52 * edgeFade)
+                                                let distToHead = abs(norm - ratio)
+                                                let headGlow = max(0.0, 1.0 - distToHead * 5.0)
+                                                let livePulse = playing
+                                                    ? (0.5 + 0.5 * sin(t * (4.4 + Double(i % 5) * 0.72) - Double(i) * 0.42)) * (0.14 + headGlow * 0.18)
+                                                    : 0.0
+                                                let barH = CGFloat(max(3.2, min(size.height, (baseAmp + livePulse) * Double(size.height))))
+                                                let x = CGFloat(i) * step
+                                                let isHeadBar = waveHasTrack && (abs(norm - ratio) < (0.65 / Double(barCount)))
+                                                let drawW: CGFloat = isHeadBar ? 2.4 : barW
+                                                let rect = CGRect(x: x - (drawW - barW) * 0.5, y: midY - barH * 0.5, width: drawW, height: barH)
+                                                let path = Path(roundedRect: rect, cornerRadius: drawW * 0.5)
+                                                context.fill(path, with: .color(isHeadBar ? inkPrimary : (isPlayed ? playedColor : idleColor)))
+                                            }
+                                        }
+                                        .frame(width: w, height: 21)
+                                        .contentShape(Rectangle())
+                                        .gesture(
+                                            DragGesture(minimumDistance: 0)
+                                                .onChanged { val in
+                                                    guard !isPreviewMode, music.hasActiveTrack else { return }
+                                                    let frac = max(0, min(1, val.location.x / max(1, w)))
+                                                    music.seek(to: frac)
+                                                }
+                                        )
+                                    }
+                                    .frame(height: 21)
+                                }
+
+                                HStack {
+                                    Text(music.hasActiveTrack ? MusicPlayerManager.formatCompactTime(music.elapsedSec) : "0:00")
+                                    Spacer()
+                                    Text(music.hasActiveTrack ? "-\(MusicPlayerManager.formatCompactTime(remainingSec))" : "-0:00")
+                                }
+                                .font(.system(size: 9.8, weight: .medium, design: .rounded))
+                                .monospacedDigit()
+                                .foregroundColor(inkSecondary.opacity(0.86))
+                            }
+                            .frame(height: 37)
+                        }
+
+                        Spacer(minLength: 7)
+
+                        // Row 4: 五键播控（随机 / 上一首 / 居中纯白大圆播放键 / 下一首 / 循环）
+                        HStack(spacing: 0) {
+                            Button {
+                                guard !isPreviewMode else { return }
+                                music.toggleShuffle()
+                            } label: {
+                                VStack(spacing: 2.5) {
+                                    Image(systemName: "shuffle")
+                                        .font(.system(size: 12.5, weight: .medium))
+                                        .foregroundColor(music.isShuffling ? inkPrimary : inkSecondary.opacity(0.84))
+                                    Circle()
+                                        .fill(music.isShuffling ? inkPrimary : Color.clear)
+                                        .frame(width: 3, height: 3)
+                                }
+                                .frame(width: 28, height: 28)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .help(music.isShuffling ? "关闭随机播放" : "开启随机播放")
+
+                            Spacer()
+
+                            Button {
+                                guard !isPreviewMode else { return }
+                                music.previousTrack()
+                            } label: {
+                                Image(systemName: "backward.end.fill")
+                                    .font(.system(size: 15.5, weight: .semibold))
+                                    .foregroundColor(inkPrimary.opacity(0.92))
+                                    .frame(width: 30, height: 30)
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .help("上一首")
+
+                            Spacer()
+
+                            Button {
+                                guard !isPreviewMode else { return }
+                                music.togglePlayPause()
+                            } label: {
+                                ZStack {
+                                    Circle()
+                                        .fill(darkSurface ? Color.white : Color(red: 0.08, green: 0.09, blue: 0.12))
+                                        .frame(width: 42, height: 42)
+                                        .shadow(color: Color.black.opacity(darkSurface ? 0.34 : 0.18), radius: 10, y: 4)
+                                    Image(systemName: music.isPlaying ? "pause.fill" : "play.fill")
+                                        .font(.system(size: 16.5, weight: .black))
+                                        .foregroundColor(darkSurface ? Color(red: 0.08, green: 0.08, blue: 0.10) : .white)
+                                        .offset(x: music.isPlaying ? 0 : 1.5)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .help(music.isPlaying ? "暂停" : "播放")
+
+                            Spacer()
+
+                            Button {
+                                guard !isPreviewMode else { return }
+                                music.nextTrack()
+                            } label: {
+                                Image(systemName: "forward.end.fill")
+                                    .font(.system(size: 15.5, weight: .semibold))
+                                    .foregroundColor(inkPrimary.opacity(0.92))
+                                    .frame(width: 30, height: 30)
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .help("下一首")
+
+                            Spacer()
+
+                            Button {
+                                guard !isPreviewMode else { return }
+                                music.toggleRepeat()
+                            } label: {
+                                VStack(spacing: 2.5) {
+                                    Image(systemName: music.repeatMode == 2 ? "repeat.1" : "repeat")
+                                        .font(.system(size: 12.5, weight: .medium))
+                                        .foregroundColor(music.repeatMode > 0 ? inkPrimary : inkSecondary.opacity(0.84))
+                                    Circle()
+                                        .fill(music.repeatMode > 0 ? inkPrimary : Color.clear)
+                                        .frame(width: 3, height: 3)
+                                }
+                                .frame(width: 28, height: 28)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .help(music.repeatMode == 0 ? "开启列表循环" : (music.repeatMode == 1 ? "切换单曲循环" : "关闭循环播放"))
+                        }
+                        .frame(height: 42)
+
+                        Spacer(minLength: 7)
+
+                        // Row 5: 丝滑水平音量滑杆（左侧静音键 + 圆点白滑块 + 右侧高音键）
+                        let volRatio = min(1.0, max(0.0, music.playerVolume))
+                        HStack(spacing: 8) {
+                            Button {
+                                guard !isPreviewMode else { return }
+                                music.setPlayerVolume(volRatio > 0.02 ? 0.0 : 0.72)
+                            } label: {
+                                Image(systemName: volRatio <= 0.02 ? "speaker.slash.fill" : "speaker.fill")
+                                    .font(.system(size: 9.8, weight: .semibold))
+                                    .foregroundColor(volRatio <= 0.02 ? inkSecondary : inkPrimary.opacity(0.80))
+                                    .frame(width: 14, height: 22)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .help(volRatio <= 0.02 ? "恢复音量" : "静音")
+
+                            GeometryReader { geo in
+                                let w = max(1, geo.size.width)
+                                let thumbSize: CGFloat = 10.5
+                                let thumbX = max(thumbSize * 0.5, min(w - thumbSize * 0.5, w * CGFloat(volRatio)))
+                                ZStack(alignment: .leading) {
+                                    Color.clear
+                                    Capsule()
+                                        .fill(inkPrimary.opacity(darkSurface ? 0.20 : 0.14))
+                                        .frame(height: 3.4)
+                                    Capsule()
+                                        .fill(inkPrimary.opacity(0.92))
+                                        .frame(width: max(4, w * CGFloat(volRatio)), height: 3.4)
+                                    Circle()
+                                        .fill(inkPrimary)
+                                        .frame(width: thumbSize, height: thumbSize)
+                                        .shadow(color: Color.black.opacity(0.32), radius: 3, y: 1)
+                                        .position(x: thumbX, y: geo.size.height * 0.5)
+                                }
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .contentShape(Rectangle())
+                                .gesture(
+                                    DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                                        .onChanged { val in
+                                            guard !isPreviewMode else { return }
+                                            let frac = max(0, min(1, Double(val.location.x / w)))
+                                            music.setPlayerVolume(frac)
+                                        }
+                                        .onEnded { val in
+                                            guard !isPreviewMode else { return }
+                                            let frac = max(0, min(1, Double(val.location.x / w)))
+                                            music.setPlayerVolume(frac)
+                                        }
+                                )
+                            }
+                            .frame(height: 22)
+
+                            Button {
+                                guard !isPreviewMode else { return }
+                                music.setPlayerVolume(min(1.0, music.playerVolume + 0.15))
+                            } label: {
+                                Image(systemName: "speaker.wave.2.fill")
+                                    .font(.system(size: 9.8, weight: .semibold))
+                                    .foregroundColor(inkSecondary.opacity(0.82))
+                                    .frame(width: 15, height: 22)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .help("提高音量")
+                        }
+                        .frame(height: 22)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(height: 184)
+                }
+
+                // 下半区：Up next 标题栏 + 玻璃胶囊专辑队列条
+                VStack(spacing: 8) {
+                    HStack {
+                        Text(music.hasActiveTrack ? "Up next" : "Quick launch")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundColor(inkSecondary.opacity(0.92))
+                        Spacer()
+                        if music.hasActiveTrack {
+                            Text("\(max(1, realTrackCount)) tracks · \(totalMins) min")
+                                .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                                .monospacedDigit()
+                                .foregroundColor(inkSecondary.opacity(0.78))
+                        } else {
+                            Text("点选播放器立即开播")
+                                .font(.system(size: 10.2, weight: .medium))
+                                .foregroundColor(inkSecondary.opacity(0.75))
+                        }
+                    }
+                    .frame(height: 15)
+
+                    ZStack {
+                        Capsule()
+                            .fill(trayInnerDark)
+                        Capsule()
+                            .fill(trayFill)
+                        Capsule()
+                            .stroke(
+                                LinearGradient(
+                                    colors: [trayBorder, trayBorder.opacity(0.45), trayBorder.opacity(0.85)],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ),
+                                lineWidth: 0.85
+                            )
+
+                        if music.hasActiveTrack {
+                            HStack(spacing: 7.5) {
+                                ForEach(slots) { slot in
+                                    musicLargeQueueSlotView(slot: slot, accent: accent, darkSurface: darkSurface)
+                                }
+                            }
+                            .padding(.horizontal, 10)
+                        } else {
+                            HStack(spacing: 8) {
+                                ForEach([MusicPlayerSource.appleMusic, .netease, .spotify, .qqMusic], id: \.rawValue) { src in
+                                    Button {
+                                        guard !isPreviewMode else { return }
+                                        music.openPlayerApp(src)
+                                    } label: {
+                                        HStack(spacing: 5) {
+                                            Circle()
+                                                .fill(src.accentColor)
+                                                .frame(width: 6.5, height: 6.5)
+                                            Text(src == .appleMusic ? "Apple Music" : (src == .netease ? "网易云" : (src == .qqMusic ? "QQ 音乐" : "Spotify")))
+                                                .font(.system(size: 10.8, weight: .semibold))
+                                                .foregroundColor(inkPrimary.opacity(0.92))
+                                                .lineLimit(1)
+                                        }
+                                        .frame(maxWidth: .infinity)
+                                        .frame(height: 36)
+                                        .background(Capsule().fill(darkSurface ? Color.white.opacity(0.09) : Color.black.opacity(0.06)))
+                                        .overlay(Capsule().stroke(Color.white.opacity(darkSurface ? 0.14 : 0.10), lineWidth: 0.6))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(.horizontal, 12)
+                        }
+                    }
+                    .frame(height: 64)
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 20)
+            .padding(.bottom, 16)
+        }
+    }
+
+    @ViewBuilder
+    private func musicLargeQueueSlotView(slot: MusicLargeSlot, accent: Color, darkSurface: Bool) -> some View {
+        let thumbImg: NSImage? = {
+            if slot.isCurrent {
+                return music.artworkImage ?? slot.track.flatMap { music.queueThumbnails[$0.id] }
+            }
+            return slot.track.flatMap { music.queueThumbnails[$0.id] }
+        }()
+
+        if slot.isCurrent {
+            Button {
+                guard !isPreviewMode, let tr = slot.track else { return }
+                music.playQueueTrack(tr)
+            } label: {
+                ZStack {
+                    Group {
+                        if let img = thumbImg {
+                            Image(nsImage: img)
+                                .resizable()
+                                .interpolation(.high)
+                                .aspectRatio(contentMode: .fill)
+                        } else {
+                            placeholderSlotGradient(index: slot.tintIndex, accent: accent)
+                                .overlay(
+                                    Image(systemName: "music.note")
+                                        .font(.system(size: 15, weight: .semibold))
+                                        .foregroundColor(.white.opacity(0.86))
+                                )
+                        }
+                    }
+                    .frame(width: 50, height: 50)
+                    .clipShape(Circle())
+                    .overlay(
+                        Circle()
+                            .stroke(
+                                LinearGradient(
+                                    colors: [Color.white.opacity(0.75), Color.white.opacity(0.28), Color.white.opacity(0.55)],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                ),
+                                lineWidth: 1.35
+                            )
+                    )
+                    .shadow(color: accent.opacity(0.45), radius: 8, y: 2)
+                }
+                .frame(width: 52, height: 52)
+            }
+            .buttonStyle(.plain)
+            .help(slot.track.map { "正在播放：\($0.title) — \($0.artist)" } ?? "正在播放")
+        } else if let tr = slot.track {
+            Button {
+                guard !isPreviewMode else { return }
+                music.playQueueTrack(tr)
+            } label: {
+                Group {
+                    if let img = thumbImg {
+                        Image(nsImage: img)
+                            .resizable()
+                            .interpolation(.high)
+                            .aspectRatio(contentMode: .fill)
+                    } else {
+                        placeholderSlotGradient(index: slot.tintIndex, accent: accent)
+                            .overlay(
+                                Image(systemName: "music.note")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundColor(.white.opacity(0.45))
+                            )
+                    }
+                }
+                .frame(width: 42, height: 42)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(Color.white.opacity(darkSurface ? 0.10 : 0.14), lineWidth: 0.5)
+                )
+                .opacity(0.74)
+            }
+            .buttonStyle(.plain)
+            .help("\(tr.title)\(tr.artist.isEmpty ? "" : " — \(tr.artist)")")
+        } else {
+            placeholderSlotGradient(index: slot.tintIndex, accent: accent)
+                .frame(width: 42, height: 42)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(Color.white.opacity(darkSurface ? 0.07 : 0.10), lineWidth: 0.5)
+                )
+                .opacity(darkSurface ? 0.44 : 0.24)
+        }
     }
 
     private func widgetInlinePlayerVolume(inkPrimary: Color, wellFill: Color) -> some View {

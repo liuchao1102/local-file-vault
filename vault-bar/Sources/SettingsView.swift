@@ -1711,7 +1711,7 @@ struct VaultBarSettingsView: View {
                 }
             }
 
-            appleGroup(header: "小组件模块与尺寸（已放置 \(widgets.activeKinds.count) / \(DesktopWidgetKind.allCases.count) · 支持小尺寸 1×1 / 大尺寸）") {
+            appleGroup(header: "小组件模块与尺寸（已放置 \(widgets.activeKinds.count) / \(DesktopWidgetKind.allCases.count) · 音乐播放器支持小/中/大，其余支持小/大）") {
                 ForEach(DesktopWidgetKind.allCases) { k in
                     let on = widgets.isActive(k)
                     let curSize = widgets.widgetSize(for: k)
@@ -1723,7 +1723,7 @@ struct VaultBarSettingsView: View {
                         }
                         Spacer()
                         HStack(spacing: 2) {
-                            ForEach(DesktopWidgetSize.allCases) { ws in
+                            ForEach(k.supportedSizes) { ws in
                                 let sel = (curSize == ws)
                                 Button {
                                     withAnimation(.easeInOut(duration: 0.18)) {
@@ -1747,7 +1747,7 @@ struct VaultBarSettingsView: View {
                         }
                         .padding(2)
                         .background(Capsule().fill(isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.06)))
-                        .help("切换「\(k.title)」小组件尺寸（小尺寸 1×1 方卡 / 大尺寸）")
+                        .help(k == .music ? "切换「\(k.title)」小组件尺寸（小尺寸 1×1 / 中尺寸 / 大尺寸）" : "切换「\(k.title)」小组件尺寸（小尺寸 1×1 方卡 / 大尺寸）")
 
                         appleCapsuleToggle(isOn: Binding(get: { on }, set: { _ in widgets.toggleWidget(k) }))
                     }

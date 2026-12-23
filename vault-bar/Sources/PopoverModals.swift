@@ -454,9 +454,9 @@ extension PopoverView {
                     .foregroundColor(.primary)
                 Spacer()
 
-                // 小尺寸 1×1 / 大尺寸 一键切换胶囊
+                // 小 / 中 / 大（仅音乐播放器含中尺寸）一键切换胶囊
                 HStack(spacing: 2) {
-                    ForEach(DesktopWidgetSize.allCases) { ws in
+                    ForEach(kind.supportedSizes) { ws in
                         let sel = (curSize == ws)
                         Button {
                             withAnimation(.easeInOut(duration: 0.18)) {

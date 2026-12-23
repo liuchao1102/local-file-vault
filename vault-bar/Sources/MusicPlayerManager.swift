@@ -58,6 +58,18 @@ struct InstalledMusicApp: Identifiable {
     var id: String { source.rawValue }
 }
 
+struct MusicQueueTrack: Identifiable, Equatable, Codable {
+    let id: String
+    let title: String
+    let artist: String
+    let album: String
+    let durationSec: Double
+    let artworkURL: String
+    let isCurrent: Bool
+    let playlistIndex: Int
+    let sourceRaw: String
+}
+
 final class MusicPlayerManager: ObservableObject {
     @Published var source: MusicPlayerSource = .none
     @Published var isPlaying: Bool = false
@@ -75,9 +87,21 @@ final class MusicPlayerManager: ObservableObject {
     @Published var playerVolume: Double = 0.75
     @Published var neteaseBackgroundSyncGranted: Bool = false
     @Published var neteaseBackgroundSyncStatus: String = "未开启"
+    @Published var isShuffling: Bool = false
+    /// 0 = 关闭循环，1 = 列表循环，2 = 单曲循环
+    @Published var repeatMode: Int = 0
+    @Published var favoriteTrackKeys: Set<String> = []
+    @Published var queueTracks: [MusicQueueTrack] = []
+    @Published var queueThumbnails: [String: NSImage] = [:]
+    @Published var queueTotalCount: Int = 0
+    @Published var queueTotalDurationSec: Double = 0
 
     private var lastPlayerVolWriteAt: CFAbsoluteTime = 0
     private var lastPlayToggleAt: CFAbsoluteTime = 0
+    private var lastFavToggleAt: CFAbsoluteTime = 0
+    private var currentSpotifyTrackId: String = ""
+    private let spotifyLikedLock = NSLock()
+    private var spotifyLikedCache: (mtime: TimeInterval, ids: Set<String>) = (0, [])
     private var expectedPlayingState: Bool = false
     private var playerVolThrottleWork: DispatchWorkItem?
     private var distObservers: [NSObjectProtocol] = []
@@ -113,6 +137,8 @@ final class MusicPlayerManager: ObservableObject {
         let localArtwork: NSImage?
         var elapsedKnown: Bool = true
         var neteaseSongId: Int64 = 0
+        var spotifyTrackId: String = ""
+        var isFavorited: Bool? = nil
     }
 
     private struct NeteaseOnlineMeta {
@@ -149,6 +175,11 @@ final class MusicPlayerManager: ObservableObject {
     private var neteaseStorageRecentSummaryKey: String = ""
     private var neteaseSchemaLoggedFiles: Set<String> = []
     private var neteasePlayingListIndexCache: (mtime: TimeInterval, byId: [Int64: NeteaseCapturedTrack]) = (0, [:])
+    private var neteasePlayingListOrderedCache: (mtime: TimeInterval, list: [NeteaseCapturedTrack]) = (0, [])
+    private var recentTrackHistory: [MusicQueueTrack] = []
+    private let favoritesDefaultsKey = "vaultbar.musicFavoritesV1"
+    private let recentTracksDefaultsKey = "vaultbar.musicRecentTracksV1"
+    private var queueThumbInflight: Set<String> = []
     private var lastNeteaseStripDigest: [UInt8] = []
     private var lastNeteaseCapturedTrack: NeteaseCapturedTrack?
     private let neteaseOCRLock = NSLock()
@@ -168,6 +199,17 @@ final class MusicPlayerManager: ObservableObject {
     init() {
         artworkCache.countLimit = 4
         lyricsCache.countLimit = 6
+        if let savedFavs = UserDefaults.standard.array(forKey: favoritesDefaultsKey) as? [String] {
+            favoriteTrackKeys = Set(savedFavs)
+        }
+        if let rawRecent = UserDefaults.standard.data(forKey: recentTracksDefaultsKey),
+           let decoded = try? JSONDecoder().decode([MusicQueueTrack].self, from: rawRecent) {
+            recentTrackHistory = decoded
+            queueTracks = decoded
+            queueTotalCount = decoded.count
+            queueTotalDurationSec = decoded.reduce(0) { $0 + ($1.durationSec > 0 ? $1.durationSec : 210) }
+            prefetchQueueThumbnails(for: decoded)
+        }
         detectInstalledPlayers()
         installPlaybackNotifications()
         refreshNeteaseBackgroundSyncState(allowSystemPrompt: false)
@@ -386,6 +428,98 @@ final class MusicPlayerManager: ObservableObject {
     func reclaimIdleMemory() {
         artworkCache.removeAllObjects()
         lyricsCache.removeAllObjects()
+        if queueThumbnails.count > 12 {
+            let keepIds = Set(queueTracks.map(\.id))
+            queueThumbnails = queueThumbnails.filter { keepIds.contains($0.key) }
+        }
+    }
+
+    var currentTrackFavoriteKey: String {
+        "\(title.lowercased())|\(artist.lowercased())"
+    }
+
+    var isCurrentTrackFavorited: Bool {
+        hasActiveTrack && favoriteTrackKeys.contains(currentTrackFavoriteKey)
+    }
+
+    func toggleFavoriteTrack() {
+        guard hasActiveTrack else { return }
+        lastFavToggleAt = CFAbsoluteTimeGetCurrent()
+        let key = currentTrackFavoriteKey
+        let willFav = !favoriteTrackKeys.contains(key)
+        if willFav {
+            favoriteTrackKeys.insert(key)
+        } else {
+            favoriteTrackKeys.remove(key)
+        }
+        UserDefaults.standard.set(Array(favoriteTrackKeys.prefix(500)), forKey: favoritesDefaultsKey)
+        switch source {
+        case .appleMusic:
+            let flag = willFav ? "true" : "false"
+            runAppleScriptAsync("tell application \"Music\" to try\nset favorited of current track to \(flag)\nend try") {}
+        case .netease:
+            _ = triggerNeteaseMenuControl(titles: willFav ? ["喜欢", "喜欢音乐", "Like"] : ["取消喜欢", "取消红心", "Unlike"])
+        case .spotify:
+            let tid = currentSpotifyTrackId
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                self?.triggerSpotifyLikeToggle(expectedLiked: willFav, trackId: tid)
+            }
+        default:
+            break
+        }
+    }
+
+    func toggleShuffle() {
+        let next = !isShuffling
+        isShuffling = next
+        switch source {
+        case .appleMusic:
+            runAppleScriptAsync("tell application \"Music\" to set shuffle enabled to \(next ? "true" : "false")") {}
+        case .spotify:
+            runAppleScriptAsync("tell application \"Spotify\" to set shuffling to \(next ? "true" : "false")") {}
+        default:
+            break
+        }
+    }
+
+    func toggleRepeat() {
+        let next = (repeatMode + 1) % 3
+        repeatMode = next
+        switch source {
+        case .appleMusic:
+            let modeStr = (next == 0) ? "off" : (next == 1 ? "all" : "one")
+            runAppleScriptAsync("tell application \"Music\" to set song repeat to \(modeStr)") {}
+        case .spotify:
+            let enabled = (next != 0)
+            runAppleScriptAsync("tell application \"Spotify\" to set repeating to \(enabled ? "true" : "false")") {}
+        default:
+            break
+        }
+    }
+
+    func playQueueTrack(_ item: MusicQueueTrack) {
+        if item.isCurrent {
+            openPlayerApp()
+            return
+        }
+        if source == .appleMusic && item.playlistIndex > 0 {
+            runAppleScriptAsync("tell application \"Music\" to play track \(item.playlistIndex) of current playlist") {
+                self.refreshNowPlaying()
+            }
+            return
+        }
+        if let curIdx = queueTracks.firstIndex(where: { $0.isCurrent }),
+           let targetIdx = queueTracks.firstIndex(where: { $0.id == item.id }) {
+            let delta = targetIdx - curIdx
+            if delta == 1 {
+                nextTrack()
+                return
+            } else if delta == -1 {
+                previousTrack()
+                return
+            }
+        }
+        openPlayerApp()
     }
 
     func openPlayerApp(_ target: MusicPlayerSource? = nil) {
@@ -644,8 +778,19 @@ final class MusicPlayerManager: ObservableObject {
                 }
                 self.title = t
                 self.artist = ar
-                if let v = queriedVol, CFAbsoluteTimeGetCurrent() - self.lastPlayerVolWriteAt > 1.2 {
+                self.currentSpotifyTrackId = pick.spotifyTrackId
+                if let v = queriedVol, CFAbsoluteTimeGetCurrent() - self.lastPlayerVolWriteAt > 2.2 {
                     self.playerVolume = v
+                }
+                if let realFav = pick.isFavorited, CFAbsoluteTimeGetCurrent() - self.lastFavToggleAt > 2.8 {
+                    let favKey = "\(t.lowercased())|\(ar.lowercased())"
+                    if realFav {
+                        if !self.favoriteTrackKeys.contains(favKey) {
+                            self.favoriteTrackKeys.insert(favKey)
+                        }
+                    } else if self.favoriteTrackKeys.contains(favKey) {
+                        self.favoriteTrackKeys.remove(favKey)
+                    }
                 }
                 if !al.isEmpty { self.album = al }
                 if dur > 0 {
@@ -680,6 +825,7 @@ final class MusicPlayerManager: ObservableObject {
                     }
                     self.loadArtworkAndMeta(source: src, title: t, artist: ar, directURL: artURL, expectedTrackKey: newKey, hasLocalArtwork: localArt != nil)
                     self.loadSyncedLyrics(title: t, artist: ar, album: al, duration: dur, expectedTrackKey: newKey)
+                    self.updateQueueAndPlaybackModes(source: src, title: t, artist: ar, album: al, duration: dur, artURL: artURL, localArt: localArt, trackKey: newKey)
                 } else {
                     if self.artworkImage == nil, let localImg = localArt {
                         self.artworkImage = localImg
@@ -709,7 +855,11 @@ final class MusicPlayerManager: ObservableObject {
             set tAlbum to album of current track
             set pPos to (player position as text)
             set tDur to (duration of current track as text)
-            return pState & "|||" & tName & "|||" & tArtist & "|||" & tAlbum & "|||" & pPos & "|||" & tDur
+            set tFav to "0"
+            try
+              if favorited of current track then set tFav to "1"
+            end try
+            return pState & "|||" & tName & "|||" & tArtist & "|||" & tAlbum & "|||" & pPos & "|||" & tDur & "|||" & tFav
           end if
         end tell
         return ""
@@ -721,7 +871,8 @@ final class MusicPlayerManager: ObservableObject {
         let playing = parts[0].lowercased() == "playing"
         let pos = Double(parts[4].replacingOccurrences(of: ",", with: ".")) ?? 0
         let dur = Double(parts[5].replacingOccurrences(of: ",", with: ".")) ?? 0
-        return NowPlayingCandidate(source: .appleMusic, isPlaying: playing, title: parts[1], artist: parts[2], album: parts[3], artURL: "", elapsed: pos, duration: dur, localArtwork: nil)
+        let fav: Bool? = (parts.count >= 7) ? (parts[6] == "1") : nil
+        return NowPlayingCandidate(source: .appleMusic, isPlaying: playing, title: parts[1], artist: parts[2], album: parts[3], artURL: "", elapsed: pos, duration: dur, localArtwork: nil, isFavorited: fav)
     }
 
     private func querySpotify() -> NowPlayingCandidate? {
@@ -735,7 +886,11 @@ final class MusicPlayerManager: ObservableObject {
             set tArt to artwork url of current track
             set pPos to (player position as text)
             set tDur to (duration of current track as text)
-            return pState & "|||" & tName & "|||" & tArtist & "|||" & tAlbum & "|||" & tArt & "|||" & pPos & "|||" & tDur
+            set tId to ""
+            try
+              set tId to id of current track
+            end try
+            return pState & "|||" & tName & "|||" & tArtist & "|||" & tAlbum & "|||" & tArt & "|||" & pPos & "|||" & tDur & "|||" & tId
           end if
         end tell
         return ""
@@ -748,7 +903,10 @@ final class MusicPlayerManager: ObservableObject {
         let pos = Double(parts[5].replacingOccurrences(of: ",", with: ".")) ?? 0
         let rawDur = Double(parts[6].replacingOccurrences(of: ",", with: ".")) ?? 0
         let dur = rawDur > 10000 ? rawDur / 1000.0 : rawDur
-        return NowPlayingCandidate(source: .spotify, isPlaying: playing, title: parts[1], artist: parts[2], album: parts[3], artURL: parts[4], elapsed: pos, duration: dur, localArtwork: nil)
+        let rawId = (parts.count >= 8) ? parts[7] : ""
+        let trackId = rawId.components(separatedBy: ":").last ?? ""
+        let liked: Bool? = trackId.count >= 16 ? isSpotifyTrackLiked(trackId: trackId) : nil
+        return NowPlayingCandidate(source: .spotify, isPlaying: playing, title: parts[1], artist: parts[2], album: parts[3], artURL: parts[4], elapsed: pos, duration: dur, localArtwork: nil, spotifyTrackId: trackId, isFavorited: liked)
     }
 
     /// 网易云音乐 3.x 官方多级实时同步：
@@ -778,6 +936,7 @@ final class MusicPlayerManager: ObservableObject {
         let isPlayingNow = playingState ?? false
 
         let historyEntry = readNeteaseBackgroundStorageIfReadable()
+        let neteaseLikedState = queryNeteaseLikedStateFromAXMenu(pid: pid)
 
         // 统一补全：网易云官方曲库精确时长 / 高清封面 / 专辑 + 底部红色进度条实测进度
         func finalize(_ base: NeteaseCapturedTrack, progressRatio: Double?, playing: Bool) -> NowPlayingCandidate {
@@ -796,7 +955,7 @@ final class MusicPlayerManager: ObservableObject {
                 elapsed = max(0, min(duration, r * duration))
                 known = true
             }
-            return NowPlayingCandidate(source: .netease, isPlaying: playing, title: base.title, artist: base.artist, album: album, artURL: artURL, elapsed: elapsed, duration: duration, localArtwork: base.localArtwork, elapsedKnown: known, neteaseSongId: meta?.songId ?? 0)
+            return NowPlayingCandidate(source: .netease, isPlaying: playing, title: base.title, artist: base.artist, album: album, artURL: artURL, elapsed: elapsed, duration: duration, localArtwork: base.localArtwork, elapsedKnown: known, neteaseSongId: meta?.songId ?? 0, isFavorited: neteaseLikedState)
         }
 
         // 2. 系统窗口标题 / AX 标题（仅采信规范「歌名 - 歌手」，开启状态栏歌词等场景 0ms 获取）
@@ -1817,19 +1976,25 @@ final class MusicPlayerManager: ObservableObject {
             }
         }
         var byId: [Int64: NeteaseCapturedTrack] = [:]
+        var ordered: [NeteaseCapturedTrack] = []
         byId.reserveCapacity(items.count)
+        ordered.reserveCapacity(items.count)
         for item in items {
             let trackObj = (item["track"] as? [String: Any]) ?? (item["song"] as? [String: Any]) ?? item
             let tid: Int64? = (trackObj["id"] as? Int64)
                 ?? (trackObj["id"] as? Int).map(Int64.init)
                 ?? (trackObj["id"] as? Double).map { Int64($0) }
                 ?? (trackObj["id"] as? String).flatMap { Int64($0) }
-            if let id = tid, id > 0, let parsed = Self.parseSingleNeteaseTrackDict(item) {
-                byId[id] = parsed
+            if let parsed = Self.parseSingleNeteaseTrackDict(item) {
+                ordered.append(parsed)
+                if let id = tid, id > 0 {
+                    byId[id] = parsed
+                }
             }
         }
         neteaseOCRLock.lock()
         neteasePlayingListIndexCache = (mtime, byId)
+        neteasePlayingListOrderedCache = (mtime, ordered)
         neteaseOCRLock.unlock()
         return byId
     }
@@ -2638,13 +2803,14 @@ final class MusicPlayerManager: ObservableObject {
             if let url = URL(string: directURL) {
                 URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
                     guard let self = self, let data = data,
-                          let img = NSImage.downsampledImage(fromData: data, maxPixel: 220) else { return }
+                          let img = NSImage.downsampledImage(fromData: data, maxPixel: 380) else { return }
                     self.artworkCache.setObject(img, forKey: directURL as NSString)
                     let accent = Self.dominantColor(of: img) ?? source.accentColor
                     DispatchQueue.main.async {
                         guard self.lastTrackKey == expectedTrackKey else { return }
                         self.artworkImage = img
                         self.artworkAccent = accent
+                        self.syncCurrentTrackArtworkToQueue(trackKey: expectedTrackKey, image: img, artURL: directURL)
                     }
                 }.resume()
                 return
@@ -2692,7 +2858,7 @@ final class MusicPlayerManager: ObservableObject {
 
             let albumName = (first["collectionName"] as? String) ?? ""
             let artRaw = (first["artworkUrl100"] as? String) ?? ""
-            let artHiRes = artRaw.replacingOccurrences(of: "100x100bb", with: "300x300bb")
+            let artHiRes = artRaw.replacingOccurrences(of: "100x100bb", with: "400x400bb")
             if !albumName.isEmpty {
                 DispatchQueue.main.async {
                     guard self.lastTrackKey == expectedTrackKey else { return }
@@ -2702,13 +2868,14 @@ final class MusicPlayerManager: ObservableObject {
             guard let imgURL = URL(string: artHiRes) else { return }
             URLSession.shared.dataTask(with: imgURL) { imgData, _, _ in
                 guard let imgData = imgData,
-                      let img = NSImage.downsampledImage(fromData: imgData, maxPixel: 220) else { return }
+                      let img = NSImage.downsampledImage(fromData: imgData, maxPixel: 380) else { return }
                 self.artworkCache.setObject(img, forKey: term as NSString)
                 let accent = Self.dominantColor(of: img) ?? source.accentColor
                 DispatchQueue.main.async {
                     guard self.lastTrackKey == expectedTrackKey else { return }
                     self.artworkImage = img
                     self.artworkAccent = accent
+                    self.syncCurrentTrackArtworkToQueue(trackKey: expectedTrackKey, image: img, artURL: artRaw)
                 }
             }.resume()
         }.resume()
@@ -2829,9 +2996,706 @@ final class MusicPlayerManager: ObservableObject {
         return result
     }
 
+    // MARK: - 播放队列 / 最近曲目 & 随机/循环模式同步（大尺寸音乐小组件专属）
+    private func recordRecentTrack(_ item: MusicQueueTrack) {
+        recentTrackHistory.removeAll { $0.id == item.id }
+        recentTrackHistory.insert(item, at: 0)
+        if recentTrackHistory.count > 10 {
+            recentTrackHistory = Array(recentTrackHistory.prefix(10))
+        }
+        if let encoded = try? JSONEncoder().encode(recentTrackHistory) {
+            UserDefaults.standard.set(encoded, forKey: recentTracksDefaultsKey)
+        }
+    }
+
+    private func syncCurrentTrackArtworkToQueue(trackKey: String, image: NSImage, artURL: String) {
+        queueThumbnails[trackKey] = image
+        if let idx = recentTrackHistory.firstIndex(where: { $0.id == trackKey }) {
+            let old = recentTrackHistory[idx]
+            if old.artworkURL.isEmpty && !artURL.isEmpty {
+                recentTrackHistory[idx] = MusicQueueTrack(
+                    id: old.id, title: old.title, artist: old.artist, album: old.album,
+                    durationSec: old.durationSec, artworkURL: artURL, isCurrent: old.isCurrent,
+                    playlistIndex: old.playlistIndex, sourceRaw: old.sourceRaw
+                )
+                if let encoded = try? JSONEncoder().encode(recentTrackHistory) {
+                    UserDefaults.standard.set(encoded, forKey: recentTracksDefaultsKey)
+                }
+            }
+        }
+    }
+
+    private func updateQueueAndPlaybackModes(
+        source: MusicPlayerSource,
+        title: String,
+        artist: String,
+        album: String,
+        duration: Double,
+        artURL: String,
+        localArt: NSImage?,
+        trackKey: String
+    ) {
+        let curItem = MusicQueueTrack(
+            id: trackKey,
+            title: title,
+            artist: artist,
+            album: album,
+            durationSec: duration,
+            artworkURL: artURL,
+            isCurrent: true,
+            playlistIndex: 0,
+            sourceRaw: source.rawValue
+        )
+        if let img = localArt ?? artworkImage {
+            queueThumbnails[trackKey] = img
+        }
+        recordRecentTrack(curItem)
+
+        // 先用当前曲目 + 最近播放历史立即填充队列条，避免任何空白闪烁
+        let fallbackStrip = buildHistoryStrip(current: curItem)
+        self.queueTracks = fallbackStrip
+        self.queueTotalCount = max(fallbackStrip.count, self.recentTrackHistory.count)
+        self.queueTotalDurationSec = fallbackStrip.reduce(0) { $0 + ($1.durationSec > 0 ? $1.durationSec : 210) }
+        prefetchQueueThumbnails(for: fallbackStrip)
+
+        // 按播放器异步补充真实播放队列与随机/循环状态
+        switch source {
+        case .appleMusic:
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                self?.fetchAppleMusicQueueAndModes(expectedTrackKey: trackKey)
+            }
+        case .spotify:
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                self?.fetchSpotifyPlaybackModes(expectedTrackKey: trackKey)
+            }
+        case .netease:
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                self?.fetchNeteasePlayingListSlice(currentTitle: title, currentArtist: artist, currentKey: trackKey)
+            }
+        default:
+            break
+        }
+    }
+
+    private func buildHistoryStrip(current: MusicQueueTrack) -> [MusicQueueTrack] {
+        var others = recentTrackHistory.filter { $0.id != current.id }.map { item in
+            MusicQueueTrack(
+                id: item.id, title: item.title, artist: item.artist, album: item.album,
+                durationSec: item.durationSec, artworkURL: item.artworkURL, isCurrent: false,
+                playlistIndex: item.playlistIndex, sourceRaw: item.sourceRaw
+            )
+        }
+        if others.count > 7 { others = Array(others.prefix(7)) }
+        let beforeCount = min(3, others.count)
+        let before = Array(others.prefix(beforeCount).reversed())
+        let after = Array(others.dropFirst(beforeCount))
+        return before + [current] + after
+    }
+
+    private func fetchAppleMusicQueueAndModes(expectedTrackKey: String) {
+        let script = """
+        tell application "Music"
+          set shuf to "0"
+          try
+            if shuffle enabled then set shuf to "1"
+          end try
+          set rep to "0"
+          try
+            set rMode to (song repeat as text)
+            if rMode is "all" then set rep to "1"
+            if rMode is "one" then set rep to "2"
+          end try
+          set fav to "0"
+          try
+            if favorited of current track then set fav to "1"
+          end try
+          set outLines to shuf & "|" & rep & "|" & fav
+          try
+            set p to current playlist
+            set totalCount to count of tracks of p
+            set curIdx to index of current track
+            set sIdx to curIdx - 3
+            if sIdx < 1 then set sIdx to 1
+            set eIdx to sIdx + 7
+            if eIdx > totalCount then
+              set eIdx to totalCount
+              set sIdx to eIdx - 7
+              if sIdx < 1 then set sIdx to 1
+            end if
+            set totalDur to 0
+            try
+              set totalDur to duration of p
+            end try
+            set outLines to outLines & "|||" & (totalCount as text) & "|" & (totalDur as text)
+            repeat with i from sIdx to eIdx
+              set tr to track i of p
+              set tn to name of tr
+              set ta to artist of tr
+              set tal to album of tr
+              set td to (duration of tr as text)
+              set isCur to "0"
+              if i is curIdx then set isCur to "1"
+              set outLines to outLines & "###" & (i as text) & "||" & tn & "||" & ta & "||" & tal & "||" & td & "||" & isCur
+            end repeat
+          end try
+          return outLines
+        end tell
+        """
+        let raw = AppleScriptRunner.run(script, fallbackToCLI: true).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return }
+        let sections = raw.components(separatedBy: "|||")
+        let modeParts = sections[0].components(separatedBy: "|")
+        let shuf = (modeParts.count > 0 && modeParts[0] == "1")
+        let rep = (modeParts.count > 1) ? (Int(modeParts[1]) ?? 0) : 0
+        let fav = (modeParts.count > 2 && modeParts[2] == "1")
+
+        var parsedItems: [MusicQueueTrack] = []
+        var totalCount = 0
+        var totalDur: Double = 0
+        if sections.count > 1 {
+            let trackChunks = sections[1].components(separatedBy: "###")
+            if let metaStr = trackChunks.first {
+                let mp = metaStr.components(separatedBy: "|")
+                if mp.count >= 2 {
+                    totalCount = Int(mp[0]) ?? 0
+                    totalDur = Double(mp[1].replacingOccurrences(of: ",", with: ".")) ?? 0
+                }
+            }
+            for chunk in trackChunks.dropFirst() {
+                let cols = chunk.components(separatedBy: "||")
+                guard cols.count >= 6 else { continue }
+                let pIdx = Int(cols[0]) ?? 0
+                let tn = cols[1]
+                let ta = cols[2]
+                let tal = cols[3]
+                let td = Double(cols[4].replacingOccurrences(of: ",", with: ".")) ?? 0
+                let isCur = (cols[5] == "1")
+                let key = "\(MusicPlayerSource.appleMusic.rawValue)|\(tn)|\(ta)"
+                parsedItems.append(MusicQueueTrack(
+                    id: key, title: tn, artist: ta, album: tal,
+                    durationSec: td, artworkURL: "", isCurrent: isCur,
+                    playlistIndex: pIdx, sourceRaw: MusicPlayerSource.appleMusic.rawValue
+                ))
+            }
+        }
+
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, self.lastTrackKey == expectedTrackKey else { return }
+            self.isShuffling = shuf
+            self.repeatMode = rep
+            if CFAbsoluteTimeGetCurrent() - self.lastFavToggleAt > 2.8 {
+                if fav {
+                    self.favoriteTrackKeys.insert(self.currentTrackFavoriteKey)
+                } else {
+                    self.favoriteTrackKeys.remove(self.currentTrackFavoriteKey)
+                }
+            }
+            if !parsedItems.isEmpty {
+                self.queueTracks = parsedItems
+                self.queueTotalCount = max(totalCount, parsedItems.count)
+                self.queueTotalDurationSec = totalDur > 0 ? totalDur : parsedItems.reduce(0) { $0 + ($1.durationSec > 0 ? $1.durationSec : 210) }
+                self.prefetchQueueThumbnails(for: parsedItems)
+            }
+        }
+    }
+
+    private func fetchSpotifyPlaybackModes(expectedTrackKey: String) {
+        let script = """
+        tell application "Spotify"
+          set shuf to "0"
+          set rep to "0"
+          try
+            if shuffling then set shuf to "1"
+          end try
+          try
+            if repeating then set rep to "1"
+          end try
+          return shuf & "|" & rep
+        end tell
+        """
+        let raw = AppleScriptRunner.run(script, fallbackToCLI: true).trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts = raw.components(separatedBy: "|")
+        guard parts.count >= 2 else { return }
+        let shuf = (parts[0] == "1")
+        let rep = (parts[1] == "1") ? 1 : 0
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, self.lastTrackKey == expectedTrackKey else { return }
+            self.isShuffling = shuf
+            self.repeatMode = rep
+        }
+    }
+
+    private func fetchNeteasePlayingListSlice(currentTitle: String, currentArtist: String, currentKey: String) {
+        neteaseOCRLock.lock()
+        var ordered = neteasePlayingListOrderedCache.list
+        neteaseOCRLock.unlock()
+
+        if ordered.isEmpty {
+            let locs = resolveNeteaseStorageLocations(allowSystemPrompt: false)
+            _ = loadNeteasePlayingListIndex(webdataDir: locs.webdataFileDir)
+            neteaseOCRLock.lock()
+            ordered = neteasePlayingListOrderedCache.list
+            neteaseOCRLock.unlock()
+        }
+        guard !ordered.isEmpty else { return }
+
+        let normCur = Self.normalizeForMatch(currentTitle)
+        let matchIdx = ordered.firstIndex { Self.isSameSongTitle($0.title, currentTitle) || Self.normalizeForMatch($0.title) == normCur } ?? 0
+        let totalCount = ordered.count
+        let totalDur = ordered.reduce(0.0) { $0 + ($1.duration > 0 ? $1.duration : 210) }
+
+        var sIdx = max(0, matchIdx - 3)
+        let eIdx = min(totalCount - 1, sIdx + 7)
+        if eIdx - sIdx < 7 {
+            sIdx = max(0, eIdx - 7)
+        }
+        var slice: [MusicQueueTrack] = []
+        for i in sIdx...eIdx {
+            let t = ordered[i]
+            let isCur = (i == matchIdx)
+            let itemId = isCur ? currentKey : "\(MusicPlayerSource.netease.rawValue)|\(t.title)|\(t.artist)"
+            slice.append(MusicQueueTrack(
+                id: itemId,
+                title: t.title,
+                artist: t.artist,
+                album: t.album,
+                durationSec: t.duration,
+                artworkURL: t.artURL,
+                isCurrent: isCur,
+                playlistIndex: i,
+                sourceRaw: MusicPlayerSource.netease.rawValue
+            ))
+        }
+
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, self.lastTrackKey == currentKey else { return }
+            self.queueTracks = slice
+            self.queueTotalCount = totalCount
+            self.queueTotalDurationSec = totalDur
+            self.prefetchQueueThumbnails(for: slice)
+        }
+    }
+
+    private func prefetchQueueThumbnails(for items: [MusicQueueTrack]) {
+        for item in items.prefix(8) {
+            if item.isCurrent, let curArt = self.artworkImage {
+                self.queueThumbnails[item.id] = curArt
+                continue
+            }
+            if self.queueThumbnails[item.id] != nil || self.queueThumbInflight.contains(item.id) {
+                continue
+            }
+            self.queueThumbInflight.insert(item.id)
+
+            if !item.artworkURL.isEmpty {
+                var urlStr = item.artworkURL
+                if urlStr.contains("music.126.net") && !urlStr.contains("?param=") {
+                    urlStr += "?param=100y100"
+                }
+                if let url = URL(string: urlStr) {
+                    URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
+                        guard let self = self else { return }
+                        let img = data.flatMap { NSImage.downsampledImage(fromData: $0, maxPixel: 96) }
+                        DispatchQueue.main.async {
+                            self.queueThumbInflight.remove(item.id)
+                            if let img = img {
+                                self.storeQueueThumbnail(img, for: item.id)
+                            }
+                        }
+                    }.resume()
+                    continue
+                }
+            }
+
+            // 无直链封面时按歌名 + 歌手轻量查 iTunes 100×100 缩略图
+            let cleanArtist = (item.artist == "网易云音乐" || item.artist == "QQ 音乐") ? "" : item.artist
+            let term = "\(item.title) \(cleanArtist)".trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !term.isEmpty,
+                  let encoded = term.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+                  let searchURL = URL(string: "https://itunes.apple.com/search?term=\(encoded)&entity=song&limit=1") else {
+                self.queueThumbInflight.remove(item.id)
+                continue
+            }
+            URLSession.shared.dataTask(with: searchURL) { [weak self] data, _, _ in
+                guard let self = self else { return }
+                guard let data = data,
+                      let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let results = obj["results"] as? [[String: Any]],
+                      let first = results.first,
+                      let artStr = first["artworkUrl100"] as? String,
+                      let imgURL = URL(string: artStr) else {
+                    DispatchQueue.main.async { self.queueThumbInflight.remove(item.id) }
+                    return
+                }
+                URLSession.shared.dataTask(with: imgURL) { [weak self] imgData, _, _ in
+                    guard let self = self else { return }
+                    let img = imgData.flatMap { NSImage.downsampledImage(fromData: $0, maxPixel: 96) }
+                    DispatchQueue.main.async {
+                        self.queueThumbInflight.remove(item.id)
+                        if let img = img {
+                            self.storeQueueThumbnail(img, for: item.id)
+                        }
+                    }
+                }.resume()
+            }.resume()
+        }
+    }
+
+    private func storeQueueThumbnail(_ image: NSImage, for id: String) {
+        queueThumbnails[id] = image
+        if queueThumbnails.count > 18 {
+            let activeIds = Set(queueTracks.map(\.id))
+            let staleKeys = queueThumbnails.keys.filter { !activeIds.contains($0) }
+            for k in staleKeys.prefix(queueThumbnails.count - 14) {
+                queueThumbnails.removeValue(forKey: k)
+            }
+        }
+    }
+
+    // MARK: - 双向红心/喜欢状态同步（Spotify primary.ldb LevelDB 解析 + ⌥⇧B / 网易云 AX 菜单）
+    private func queryNeteaseLikedStateFromAXMenu(pid: pid_t) -> Bool? {
+        guard AXIsProcessTrusted() else { return nil }
+        let axApp = AXUIElementCreateApplication(pid)
+        var menuBarObj: AnyObject?
+        guard AXUIElementCopyAttributeValue(axApp, kAXMenuBarAttribute as CFString, &menuBarObj) == .success,
+              let menuBar = menuBarObj else { return nil }
+        var childrenObj: AnyObject?
+        guard AXUIElementCopyAttributeValue(menuBar as! AXUIElement, kAXChildrenAttribute as CFString, &childrenObj) == .success,
+              let topItems = childrenObj as? [AXUIElement] else { return nil }
+        for item in topItems {
+            var titleObj: AnyObject?
+            AXUIElementCopyAttributeValue(item, kAXTitleAttribute as CFString, &titleObj)
+            let t = (titleObj as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if t == "控制" || t == "Control" || t == "播放" || t == "Play" {
+                var subObj: AnyObject?
+                guard AXUIElementCopyAttributeValue(item, kAXChildrenAttribute as CFString, &subObj) == .success,
+                      let menus = subObj as? [AXUIElement], let menu = menus.first else { continue }
+                var miObj: AnyObject?
+                guard AXUIElementCopyAttributeValue(menu, kAXChildrenAttribute as CFString, &miObj) == .success,
+                      let menuItems = miObj as? [AXUIElement] else { continue }
+                for mi in menuItems {
+                    var mtObj: AnyObject?
+                    AXUIElementCopyAttributeValue(mi, kAXTitleAttribute as CFString, &mtObj)
+                    let mt = (mtObj as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    if mt == "取消喜欢" || mt == "取消红心" || mt == "Unlike" { return true }
+                    if mt == "喜欢" || mt == "喜欢音乐" || mt == "Like" { return false }
+                }
+            }
+        }
+        return nil
+    }
+
+    private func triggerSpotifyLikeToggle(expectedLiked: Bool, trackId: String) {
+        guard let spotifyApp = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == "com.spotify.client" }) else { return }
+        let pid = spotifyApp.processIdentifier
+
+        func postOptionShiftB(toPid: pid_t?) {
+            let src = CGEventSource(stateID: .hidSystemState)
+            guard let keyDown = CGEvent(keyboardEventSource: src, virtualKey: 11, keyDown: true),
+                  let keyUp = CGEvent(keyboardEventSource: src, virtualKey: 11, keyDown: false) else { return }
+            let flags: CGEventFlags = [.maskAlternate, .maskShift]
+            keyDown.flags = flags
+            keyUp.flags = flags
+            if let p = toPid {
+                keyDown.postToPid(p)
+                keyUp.postToPid(p)
+            } else {
+                keyDown.post(tap: .cghidEventTap)
+                keyUp.post(tap: .cghidEventTap)
+            }
+        }
+
+        // 1. 优先后台静默发送 ⌥⇧B 给 Spotify PID（零焦点打断）
+        postOptionShiftB(toPid: pid)
+
+        // 2. 0.65s 后校验 Spotify 本地 primary.ldb 是否已同步；若 CEF 后台丢弃按键则极速前置触发并立刻恢复原窗口
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.65) { [weak self] in
+            guard let self = self else { return }
+            self.spotifyLikedLock.lock()
+            self.spotifyLikedCache = (0, [])
+            self.spotifyLikedLock.unlock()
+
+            if !trackId.isEmpty, let curLiked = self.isSpotifyTrackLiked(trackId: trackId), curLiked == expectedLiked {
+                return
+            }
+
+            let prevFront = NSWorkspace.shared.frontmostApplication
+            DispatchQueue.main.async {
+                spotifyApp.activate(options: [])
+            }
+            usleep(95_000)
+            postOptionShiftB(toPid: nil)
+            usleep(75_000)
+            if let prev = prevFront, prev.processIdentifier != pid {
+                DispatchQueue.main.async {
+                    prev.activate(options: [])
+                }
+            }
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.55) { [weak self] in
+                guard let self = self else { return }
+                self.spotifyLikedLock.lock()
+                self.spotifyLikedCache = (0, [])
+                self.spotifyLikedLock.unlock()
+                self.refreshNowPlaying()
+            }
+        }
+    }
+
+    private func isSpotifyTrackLiked(trackId: String) -> Bool? {
+        guard !trackId.isEmpty else { return nil }
+        guard let likedSet = loadSpotifyLikedTrackIds() else { return nil }
+        return likedSet.contains(trackId)
+    }
+
+    private func loadSpotifyLikedTrackIds() -> Set<String>? {
+        let fm = FileManager.default
+        let usersDir = fm.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/Spotify/PersistentCache/Users", isDirectory: true)
+        guard let userEntries = try? fm.contentsOfDirectory(at: usersDir, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) else {
+            return nil
+        }
+
+        var ldbDir: URL? = nil
+        var newestDirMtime: TimeInterval = 0
+        for u in userEntries {
+            let cand = u.appendingPathComponent("primary.ldb", isDirectory: true)
+            if let attrs = try? fm.attributesOfItem(atPath: cand.path),
+               let md = attrs[.modificationDate] as? Date,
+               md.timeIntervalSince1970 >= newestDirMtime {
+                newestDirMtime = md.timeIntervalSince1970
+                ldbDir = cand
+            }
+        }
+        guard let dir = ldbDir,
+              let files = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey], options: [.skipsHiddenFiles]) else {
+            return nil
+        }
+
+        var ldbFiles: [URL] = []
+        var logFiles: [URL] = []
+        var latestMtime: TimeInterval = newestDirMtime
+        for f in files {
+            let ext = f.pathExtension.lowercased()
+            guard ext == "ldb" || ext == "log" else { continue }
+            if let rv = try? f.resourceValues(forKeys: [.contentModificationDateKey]),
+               let md = rv.contentModificationDate {
+                latestMtime = max(latestMtime, md.timeIntervalSince1970)
+            }
+            if ext == "ldb" { ldbFiles.append(f) } else { logFiles.append(f) }
+        }
+        guard !ldbFiles.isEmpty || !logFiles.isEmpty else { return nil }
+
+        spotifyLikedLock.lock()
+        if abs(latestMtime - spotifyLikedCache.mtime) < 0.01 && spotifyLikedCache.mtime > 0 {
+            let cached = spotifyLikedCache.ids
+            spotifyLikedLock.unlock()
+            return cached
+        }
+        spotifyLikedLock.unlock()
+
+        let needle = Data("!col#col.trk#$spotify:track:".utf8)
+        let quickFilter = Data("col.trk#".utf8)
+        var stateByTrack: [String: (seq: UInt64, liked: Bool)] = [:]
+
+        // 1. 解析 LevelDB SSTables (.ldb)
+        for f in ldbFiles.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+            guard let raw = try? Data(contentsOf: f, options: .mappedIfSafe), raw.count >= 48 else { continue }
+            let footerStart = raw.count - 48
+            let fp = footerStart
+            guard let (_, p1) = Self.readLevelDBVarint(raw, from: fp),
+                  let (_, p2) = Self.readLevelDBVarint(raw, from: p1),
+                  let (idxOff, p3) = Self.readLevelDBVarint(raw, from: p2),
+                  let (idxSz, _) = Self.readLevelDBVarint(raw, from: p3) else { continue }
+            let iOff = Int(idxOff), iSz = Int(idxSz)
+            guard iOff >= 0, iSz > 4, iOff + iSz < raw.count else { continue }
+            let idxRaw = raw.subdata(in: iOff..<(iOff + iSz))
+            let idxBlk: Data = (raw[iOff + iSz] == 1) ? (Self.snappyDecompress(idxRaw) ?? Data()) : idxRaw
+            guard idxBlk.count > 8 else { continue }
+
+            let idxRestarts = Self.readUInt32LE(idxBlk, at: idxBlk.count - 4)
+            let idxLimit = idxBlk.count - 4 - Int(idxRestarts) * 4
+            guard idxLimit > 0 else { continue }
+
+            var pos = 0
+            var lastIdxKey = Data()
+            while pos < idxLimit {
+                guard let (sh, pA) = Self.readLevelDBVarint(idxBlk, from: pos),
+                      let (ns, pB) = Self.readLevelDBVarint(idxBlk, from: pA),
+                      let (vl, pC) = Self.readLevelDBVarint(idxBlk, from: pB) else { break }
+                let shI = Int(sh), nsI = Int(ns), vlI = Int(vl)
+                guard shI <= lastIdxKey.count, pC + nsI + vlI <= idxLimit else { break }
+                var curKey = Data(lastIdxKey.prefix(shI))
+                curKey.append(idxBlk[pC..<(pC + nsI)])
+                let valStart = pC + nsI
+                pos = valStart + vlI
+                lastIdxKey = curKey
+
+                guard let (bOff, vp1) = Self.readLevelDBVarint(idxBlk, from: valStart),
+                      let (bSz, _) = Self.readLevelDBVarint(idxBlk, from: vp1) else { continue }
+                let bo = Int(bOff), bs = Int(bSz)
+                guard bo >= 0, bs > 4, bo + bs < raw.count else { continue }
+                let blkRaw = raw.subdata(in: bo..<(bo + bs))
+                let blk: Data = (raw[bo + bs] == 1) ? (Self.snappyDecompress(blkRaw) ?? Data()) : blkRaw
+                guard blk.count > 8, blk.range(of: quickFilter) != nil else { continue }
+
+                let bRestarts = Self.readUInt32LE(blk, at: blk.count - 4)
+                let bLimit = blk.count - 4 - Int(bRestarts) * 4
+                guard bLimit > 0 else { continue }
+                var bp = 0
+                var lastK = Data()
+                while bp < bLimit {
+                    guard let (bsh, q1) = Self.readLevelDBVarint(blk, from: bp),
+                          let (bns, q2) = Self.readLevelDBVarint(blk, from: q1),
+                          let (bvl, q3) = Self.readLevelDBVarint(blk, from: q2) else { break }
+                    let bshI = Int(bsh), bnsI = Int(bns), bvlI = Int(bvl)
+                    guard bshI <= lastK.count, q3 + bnsI + bvlI <= bLimit else { break }
+                    var bk = Data(lastK.prefix(bshI))
+                    bk.append(blk[q3..<(q3 + bnsI)])
+                    bp = q3 + bnsI + bvlI
+                    lastK = bk
+
+                    guard bk.count >= needle.count + 22 + 8 else { continue }
+                    if bk.prefix(needle.count) == needle {
+                        let idSlice = bk[needle.count..<(needle.count + 22)]
+                        guard let tid = String(data: idSlice, encoding: .ascii) else { continue }
+                        let trailerStart = bk.count - 8
+                        let valType = bk[trailerStart]
+                        var seq: UInt64 = 0
+                        for j in 0..<7 {
+                            seq |= UInt64(bk[trailerStart + 1 + j]) << UInt64(j * 8)
+                        }
+                        if let existing = stateByTrack[tid] {
+                            if seq >= existing.seq {
+                                stateByTrack[tid] = (seq, valType == 1)
+                            }
+                        } else {
+                            stateByTrack[tid] = (seq, valType == 1)
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. 叠加解析实时 WAL (.log) 中尚未压盘的最新点赞/取消点赞记录
+        var walSeq: UInt64 = (stateByTrack.values.map(\.seq).max() ?? 0) + 1
+        for f in logFiles.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+            guard let raw = try? Data(contentsOf: f, options: .mappedIfSafe), !raw.isEmpty else { continue }
+            var searchStart = raw.startIndex
+            while searchStart < raw.endIndex,
+                  let range = raw.range(of: needle, in: searchStart..<raw.endIndex) {
+                let idStart = range.upperBound
+                let idEnd = idStart + 22
+                if idEnd <= raw.endIndex, let tid = String(data: raw[idStart..<idEnd], encoding: .ascii) {
+                    // LevelDB WriteBatch 条目格式: [valType: 1B (0=del, 1=put)] [keyLen varint: 1B (0x33 = 51)] [key...]
+                    var isPut = true
+                    if range.lowerBound >= raw.startIndex + 2 {
+                        let typeByte = raw[range.lowerBound - 2]
+                        if typeByte == 0x00 { isPut = false }
+                        else if typeByte == 0x01 { isPut = true }
+                    }
+                    stateByTrack[tid] = (walSeq, isPut)
+                    walSeq &+= 1
+                }
+                searchStart = range.upperBound
+            }
+        }
+
+        let likedSet = Set(stateByTrack.compactMap { $0.value.liked ? $0.key : nil })
+        spotifyLikedLock.lock()
+        spotifyLikedCache = (latestMtime, likedSet)
+        spotifyLikedLock.unlock()
+        return likedSet
+    }
+
+    private static func readUInt32LE(_ data: Data, at offset: Int) -> UInt32 {
+        guard offset >= 0, offset + 4 <= data.count else { return 0 }
+        let b0 = UInt32(data[offset])
+        let b1 = UInt32(data[offset + 1]) << 8
+        let b2 = UInt32(data[offset + 2]) << 16
+        let b3 = UInt32(data[offset + 3]) << 24
+        return b0 | b1 | b2 | b3
+    }
+
+    private static func readLevelDBVarint(_ data: Data, from start: Int) -> (UInt64, Int)? {
+        var pos = start
+        var result: UInt64 = 0
+        var shift: UInt64 = 0
+        while pos < data.count && shift < 64 {
+            let b = data[pos]
+            pos += 1
+            result |= UInt64(b & 0x7F) << shift
+            if (b & 0x80) == 0 {
+                return (result, pos)
+            }
+            shift += 7
+        }
+        return nil
+    }
+
+    private static func snappyDecompress(_ src: Data) -> Data? {
+        guard let (expectedLen, startPos) = readLevelDBVarint(src, from: 0) else { return nil }
+        let targetLen = Int(expectedLen)
+        guard targetLen >= 0 && targetLen <= 4 * 1024 * 1024 else { return nil }
+        var out = [UInt8]()
+        out.reserveCapacity(targetLen)
+        var i = startPos
+        let n = src.count
+        while i < n && out.count < targetLen {
+            let tag = Int(src[i])
+            i += 1
+            let t = tag & 3
+            if t == 0 {
+                let l = tag >> 2
+                let length: Int
+                if l < 60 {
+                    length = l + 1
+                } else {
+                    let nb = l - 59
+                    guard i + nb <= n else { return nil }
+                    var val = 0
+                    for k in 0..<nb { val |= Int(src[i + k]) << (k * 8) }
+                    i += nb
+                    length = val + 1
+                }
+                guard i + length <= n else { return nil }
+                out.append(contentsOf: src[i..<(i + length)])
+                i += length
+            } else {
+                let length: Int
+                let off: Int
+                if t == 1 {
+                    guard i < n else { return nil }
+                    length = ((tag >> 2) & 7) + 4
+                    off = ((tag & 0xE0) << 3) | Int(src[i])
+                    i += 1
+                } else if t == 2 {
+                    guard i + 2 <= n else { return nil }
+                    length = (tag >> 2) + 1
+                    off = Int(src[i]) | (Int(src[i + 1]) << 8)
+                    i += 2
+                } else {
+                    guard i + 4 <= n else { return nil }
+                    length = (tag >> 2) + 1
+                    off = Int(src[i]) | (Int(src[i + 1]) << 8) | (Int(src[i + 2]) << 16) | (Int(src[i + 3]) << 24)
+                    i += 4
+                }
+                guard off > 0 && off <= out.count else { return nil }
+                for _ in 0..<length {
+                    out.append(out[out.count - off])
+                }
+            }
+        }
+        return Data(out)
+    }
+
     static func formatTime(_ sec: Double) -> String {
         let s = max(0, Int(sec))
         return String(format: "%02d:%02d", s / 60, s % 60)
+    }
+
+    static func formatCompactTime(_ sec: Double) -> String {
+        let s = max(0, Int(sec))
+        return String(format: "%d:%02d", s / 60, s % 60)
     }
 
     private static func dominantColor(of image: NSImage) -> Color? {
